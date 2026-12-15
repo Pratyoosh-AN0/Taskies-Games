@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#2B2D42" />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <title>Tabletop Siege</title>
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="game-canvas" aria-label="Tabletop Siege 3D battlefield"></canvas>
+
+      <div id="hud-wrap">
+        <header id="hud" aria-live="polite">
+          <div class="hud-left">
+            <div class="hud-pill" id="cake-pill">
+              <div class="cake-head">
+                <span class="hud-label">
+                  <svg class="hud-ico" viewBox="0 0 16 16" aria-hidden="true">
+                    <rect x="2" y="8" width="12" height="6" rx="1.5" fill="#FDF6E7" />
+                    <path d="M2 8.5c0-1.4 1.2-2.5 2.5-2.5h7c1.3 0 2.5 1.1 2.5 2.5v1H2v-1z" fill="#FF6B8B" />
+                    <rect x="7.3" y="2.5" width="1.4" height="3.5" fill="#FFC857" />
+                  </svg>
+                  Cake
+                </span>
+                <strong id="cake-value" class="num">20 / 20</strong>
+              </div>
+              <div id="cake-bar"><div id="cake-bar-fill"></div></div>
+            </div>
+
+            <div class="hud-pill" id="coins-pill">
+              <span class="hud-label">
+                <svg class="hud-ico" viewBox="0 0 16 16" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6" fill="#FFC857" stroke="#2B2D42" stroke-width="1.5" />
+                  <circle cx="8" cy="8" r="3" fill="none" stroke="#8A5A3B" stroke-width="1.2" />
+                </svg>
+                Coins
+              </span>
+              <strong id="coins-value" class="num">200</strong>
+            </div>
+
+            <div class="hud-pill" id="wave-pill">
+              <span class="hud-label">Wave</span>
+              <strong class="num"><span id="wave-value">1</span>/<span id="wave-total">15</span></strong>
+            </div>
+
+            <div class="hud-pill" id="wave-preview-pill">
+              <div class="preview-top">
+                <span class="hud-label" id="preview-title">Wave 1</span>
+                <span class="badge badge-air hidden" id="badge-air">AIR</span>
+                <span class="badge badge-boss hidden" id="badge-boss">BOSS</span>
+                <span class="badge badge-spike hidden" id="badge-spike">SURGE</span>
+              </div>
+              <div id="preview-roster">10 Mouse</div>
+            </div>
+
+            <span id="seed-label" class="hidden"></span>
+          </div>
+
+          <div class="hud-controls">
+            <button id="call-wave-btn" type="button">Start Wave 1</button>
+            <button id="speed-btn" type="button" aria-label="Toggle game speed">1×</button>
+            <button id="pause-btn" type="button" aria-label="Pause game">
+              <svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="3.5" y="2.5" width="3" height="11" rx="1" fill="currentColor" />
+                <rect x="9.5" y="2.5" width="3" height="11" rx="1" fill="currentColor" />
+              </svg>
+            </button>
+            <button id="mute-btn" type="button" aria-label="Toggle audio">
+              <svg id="mute-ico-on" class="btn-ico" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2 6h3l4-3v10L5 10H2V6z" fill="currentColor" />
+                <path d="M11 5.2a4 4 0 0 1 0 5.6M13 3.5a6.5 6.5 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <svg id="mute-ico-off" class="btn-ico hidden" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2 6h3l4-3v10L5 10H2V6z" fill="currentColor" />
+                <path d="M11.5 5.5l3 5m0-5l-3 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="hud-floaters">
+          <div id="boss-bar" class="panel-hidden" aria-live="polite">
+            <span id="boss-label">Jack-in-the-box</span>
+            <div class="boss-track"><div id="boss-bar-fill"></div></div>
+          </div>
+          <div id="nudge-pill" class="hidden">Tap any grass tile to place a tower</div>
+        </div>
+      </div>
+
+      <section id="tutorial-card" class="panel-hidden" role="dialog" aria-label="Tower tip">
+        <div class="tutorial-canvas-wrap">
+          <canvas id="tutorial-canvas" width="220" height="110"></canvas>
+        </div>
+        <div class="tutorial-body">
+          <div class="tutorial-head">
+            <strong id="tutorial-title">Dart Tower</strong>
+            <span id="tutorial-tag">Air + Ground</span>
+          </div>
+          <p id="tutorial-copy">Fast all-rounder. Hits both ground toys and flying Paper Planes.</p>
+          <div class="tutorial-actions">
+            <button id="tutorial-got-it-btn" type="button">Got it</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="build-panel" class="bottom-panel panel-hidden" aria-label="Build tower">
+        <div class="picker-row">
+          <button id="pick-dart" class="pick-btn active" type="button" data-tower="dart">
+            <svg class="pick-ico" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="7" cy="9" r="5" fill="#3F6E9A" stroke="#2B2D42" stroke-width="1.5" />
+              <rect x="7" y="7" width="7" height="3.5" rx="1" fill="#2B2D42" />
+            </svg>
+            <span class="pick-text"><strong>Dart · 50</strong><small>Air+Ground</small></span>
+          </button>
+          <button id="pick-mortar" class="pick-btn" type="button" data-tower="mortar">
+            <svg class="pick-ico" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2" y="8" width="12" height="6" rx="1.5" fill="#5C677D" stroke="#2B2D42" stroke-width="1.5" />
+              <rect x="6" y="3" width="5" height="6" rx="1" transform="rotate(20 8 6)" fill="#2B2D42" />
+            </svg>
+            <span class="pick-text"><strong>Mortar · 100</strong><small>Splash</small></span>
+          </button>
+          <button id="pick-frost" class="pick-btn" type="button" data-tower="frost">
+            <svg class="pick-ico" viewBox="0 0 16 16" aria-hidden="true">
+              <polygon points="8,1.5 13,6 11,14 5,14 3,6" fill="#4CC9F0" stroke="#2B2D42" stroke-width="1.5" />
+            </svg>
+            <span class="pick-text"><strong>Frost · 80</strong><small>Slow</small></span>
+          </button>
+          <button id="pick-tesla" class="pick-btn" type="button" data-tower="tesla">
+            <svg class="pick-ico" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M9 1.5L4.5 9h3.5l-1 5.5L12 7H8.5L9 1.5z" fill="#7209B7" stroke="#2B2D42" stroke-width="1.2" />
+            </svg>
+            <span class="pick-text"><strong>Tesla · 150</strong><small>Chain</small></span>
+          </button>
+        </div>
+        <div class="action-row">
+          <button id="build-btn" type="button">Build Dart · 50</button>
+          <button id="cancel-build-btn" type="button" aria-label="Cancel build">Cancel</button>
+        </div>
+      </section>
+
+      <section id="inspect-panel" class="bottom-panel panel-hidden" aria-label="Inspect tower">
+        <div id="merge-prompt" class="hidden">Tap a glowing partner tower to merge onto this tile</div>
+        <div id="inspect-stats">Dart Lv 1</div>
+        <div class="action-row">
+          <button id="upgrade-btn" type="button">Upgrade · 40</button>
+          <button id="merge-btn" class="hidden" type="button">Merge ★</button>
+          <button id="branch-a-btn" class="branch-btn hidden" type="button">
+            <span class="branch-title">Branch A</span>
+            <span class="branch-hint">Counter hint</span>
+          </button>
+          <button id="branch-b-btn" class="branch-btn hidden" type="button">
+            <span class="branch-title">Branch B</span>
+            <span class="branch-hint">Counter hint</span>
+          </button>
+          <button id="sell-btn" type="button">Sell +35</button>
+          <button id="close-inspect-btn" type="button" aria-label="Close inspect">Done</button>
+        </div>
+      </section>
+
+      <section id="title-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="title-heading">
+        <div class="modal-card">
+          <div class="title-badge">Toy Diorama Tower Defense</div>
+          <h1 id="title-heading">Tabletop Siege</h1>
+          <p class="modal-sub">Defend the cake from marching wind-up toys.</p>
+          <div class="title-records">
+            <p id="title-best-stars" class="best-stars hidden"></p>
+            <p id="title-endless-best" class="best-stars hidden"></p>
+          </div>
+          <div class="difficulty-box">
+            <div class="difficulty-head">
+              <label for="difficulty-slider">Difficulty</label>
+              <strong id="difficulty-value">1.00× Normal</strong>
+            </div>
+            <input
+              id="difficulty-slider"
+              type="range"
+              min="0.75"
+              max="1.5"
+              step="0.05"
+              value="1.0"
+              aria-label="Difficulty multiplier"
+            />
+          </div>
+          <div class="modal-actions">
+            <button id="play-btn" class="btn-primary" type="button">Play</button>
+            <button id="title-mute-btn" class="btn-secondary" type="button">Sound: On</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="pause-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div class="modal-card">
+          <h1 id="pause-title">Paused</h1>
+          <p id="pause-difficulty" class="modal-sub">Difficulty: 1.00× Normal</p>
+          <div class="modal-actions">
+            <button id="resume-btn" class="btn-primary" type="button">Resume</button>
+            <button id="pause-restart-btn" class="btn-secondary" type="button">Restart Run</button>
+            <div class="modal-row">
+              <button id="pause-mute-btn" class="btn-secondary" type="button">Sound: On</button>
+              <button id="reset-tips-btn" class="btn-secondary" type="button">Reset Tips</button>
+            </div>
+            <button id="pause-menu-btn" class="btn-ghost" type="button">Main Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="end-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="end-title">
+        <div class="modal-card">
+          <h1 id="end-title">Victory!</h1>
+          <p id="end-stars" aria-label="Stars earned">★★★</p>
+          <p id="end-new-best" class="new-best hidden">New Best!</p>
+          <p id="end-summary">Cake defended!</p>
+          <p id="end-best-line" class="best-line hidden"></p>
+          <div class="modal-actions">
+            <button id="endless-btn" class="btn-secondary hidden" type="button">Continue Endless (W16+)</button>
+            <button id="replay-btn" class="btn-primary" type="button">Replay</button>
+            <button id="end-menu-btn" class="btn-secondary" type="button">Main Menu</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
