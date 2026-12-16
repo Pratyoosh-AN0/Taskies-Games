@@ -10,12 +10,6 @@ async function readDiag(page: Page): Promise<Diagnostics> {
   });
 }
 
-async function resetRun(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    window.__THREE_GAME_TEST_HOOKS__?.setState('playing');
-  });
-}
-
 async function screenPoint(
   page: Page,
   worldX: number,
@@ -106,7 +100,6 @@ test('Phase 1 feel: drag-aim, shoot, sink, stroke count and restart', async ({
   expect(first.renderer.triangles).toBeGreaterThan(0);
 
   const teeScreen = await screenPoint(page, first.course.teeX, first.course.teeZ);
-  const cupScreen = await screenPoint(page, first.course.cupX, first.course.cupZ);
 
   // A tap (press and release at the same point) is inside the dead zone: no shot.
   await dispatchPointer(page, 'pointerdown', 50, teeScreen.x, teeScreen.y);

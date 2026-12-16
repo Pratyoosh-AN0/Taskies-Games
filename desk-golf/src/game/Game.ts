@@ -40,15 +40,15 @@ export class Game {
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  private readonly ndc = new THREE.Vector3();
+  private readonly ndc = new THREE.Vector2();
   private readonly hitPoint = new THREE.Vector3();
 
   private state: GolfState = 'aiming';
   private strokes = 0;
   private lastInput: AimInputState = { ...NEUTRAL_INPUT };
   private lastAim: AimVisual | null = null;
-  private renderedBallX = WORLD.tee.x;
-  private renderedBallZ = WORLD.tee.z;
+  private renderedBallX: number = WORLD.tee.x;
+  private renderedBallZ: number = WORLD.tee.z;
   private pausedForScreenshot = false;
   private frame = 0;
   private elapsed = 0;
@@ -217,7 +217,7 @@ export class Game {
     const rect = this.canvas.getBoundingClientRect();
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
-    this.ndc.set(ndcX, ndcY, 0.5);
+    this.ndc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.ndc, this.camera);
     if (this.raycaster.ray.intersectPlane(this.groundPlane, this.hitPoint) === null) {
       return { x: 0, z: 0 };
