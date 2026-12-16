@@ -1,0 +1,5 @@
+{
+  "name": "@taskies/shell",
+  "private": true,
+  "type": "module"
+}

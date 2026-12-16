@@ -1,0 +1,110 @@
+{
+  "generatedAt": "2026-12-16T11:00:32.666Z",
+  "requestedDurationMs": 60000,
+  "results": [
+    {
+      "name": "desktop",
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "mobile": false,
+      "gpu": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "durationMs": 60056,
+      "simElapsed": 60.05,
+      "distance": 480.44,
+      "expectedDistance": 480.4,
+      "frames": 8648,
+      "fixedSteps": 3603,
+      "cycles": 84,
+      "samples": 85,
+      "fps": {
+        "min": 70,
+        "average": 143.13,
+        "max": 144
+      },
+      "frameMs": {
+        "averageOfAverages": 7.03,
+        "worstP95": 100
+      },
+      "maxHeight": 2.495,
+      "minHeight": 0.4,
+      "jumpStartsObserved": 17,
+      "airJumpsObserved": 17,
+      "slamsStartedObserved": 0,
+      "slamInputsConfirmed": 17,
+      "cameraInvariantViolations": 0,
+      "groundInvariantViolations": 0,
+      "dprViolations": 0,
+      "maxRendererCalls": 3,
+      "maxTriangles": 792,
+      "canvas": {
+        "clientWidth": 1280,
+        "clientHeight": 720,
+        "width": 1280,
+        "height": 720,
+        "dpr": 1
+      },
+      "renderer": {
+        "calls": 3,
+        "triangles": 792,
+        "geometries": 3,
+        "textures": 1
+      },
+      "consoleErrors": [],
+      "pageErrors": []
+    },
+    {
+      "name": "mobile-landscape",
+      "viewport": {
+        "width": 844,
+        "height": 390
+      },
+      "mobile": true,
+      "gpu": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "durationMs": 60142,
+      "simElapsed": 60.15,
+      "distance": 481.16,
+      "expectedDistance": 481.2,
+      "frames": 8660,
+      "fixedSteps": 3609,
+      "cycles": 78,
+      "samples": 79,
+      "fps": {
+        "min": 117,
+        "average": 143.66,
+        "max": 144
+      },
+      "frameMs": {
+        "averageOfAverages": 6.97,
+        "worstP95": 30.54
+      },
+      "maxHeight": 2.239,
+      "minHeight": 0.4,
+      "jumpStartsObserved": 23,
+      "airJumpsObserved": 16,
+      "slamsStartedObserved": 0,
+      "slamInputsConfirmed": 16,
+      "cameraInvariantViolations": 0,
+      "groundInvariantViolations": 0,
+      "dprViolations": 0,
+      "maxRendererCalls": 3,
+      "maxTriangles": 792,
+      "canvas": {
+        "clientWidth": 844,
+        "clientHeight": 390,
+        "width": 1688,
+        "height": 780,
+        "dpr": 2
+      },
+      "renderer": {
+        "calls": 3,
+        "triangles": 792,
+        "geometries": 3,
+        "textures": 1
+      },
+      "consoleErrors": [],
+      "pageErrors": []
+    }
+  ]
+}

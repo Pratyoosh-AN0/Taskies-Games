@@ -1,0 +1,23 @@
+{
+  "name": "desktop-dash",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "playwright test",
+    "playtest:60s": "node scripts/playtest-60s.mjs"
+  },
+  "dependencies": {
+    "three": "0.184.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.60.0",
+    "@types/node": "25.9.0",
+    "@types/three": "0.184.1",
+    "typescript": "6.0.3",
+    "vite": "8.0.13"
+  }
+}
