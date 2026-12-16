@@ -13,7 +13,7 @@ Status updated: 2026-12-16.
 | 1 | (already published) | — | n/a | Live |
 | 2 | Tabletop Siege | — | `tabletop-siege` | Built |
 | 3 | Desktop Dash | Part A | `desktop-dash` | Phase 1 done |
-| 4 | Desk Golf | Part B | `desk-golf` | Not started |
+| 4 | Desk Golf | Part B | `desk-golf` | Phase 1 done |
 | 5 | Cursor Clash | Part C | `cursor-clash` | Not started |
 
 ## Shared shell (`shared/shell/`)
@@ -37,7 +37,7 @@ Status updated: 2026-12-16.
 
 ## Desk Golf (`desk-golf/`, Part B)
 
-- [ ] Phase 1 — Feel: flat rectangle drag-aim, shoot, rolling, wall bounces, cup, stroke count.
+- [x] Phase 1 — Feel: flat rectangle drag-aim, shoot, rolling, wall bounces, cup, stroke count. Build + 12/12 tests + report + screenshots.
 - [ ] Phase 2 — Hole system: hole data format, three holes, bumpers, sticky notes, ink reset, restart, scorecard.
 - [ ] Phase 3 — Content: all nine holes, moving obstacles, ramps, boost pad, par solver, stars.
 - [ ] Phase 4 — Phone shell: full screen, touch input, pause, audio unlock, loading bar.
@@ -53,5 +53,5 @@ Status updated: 2026-12-16.
 
 ## Open items
 
-- [ ] `desk-golf/` and `cursor-clash/` folders do not exist yet — both not started.
+- [ ] `cursor-clash/` folder does not exist yet — not started.
 - [ ] `dsh-orchestrator-preset/` (unrelated Antigravity preset) left untracked on purpose.
