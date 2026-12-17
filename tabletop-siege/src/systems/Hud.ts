@@ -1,4 +1,3 @@
-import { difficultyLabel } from '../data/rules';
 import { FIRST_RUN_NUDGE, TUTORIALS, type TutorialId } from '../data/tutorials';
 import { TOWER_ORDER, TOWERS, type TowerId } from '../data/towers';
 import { wavePreview, WAVES } from '../data/waves';
@@ -57,7 +56,6 @@ export interface HudSnapshot {
   towerCosts: Record<TowerId, number>;
   inspect: InspectHudData | null;
   mergePicking: boolean;
-  difficulty: number;
   endlessMode: boolean;
   endlessBestWave: number;
   stars: number;
@@ -89,7 +87,6 @@ export class Hud {
   readonly tutorialCard = this.getElement('#tutorial-card');
   readonly tutorialGotItBtn = this.getElement<HTMLButtonElement>('#tutorial-got-it-btn');
   readonly titleOverlay = this.getElement('#title-overlay');
-  readonly difficultySlider = this.getElement<HTMLInputElement>('#difficulty-slider');
   readonly playBtn = this.getElement<HTMLButtonElement>('#play-btn');
   readonly titleMuteBtn = this.getElement<HTMLButtonElement>('#title-mute-btn');
   readonly pauseOverlay = this.getElement('#pause-overlay');
@@ -136,8 +133,6 @@ export class Hud {
   private readonly coinOverlay: CoinFlyOverlay;
   private readonly titleBestStars = this.getElement('#title-best-stars');
   private readonly titleEndlessBest = this.getElement('#title-endless-best');
-  private readonly difficultyValue = this.getElement('#difficulty-value');
-  private readonly pauseDifficulty = this.getElement('#pause-difficulty');
   private readonly endTitle = this.getElement('#end-title');
   private readonly endStars = this.getElement('#end-stars');
   private readonly endNewBest = this.getElement('#end-new-best');
@@ -454,13 +449,11 @@ export class Hud {
       }
     }
 
-    const screenKey = `${snap.screen}:${snap.paused}:${snap.bestStars}:${snap.difficulty}:${snap.endlessBestWave}`;
+    const screenKey = `${snap.screen}:${snap.paused}:${snap.bestStars}:${snap.endlessBestWave}`;
     if (screenKey !== this.lastScreenKey) {
       this.lastScreenKey = screenKey;
       this.titleOverlay.classList.toggle('hidden', snap.screen !== 'title');
       if (snap.screen === 'title') {
-        this.difficultySlider.value = snap.difficulty.toFixed(2);
-        this.difficultyValue.textContent = `${snap.difficulty.toFixed(2)}× ${difficultyLabel(snap.difficulty)}`;
         if (snap.bestStars > 0) {
           const starsTxt = '★'.repeat(snap.bestStars) + '☆'.repeat(Math.max(0, 3 - snap.bestStars));
           this.titleBestStars.textContent = `Best: ${starsTxt}`;
@@ -475,7 +468,6 @@ export class Hud {
           this.titleEndlessBest.classList.add('hidden');
         }
       }
-      this.pauseDifficulty.textContent = `Difficulty: ${snap.difficulty.toFixed(2)}× ${difficultyLabel(snap.difficulty)}`;
       this.pauseOverlay.classList.toggle(
         'hidden',
         !(snap.screen === 'playing' && snap.paused && snap.state !== 'won' && snap.state !== 'lost'),

@@ -18,7 +18,6 @@ interface ThreeGameDiagnostics {
   gameSpeed: 1 | 2;
   muted: boolean;
   bestStars: number;
-  difficulty: number;
   endlessMode: boolean;
   endlessBestWave: number;
   mergePicking: boolean;
@@ -86,7 +85,6 @@ interface ThreeGameTestHooks {
 
   /** Dev-only helpers */
   startRun?(seed: number): void;
-  setDifficulty?(difficulty: number): void;
   grantCoins?(amount: number): void;
   placeTower?(towerId: 'dart' | 'mortar' | 'frost' | 'tesla', c: number, r: number): number | null;
   upgradeTower?(id: number): boolean;

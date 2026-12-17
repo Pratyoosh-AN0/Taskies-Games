@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { ENEMIES } from '../../src/data/enemies';
 import { MAP_DEFINITIONS, parseMap } from '../../src/data/maps';
-import { clampDifficulty, difficultyLabel, MERGE_RULES } from '../../src/data/rules';
+import { MERGE_RULES, RULES } from '../../src/data/rules';
 import { TOWERS } from '../../src/data/towers';
 import { waveDefinitionFor, wavePreview } from '../../src/data/waves';
 import { Simulation } from '../../src/sim/Simulation';
@@ -9,12 +8,12 @@ import {
   loadSave,
   recordEndlessBestWave,
   resetMemoryFallbackForTests,
-  setDifficultySetting,
+  SAVE_KEY,
   type StorageLike,
 } from '../../src/systems/Storage';
 
-function presetSim(seed = 1, difficulty = 1.0): Simulation {
-  return new Simulation(seed, { presetMap: parseMap(MAP_DEFINITIONS.kitchen), difficulty });
+function presetSim(seed = 1): Simulation {
+  return new Simulation(seed, { presetMap: parseMap(MAP_DEFINITIONS.kitchen) });
 }
 
 function createMemoryStorage(): StorageLike {
@@ -26,33 +25,6 @@ function createMemoryStorage(): StorageLike {
     },
   };
 }
-
-test('Difficulty slider scales enemy HP & speed via RunModifiers without mutating src/data', () => {
-  expect(clampDifficulty(0.5)).toBe(0.75);
-  expect(clampDifficulty(1.8)).toBe(1.5);
-  expect(clampDifficulty(1.23)).toBe(1.25);
-  expect(difficultyLabel(0.75)).toBe('Relaxed');
-  expect(difficultyLabel(1.0)).toBe('Normal');
-  expect(difficultyLabel(1.25)).toBe('Hard');
-  expect(difficultyLabel(1.5)).toBe('Nightmare');
-
-  const simEasy = presetSim(1, 0.75);
-  const simNorm = presetSim(1, 1.0);
-  const simHard = presetSim(1, 1.5);
-
-  const easyMouse = simEasy.run.modifiers.resolveEnemyStats('mouse', 1);
-  const normMouse = simNorm.run.modifiers.resolveEnemyStats('mouse', 1);
-  const hardMouse = simHard.run.modifiers.resolveEnemyStats('mouse', 1);
-
-  expect(normMouse.hp).toBe(ENEMIES.mouse.hp);
-  expect(easyMouse.hp).toBe(Math.round(ENEMIES.mouse.hp * 0.75));
-  expect(hardMouse.hp).toBe(Math.round(ENEMIES.mouse.hp * 1.5));
-  expect(hardMouse.speed).toBeCloseTo(ENEMIES.mouse.speed * 1.1, 5);
-
-  // Frozen src/data untouched
-  expect(ENEMIES.mouse.hp).toBe(30);
-  expect(Object.isFrozen(ENEMIES)).toBe(true);
-});
 
 test('Tower merging consolidates Lv1->Lv2, grants merge stars up to max 2, preserves stars on branch upgrade, and avoids sell exploits', () => {
   const sim = presetSim(1);
@@ -115,7 +87,7 @@ test('Tower merging consolidates Lv1->Lv2, grants merge stars up to max 2, prese
   expect(sim.towers.canMerge(d1.id, d6.id)).toBe(false);
 
   // Sell refund never exceeds 70% of actual spent coins
-  expect(sim.sellRefund(d1.id)).toBe(Math.floor(d1.spent * 0.7));
+  expect(sim.sellRefund(d1.id)).toBe(Math.floor(d1.spent * RULES.sellRefund));
   off();
 });
 
@@ -188,15 +160,21 @@ test('Endless mode continues from Wave 15 win, generates rotating bosses at W20/
   expect(sim.waves.endlessMode).toBe(true);
   expect(sim.waves.currentWaveNumber).toBe(16);
 
-  // Storage endlessBestWave & difficulty persistence
+  // Storage endlessBestWave & legacy difficulty payload compatibility
   resetMemoryFallbackForTests();
   const mem = createMemoryStorage();
-  setDifficultySetting(1.35, mem);
+  mem.setItem(
+    SAVE_KEY,
+    JSON.stringify({
+      version: 1,
+      settings: { muted: true, difficulty: 1.35 },
+    }),
+  );
+  expect(loadSave(mem).settings.muted).toBe(true);
   const res1 = recordEndlessBestWave(18, mem);
   expect(res1.bestWave).toBe(18);
   expect(res1.isNewBest).toBe(true);
   const resLower = recordEndlessBestWave(16, mem);
   expect(resLower.bestWave).toBe(18);
   expect(resLower.isNewBest).toBe(false);
-  expect(loadSave(mem).settings.difficulty).toBe(1.35);
 });

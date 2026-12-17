@@ -46,7 +46,8 @@ test('Phase 5 stress & mobile perf: 100 simultaneous enemies, dark tiles + 3D Te
       window.__THREE_GAME_TEST_HOOKS__?.simulate?.(0.1);
     }
   });
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p5-stress.png` });
+  const outDir = process.env.UPDATE_ARTIFACTS === '1' ? 'artifacts' : 'test-results';
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p5-stress.png` });
 
   await page.evaluate(() => {
     for (let i = 0; i < 34; i += 1) {

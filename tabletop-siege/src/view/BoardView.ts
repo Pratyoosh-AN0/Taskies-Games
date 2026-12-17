@@ -2,18 +2,15 @@ import * as THREE from 'three';
 import type { GridCoord } from '../data/maps';
 import type { SimBoard } from '../sim/SimBoard';
 import {
-  createBeveledTileGeometry,
   createCakeSliceGeometry,
   createSceneryPropGeometry,
   createSpawnArchGeometry,
-  createTableFramingGeometry,
 } from './boardGeometries';
-import { createProceduralTextures, type ProceduralTextureSet } from './ProceduralTextures';
 
 const PALETTE = {
-  grass: 0x5f8d48,
-  sceneryTile: 0x4a7536,
-  path: 0xb89b6a,
+  grass: 0x8dbf67,
+  sceneryTile: 0x72a350,
+  path: 0xe9d3a3,
   plate: 0xfdf6e7,
   candle: 0x4cc9f0,
   flame: 0xffc857,
@@ -34,9 +31,7 @@ interface DecoTransform {
 export class BoardView {
   readonly group = new THREE.Group();
   private readonly dynamicGroup = new THREE.Group();
-  private readonly textures: ProceduralTextureSet;
   private readonly tableMesh: THREE.Mesh;
-  private readonly framingMesh: THREE.Mesh;
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.1);
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
@@ -69,32 +64,18 @@ export class BoardView {
 
   constructor(simBoard: SimBoard) {
     this.simBoard = simBoard;
-    this.textures = createProceduralTextures();
 
     const tableGeo = new THREE.BoxGeometry(80, 0.8, 80);
     const tableMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: this.textures.tableMap,
-      bumpMap: this.textures.tableBump,
-      bumpScale: 0.025,
-      roughness: 0.82,
-      metalness: 0.04,
+      color: 0x8a5a3b,
+      roughness: 0.9,
+      metalness: 0.0,
     });
     this.tableMesh = new THREE.Mesh(tableGeo, tableMat);
     this.tableMesh.position.set(0, -0.5, 0);
     this.tableMesh.receiveShadow = true;
 
-    const frameGeo = createTableFramingGeometry(simBoard.cols, simBoard.rows);
-    const frameMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.58,
-      metalness: 0.08,
-    });
-    this.framingMesh = new THREE.Mesh(frameGeo, frameMat);
-    this.framingMesh.castShadow = true;
-    this.framingMesh.receiveShadow = true;
-
-    this.group.add(this.tableMesh, this.framingMesh, this.dynamicGroup);
+    this.group.add(this.tableMesh, this.dynamicGroup);
     this.rebuild(simBoard);
   }
 
@@ -121,12 +102,11 @@ export class BoardView {
 
     const { cols, rows, map } = simBoard;
     const tileCount = cols * rows;
-    const tileGeo = createBeveledTileGeometry();
+    const tileGeo = new THREE.BoxGeometry(0.95, 0.2, 0.95);
     const tileMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      map: this.textures.tileMap,
-      roughness: 0.72,
-      metalness: 0.04,
+      roughness: 0.85,
+      metalness: 0.0,
     });
     const tilesMesh = new THREE.InstancedMesh(tileGeo, tileMat, tileCount);
     tilesMesh.receiveShadow = true;
@@ -380,9 +360,6 @@ export class BoardView {
     this.disposeDynamic();
     this.tableMesh.geometry.dispose();
     (this.tableMesh.material as THREE.Material).dispose();
-    this.framingMesh.geometry.dispose();
-    (this.framingMesh.material as THREE.Material).dispose();
-    this.textures.dispose();
   }
 
   private applyDropPose(onTileClick?: () => void): void {

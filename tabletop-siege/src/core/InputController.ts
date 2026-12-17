@@ -12,7 +12,6 @@ export type GameIntent =
   | { type: 'cancel' }
   | { type: 'restart' }
   | { type: 'continueEndless' }
-  | { type: 'setDifficulty'; difficulty: number }
   | { type: 'startPlay' }
   | { type: 'togglePause' }
   | { type: 'setSpeed'; speed: 1 | 2 }

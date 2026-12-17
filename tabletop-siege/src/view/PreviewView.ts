@@ -23,13 +23,13 @@ export class PreviewView {
     }
     this.ghosts = ghosts;
 
-    // Unit-radius ring scaled dynamically to tower range (bright cream/gold contrast over dark grass)
+    // Unit-radius ring scaled dynamically to tower range (dark ink contrast over bright grass/path)
     const ringGeo = new THREE.RingGeometry(0.955, 1.0, 48);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xfdf6e7,
+      color: 0x2b2d42,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.85,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -39,9 +39,9 @@ export class PreviewView {
     const fillGeo = new THREE.CircleGeometry(1.0, 48);
     fillGeo.rotateX(-Math.PI / 2);
     const fillMat = new THREE.MeshBasicMaterial({
-      color: 0xffc857,
+      color: 0x2b2d42,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.14,
       side: THREE.DoubleSide,
       depthWrite: false,
     });

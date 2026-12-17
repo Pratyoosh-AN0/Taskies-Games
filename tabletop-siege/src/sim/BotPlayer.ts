@@ -290,7 +290,7 @@ export function runBot(
 
   const spendExperienced = (waveNum: number): void => {
     spendMixed(waveNum);
-    if (waveNum >= 12 && tryMergeDuplicates()) {
+    if (waveNum >= 9 && tryMergeDuplicates()) {
       spendMixed(waveNum);
     }
   };

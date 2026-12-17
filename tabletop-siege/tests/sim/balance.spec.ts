@@ -30,9 +30,10 @@ test('mixed bot beats Wave 5 boss and clears Wave 15 on >= 2/3 seeds while no mo
     }
   }
 
-  mkdirSync(path.resolve('artifacts'), { recursive: true });
+  const outDir = process.env.UPDATE_ARTIFACTS === '1' ? 'artifacts' : 'test-results';
+  mkdirSync(path.resolve(outDir), { recursive: true });
   writeFileSync(
-    path.resolve('artifacts/balance-report.json'),
+    path.resolve(outDir, 'balance-report.json'),
     JSON.stringify({ mixedResults, monoResults }, null, 2),
   );
 

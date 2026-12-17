@@ -95,7 +95,8 @@ test('Phase 3 UI: title, portrait rotation, tutorials, timer freeze, speed, paus
   // Title overlay visible on fresh load
   await expect(page.locator('#title-overlay')).toBeVisible();
   expect(await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.screen)).toBe('title');
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p3-title.png` });
+  const outDir = process.env.UPDATE_ARTIFACTS === '1' ? 'artifacts' : 'test-results';
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p3-title.png` });
 
   // Verify touch target sizes on Title
   const playBox = (await page.locator('#play-btn').boundingBox())!;
@@ -235,7 +236,7 @@ test('Phase 3 UI: title, portrait rotation, tutorials, timer freeze, speed, paus
   const elapsedAfter = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__!.elapsed);
   expect(elapsedAfter).toBe(elapsedBefore);
 
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p3-tutorial.png` });
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p3-tutorial.png` });
 
   // Space dismisses Dart tutorial WITHOUT calling Wave 1 and WITHOUT closing build panel
   await page.keyboard.press('Space');
@@ -270,7 +271,7 @@ test('Phase 3 UI: title, portrait rotation, tutorials, timer freeze, speed, paus
   await expect(page.locator('#build-panel')).toHaveClass(/panel-hidden/);
   expect(await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.towers)).toBe(1);
 
-  // Inspect tower: upgrade L2 (150 -> 110) -> verify L3 branch counter hints -> Branch A (110 -> 35) -> Sell (+115 -> 150)
+  // Inspect tower: upgrade L2 (150 -> 110) -> verify L3 branch counter hints -> Branch A (110 -> 35) -> Sell (+99 -> 134)
   await tapTile(page, topTile.c, topTile.r, isTouch);
   await expect(page.locator('#inspect-panel')).not.toHaveClass(/panel-hidden/);
   await page.locator('#upgrade-btn').click();
@@ -279,12 +280,12 @@ test('Phase 3 UI: title, portrait rotation, tutorials, timer freeze, speed, paus
   await page.locator('#branch-a-btn').click();
   await page.locator('#sell-btn').click();
   await expect(page.locator('#inspect-panel')).toHaveClass(/panel-hidden/);
-  expect(await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.coins)).toBe(150);
+  expect(await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.coins)).toBe(134);
 
   // Pause overlay & Reset Tips re-enables Dart tutorial and Intro tutorial
   await page.locator('#pause-btn').click();
   await expect(page.locator('#pause-overlay')).toBeVisible();
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p3-pause.png` });
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p3-pause.png` });
   await page.locator('#reset-tips-btn').click();
   const saveAfterReset = JSON.parse(
     (await page.evaluate(() => localStorage.getItem('tabletop-siege:v1')))!,
@@ -382,7 +383,7 @@ test('Phase 3 UI: title, portrait rotation, tutorials, timer freeze, speed, paus
     if (d.bossActive && d.bossHpFrac < 1) break;
   }
   await expect(page.locator('#boss-bar')).not.toHaveClass(/panel-hidden/);
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p3-play.png` });
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p3-play.png` });
 
   // Audit all visible interactive buttons >= 44x44 px
   const btnBoxes = await page.evaluate(() => {
@@ -408,7 +409,7 @@ test('Phase 3 UI: title, portrait rotation, tutorials, timer freeze, speed, paus
   await expect(page.locator('#end-overlay')).toBeVisible();
   await expect(page.locator('#end-title')).toHaveText('Victory!');
   await expect(page.locator('#end-new-best')).toBeVisible();
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p3-win.png` });
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p3-win.png` });
 
   const savedRaw = await page.evaluate(() => localStorage.getItem('tabletop-siege:v1'));
   expect(savedRaw).not.toBeNull();

@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BoardCamera } from '../core/BoardCamera';
 import { InputController } from '../core/InputController';
 import { Loop } from '../core/Loop';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
 import type { EnemyId } from '../data/enemies';
 import type { GridCoord } from '../data/maps';
-import { clampDifficulty, computeStars } from '../data/rules';
+import { computeStars } from '../data/rules';
 import { TOWER_ORDER, TOWERS, type BranchKey, type TowerId } from '../data/towers';
 import type { TutorialId } from '../data/tutorials';
 import { nextRunSeed } from '../sim/rng';
@@ -22,7 +21,6 @@ import {
   recordEndlessBestWave,
   recordStyleStars,
   resetTutorials,
-  setDifficultySetting,
   setMutedSetting,
   type SaveDataV1,
 } from '../systems/Storage';
@@ -47,6 +45,8 @@ const ENEMY_BURST_COLOR: Record<EnemyId, number> = {
   boss_golem: 0xff6b35,
 };
 
+const PICK_DOUBLE_CLICK_MS = 450;
+
 function randomSeed32(): number {
   const buf = new Uint32Array(1);
   crypto.getRandomValues(buf);
@@ -65,7 +65,6 @@ function readUrlSeed(): number | null {
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly envTarget: THREE.WebGLRenderTarget;
   private readonly urlSeedPinned: boolean;
   private readonly sim: Simulation;
   private readonly boardCamera: BoardCamera;
@@ -117,6 +116,7 @@ export class Game {
   private selectedTowerId: number | null = null;
   private mergeSourceId: number | null = null;
   private pickedTower: TowerId = 'dart';
+  private lastPickClick: { towerId: TowerId; timeMs: number } | null = null;
   private pausedForScreenshot = false;
   private reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   private lastSafePad = { top: 58, bottom: 70 };
@@ -147,10 +147,6 @@ export class Game {
   private readonly onCloseInspectClick = () => this.input.pushIntent({ type: 'cancel' });
   private readonly onTutorialGotItClick = () =>
     this.input.pushIntent({ type: 'dismissTutorial' });
-  private readonly onDifficultyInput = () => {
-    const val = Number(this.hud.difficultySlider.value);
-    this.input.pushIntent({ type: 'setDifficulty', difficulty: val });
-  };
   private readonly onPlayClick = () => this.input.pushIntent({ type: 'startPlay' });
   private readonly onResumeClick = () => this.input.pushIntent({ type: 'togglePause' });
   private readonly onPauseRestartClick = () =>
@@ -167,22 +163,11 @@ export class Game {
 
     const urlSeed = readUrlSeed();
     this.urlSeedPinned = urlSeed !== null;
-    this.sim = new Simulation(urlSeed ?? randomSeed32(), {
-      difficulty: this.save.settings.difficulty,
-    });
+    this.sim = new Simulation(urlSeed ?? randomSeed32());
 
     this.renderer = createRenderer(canvas);
     this.renderer.toneMappingExposure = this.tuning.exposure;
-    this.scene.background = new THREE.Color(0x6e452b);
-
-    // Guardrail 5: bake RoomEnvironment IBL once and dispose PMREMGenerator + RoomEnvironment immediately
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envTarget = pmrem.fromScene(roomEnv, 0.04);
-    this.scene.environment = this.envTarget.texture;
-    this.scene.environmentIntensity = 0.42;
-    roomEnv.dispose();
-    pmrem.dispose();
+    this.scene.background = new THREE.Color(0x8a5a3b);
 
     this.boardCamera = new BoardCamera(this.sim.board.cols, this.sim.board.rows);
     this.boardView = new BoardView(this.sim.board);
@@ -264,7 +249,6 @@ export class Game {
     this.hud.sellBtn.removeEventListener('click', this.onSellClick);
     this.hud.closeInspectBtn.removeEventListener('click', this.onCloseInspectClick);
     this.hud.tutorialGotItBtn.removeEventListener('click', this.onTutorialGotItClick);
-    this.hud.difficultySlider.removeEventListener('input', this.onDifficultyInput);
     this.hud.playBtn.removeEventListener('click', this.onPlayClick);
     this.hud.titleMuteBtn.removeEventListener('click', this.onMuteClick);
     this.hud.resumeBtn.removeEventListener('click', this.onResumeClick);
@@ -286,13 +270,12 @@ export class Game {
     this.boardView.dispose();
     this.towerView.dispose();
     this.vfxView.dispose();
-    this.envTarget.dispose();
     disposeObject3D(this.scene);
     this.renderer.dispose();
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0xfff5e4, 0x6b442a, 0.95);
+    const hemi = new THREE.HemisphereLight(0xfff8ec, 0x8a5a3b, 1.12);
     this.scene.add(hemi);
 
     const dir = new THREE.DirectionalLight(0xfff2d6, 1.35);
@@ -451,7 +434,6 @@ export class Game {
     this.hud.sellBtn.addEventListener('click', this.onSellClick);
     this.hud.closeInspectBtn.addEventListener('click', this.onCloseInspectClick);
     this.hud.tutorialGotItBtn.addEventListener('click', this.onTutorialGotItClick);
-    this.hud.difficultySlider.addEventListener('input', this.onDifficultyInput);
     this.hud.playBtn.addEventListener('click', this.onPlayClick);
     this.hud.titleMuteBtn.addEventListener('click', this.onMuteClick);
     this.hud.resumeBtn.addEventListener('click', this.onResumeClick);
@@ -532,19 +514,6 @@ export class Game {
       }
 
       switch (intent.type) {
-        case 'setDifficulty':
-          if (this.screen === 'title') {
-            this.save = setDifficultySetting(intent.difficulty);
-            this.sim.startRun(this.sim.run.runSeed, {
-              difficulty: this.save.settings.difficulty,
-            });
-            this.boardView.rebuild(this.sim.board);
-            this.towerView.reset();
-            this.enemyView.reset();
-            this.vfxView.reset();
-            this.hud.resetEffects();
-          }
-          break;
         case 'startPlay':
           void this.audio.unlock();
           this.screen = 'playing';
@@ -782,6 +751,7 @@ export class Game {
 
     this.selectedTowerId = null;
     this.selectedBuildTile = coord;
+    this.lastPickClick = null;
     this.refreshPreview();
     this.openTutorialIfNeeded(this.pickedTower);
   }
@@ -804,7 +774,23 @@ export class Game {
   }
 
   private handlePickTower(towerId: TowerId): void {
+    const now = performance.now();
+    const isDoubleClick =
+      this.selectedBuildTile !== null &&
+      !this.tutorialPaused &&
+      this.pickedTower === towerId &&
+      this.lastPickClick !== null &&
+      this.lastPickClick.towerId === towerId &&
+      now - this.lastPickClick.timeMs <= PICK_DOUBLE_CLICK_MS;
+
+    if (isDoubleClick) {
+      this.lastPickClick = null;
+      this.tryBuildSelected();
+      return;
+    }
+
     this.pickedTower = towerId;
+    this.lastPickClick = { towerId, timeMs: now };
     this.refreshPreview();
     if (this.selectedBuildTile) {
       this.openTutorialIfNeeded(towerId);
@@ -847,6 +833,7 @@ export class Game {
   private clearSelection(): void {
     this.selectedBuildTile = null;
     this.selectedTowerId = null;
+    this.lastPickClick = null;
     this.clearMergePick();
     this.closeTutorial();
     this.previewView.hide();
@@ -904,7 +891,7 @@ export class Game {
     this.paused = false;
     this.lastRunNewBest = false;
     this.boardCamera.clearShake();
-    this.sim.startRun(seed, { difficulty: this.save.settings.difficulty });
+    this.sim.startRun(seed);
     this.boardView.rebuild(this.sim.board);
     this.towerView.reset();
     this.enemyView.reset();
@@ -1068,7 +1055,6 @@ export class Game {
       towerCosts,
       inspect,
       mergePicking: this.mergeSourceId !== null,
-      difficulty: snap.difficulty,
       endlessMode: snap.endlessMode,
       endlessBestWave: this.save.endlessBestWave,
       stars: snap.state === 'won' ? computeStars(snap.lives) : 0,
@@ -1112,7 +1098,6 @@ export class Game {
       gameSpeed: this.gameSpeed,
       muted: this.audio.isMuted(),
       bestStars: this.save.bestStarsByStyle.kitchen ?? 0,
-      difficulty: snap.difficulty,
       endlessMode: snap.endlessMode,
       endlessBestWave: this.save.endlessBestWave,
       mergePicking: this.mergeSourceId !== null,
@@ -1247,11 +1232,6 @@ export class Game {
         this.screen = 'playing';
         this.syncHud();
         this.publishDiagnostics();
-      };
-      hooks.setDifficulty = (difficulty: number) => {
-        const clamped = clampDifficulty(difficulty);
-        this.save = setDifficultySetting(clamped);
-        this.restartWithSeed(this.sim.run.runSeed, false);
       };
       hooks.grantCoins = (amount: number) => {
         this.sim.coins = Math.max(0, Math.round(amount));

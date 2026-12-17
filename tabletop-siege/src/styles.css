@@ -805,36 +805,12 @@ button:disabled {
   transform: translate(-50%, -50%);
 }
 
-/* Phase 4 additions: Difficulty slider, Merge UI, Flying coins */
+/* Phase 4 additions: Merge UI, Flying coins */
 .title-records {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 6px;
-}
-
-.difficulty-box {
-  margin: 4px 0 12px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: rgba(233, 211, 163, 0.45);
-  border: 2px solid var(--ink);
-  text-align: left;
-}
-
-.difficulty-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.86rem;
-  margin-bottom: 4px;
-}
-
-#difficulty-slider {
-  width: 100%;
-  min-height: 36px;
-  accent-color: var(--frosting);
-  cursor: pointer;
 }
 
 #merge-btn {

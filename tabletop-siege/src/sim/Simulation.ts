@@ -1,7 +1,7 @@
 import type { EnemyId } from '../data/enemies';
 import { generateMap } from '../data/mapGenerator';
 import type { ParsedMap } from '../data/maps';
-import { clampDifficulty, computeStars, DIFFICULTY } from '../data/rules';
+import { computeStars } from '../data/rules';
 import { TOWERS, type BranchKey, type TowerId } from '../data/towers';
 import { EnemySim } from './EnemySim';
 import { GameEvents } from './GameEvents';
@@ -16,7 +16,6 @@ export type SimStateName = 'build' | 'wave' | 'won' | 'lost';
 
 export interface StartRunOptions {
   presetMap?: ParsedMap;
-  difficulty?: number;
 }
 
 export interface SimulationSnapshot {
@@ -25,7 +24,6 @@ export interface SimulationSnapshot {
   mapFallback: boolean;
   pathCells: number;
   state: SimStateName;
-  difficulty: number;
   endlessMode: boolean;
   wave: number;
   totalWaves: number;
@@ -54,16 +52,13 @@ export class Simulation {
   readonly events = new GameEvents();
 
   state: SimStateName = 'build';
-  difficulty: number = DIFFICULTY.default;
   coins = 200;
   lives = 20;
   maxLives = 20;
   elapsed = 0;
 
   constructor(initialSeed = 1, options?: StartRunOptions) {
-    this.difficulty = clampDifficulty(options?.difficulty ?? DIFFICULTY.default);
     this.run = new RunState(initialSeed);
-    this.applyDifficultyModifiers();
     this.board = this.buildBoard(this.run, options);
     this.enemies = new EnemySim(this.board);
     this.towers = new TowerSim(this.board);
@@ -75,9 +70,7 @@ export class Simulation {
   }
 
   startRun(seed: number, options?: StartRunOptions): void {
-    this.difficulty = clampDifficulty(options?.difficulty ?? this.difficulty);
     this.run = new RunState(seed);
-    this.applyDifficultyModifiers();
     this.board = this.buildBoard(this.run, options);
     this.enemies.setBoard(this.board);
     this.towers.setBoard(this.board);
@@ -320,7 +313,6 @@ export class Simulation {
       mapFallback: this.board.fallback,
       pathCells: this.board.map.path.length,
       state: this.state,
-      difficulty: this.difficulty,
       endlessMode: this.waves.endlessMode,
       wave: this.waves.currentWaveNumber,
       totalWaves: this.waves.totalWaves,
@@ -337,24 +329,6 @@ export class Simulation {
       bossTrait: boss.bossTrait,
       bossHpFrac: boss.frac,
     };
-  }
-
-  private applyDifficultyModifiers(): void {
-    if (this.difficulty === 1) return;
-    this.run.modifiers.add({
-      id: 'difficulty:hp',
-      scope: 'enemy',
-      stat: 'hp',
-      op: 'mul',
-      value: this.difficulty,
-    });
-    this.run.modifiers.add({
-      id: 'difficulty:speed',
-      scope: 'enemy',
-      stat: 'speed',
-      op: 'mul',
-      value: 1 + (this.difficulty - 1) * DIFFICULTY.speedSlope,
-    });
   }
 
   private buildBoard(run: RunState, options?: StartRunOptions): SimBoard {

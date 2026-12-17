@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { MAP_DEFINITIONS, parseMap } from '../../src/data/maps';
+import { RULES } from '../../src/data/rules';
 import { Simulation } from '../../src/sim/Simulation';
 
 function presetSim(seed = 1): Simulation {
@@ -222,7 +223,7 @@ test('Tesla branches: 3 vs 6 chain targets (0.7x falloff) and Overload 4th-shot 
   expect(bossRec.stunTimer).toBeLessThanOrEqual(0.31);
 
   // 70% sell refund after upgrades (150 + 120 + 225 = 495 -> floor(0.7 * 495) = 346)
-  const expectedRefund = Math.floor(tOv.spent * 0.7);
+  const expectedRefund = Math.floor(tOv.spent * RULES.sellRefund);
   const coinsBefore = simOv.coins;
   const refund = simOv.sellTower(tOv.id);
   expect(refund).toBe(expectedRefund);

@@ -1,4 +1,3 @@
-import { clampDifficulty, DIFFICULTY } from '../data/rules';
 import type { TowerId } from '../data/towers';
 
 export const SAVE_KEY = 'tabletop-siege:v1';
@@ -12,7 +11,6 @@ export interface SaveDataV1 {
   seenNudge: boolean;
   settings: {
     muted: boolean;
-    difficulty: number;
   };
 }
 
@@ -36,7 +34,6 @@ function defaultSave(): SaveDataV1 {
     seenNudge: false,
     settings: {
       muted: false,
-      difficulty: DIFFICULTY.default,
     },
   };
 }
@@ -105,9 +102,6 @@ export function migrateSave(raw: unknown): SaveDataV1 {
     if (typeof s.muted === 'boolean') {
       base.settings.muted = s.muted;
     }
-    if (typeof s.difficulty === 'number') {
-      base.settings.difficulty = clampDifficulty(s.difficulty);
-    }
   }
 
   return base;
@@ -165,15 +159,6 @@ export function recordStyleStars(
 export function setMutedSetting(muted: boolean, storage?: StorageLike | null): SaveDataV1 {
   const current = loadSave(storage);
   current.settings.muted = muted;
-  return writeSave(current, storage);
-}
-
-export function setDifficultySetting(
-  difficulty: number,
-  storage?: StorageLike | null,
-): SaveDataV1 {
-  const current = loadSave(storage);
-  current.settings.difficulty = clampDifficulty(difficulty);
   return writeSave(current, storage);
 }
 

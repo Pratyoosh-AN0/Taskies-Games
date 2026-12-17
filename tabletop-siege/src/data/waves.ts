@@ -27,8 +27,8 @@ export interface ActTuning {
 }
 
 export const ACTS: readonly ActTuning[] = deepFreeze([
-  { act: 1, minWave: 1, maxWave: 7, hpMult: 1.0, speedMult: 1.0, intervalMult: 1.0, bountyMult: 1.0 },
-  { act: 2, minWave: 8, maxWave: 11, hpMult: 1.25, speedMult: 1.0, intervalMult: 0.85, bountyMult: 1.25 },
+  { act: 1, minWave: 1, maxWave: 7, hpMult: 1.03, speedMult: 1.02, intervalMult: 1.0, bountyMult: 1.0 },
+  { act: 2, minWave: 8, maxWave: 11, hpMult: 1.25, speedMult: 1.01, intervalMult: 0.85, bountyMult: 1.25 },
   { act: 3, minWave: 12, maxWave: 15, hpMult: 1.5, speedMult: 1.06, intervalMult: 0.8, bountyMult: 1.5 },
 ]);
 

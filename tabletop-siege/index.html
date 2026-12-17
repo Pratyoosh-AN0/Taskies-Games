@@ -172,21 +172,6 @@
             <p id="title-best-stars" class="best-stars hidden"></p>
             <p id="title-endless-best" class="best-stars hidden"></p>
           </div>
-          <div class="difficulty-box">
-            <div class="difficulty-head">
-              <label for="difficulty-slider">Difficulty</label>
-              <strong id="difficulty-value">1.00× Normal</strong>
-            </div>
-            <input
-              id="difficulty-slider"
-              type="range"
-              min="0.75"
-              max="1.5"
-              step="0.05"
-              value="1.0"
-              aria-label="Difficulty multiplier"
-            />
-          </div>
           <div class="modal-actions">
             <button id="play-btn" class="btn-primary" type="button">Play</button>
             <button id="title-mute-btn" class="btn-secondary" type="button">Sound: On</button>
@@ -197,7 +182,6 @@
       <section id="pause-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
         <div class="modal-card">
           <h1 id="pause-title">Paused</h1>
-          <p id="pause-difficulty" class="modal-sub">Difficulty: 1.00× Normal</p>
           <div class="modal-actions">
             <button id="resume-btn" class="btn-primary" type="button">Resume</button>
             <button id="pause-restart-btn" class="btn-secondary" type="button">Restart Run</button>

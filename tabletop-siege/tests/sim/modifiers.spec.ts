@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { ENEMIES } from '../../src/data/enemies';
 import { RULES } from '../../src/data/rules';
 import { TOWERS } from '../../src/data/towers';
-import { WAVES } from '../../src/data/waves';
+import { ACTS, WAVES } from '../../src/data/waves';
 import { RunModifiers } from '../../src/sim/RunModifiers';
 
 test('RunModifiers resolves stats without mutating frozen src/data exports', () => {
@@ -43,7 +43,7 @@ test('RunModifiers resolves stats without mutating frozen src/data exports', () 
     value: 1.5,
   });
   const mouseW1 = mods.resolveEnemyStats('mouse', 1);
-  expect(mouseW1.hp).toBe(45);
+  expect(mouseW1.hp).toBe(Math.round(Math.round(ENEMIES.mouse.hp * ACTS[0].hpMult) * 1.5));
   expect(ENEMIES.mouse.hp).toBe(30);
 
   mods.add({
@@ -68,15 +68,15 @@ test('RunModifiers resolves stats without mutating frozen src/data exports', () 
     value: 2,
   });
   const econ = mods.resolveEconomy();
-  expect(econ.startCoins).toBe(250);
+  expect(econ.startCoins).toBe(RULES.startCoins + 50);
   expect(econ.waveClearBonusBase).toBe(RULES.waveClearBonusBase + 10);
   expect(econ.waveClearBonusPerWave).toBe(RULES.waveClearBonusPerWave * 2);
   expect(RULES.startCoins).toBe(200);
 
-  // Act bountyMult scaling (Wave 8 = Act 2 1.25x, Wave 12 = Act 3 1.5x)
+  // Act bountyMult scaling (Wave 8 = Act 2, Wave 12 = Act 3)
   const robotW8 = mods.resolveEnemyStats('robot', 8);
   const robotW12 = mods.resolveEnemyStats('robot', 12);
-  expect(robotW8.bounty).toBe(Math.round(ENEMIES.robot.bounty * 1.25));
-  expect(robotW12.bounty).toBe(Math.round(ENEMIES.robot.bounty * 1.5));
+  expect(robotW8.bounty).toBe(Math.round(ENEMIES.robot.bounty * ACTS[1].bountyMult));
+  expect(robotW12.bounty).toBe(Math.round(ENEMIES.robot.bounty * ACTS[2].bountyMult));
   expect(ENEMIES.robot.bounty).toBe(18);
 });

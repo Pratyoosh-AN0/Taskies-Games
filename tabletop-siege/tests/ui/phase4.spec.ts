@@ -14,7 +14,7 @@ async function tapTile(page: Page, c: number, r: number, isTouch: boolean): Prom
   }
 }
 
-test('Phase 4 UI: difficulty slider, drop-in skip, merge workflow, 16-tower kit, 3 bosses, VFX/shake/cake/coins, and Endless Mode', async ({
+test('Phase 4 UI: drop-in skip, merge workflow, 16-tower kit, 3 bosses, VFX/shake/cake/coins, and Endless Mode', async ({
   page,
 }, testInfo) => {
   const consoleErrors: string[] = [];
@@ -32,20 +32,7 @@ test('Phase 4 UI: difficulty slider, drop-in skip, merge workflow, 16-tower kit,
   await expect(page.locator('#game-canvas')).toBeVisible();
   await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 10);
 
-  // 1. Difficulty slider on Title screen adjusts & persists
-  const slider = page.locator('#difficulty-slider');
-  await expect(slider).toBeVisible();
-  await slider.fill('1.25');
-  await slider.dispatchEvent('input');
-  await expect(page.locator('#difficulty-value')).toContainText('1.25× Hard');
-  expect(await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.difficulty)).toBe(1.25);
-
-  // Reset to 1.00x Normal for combat verification
-  await slider.fill('1');
-  await slider.dispatchEvent('input');
-  await expect(page.locator('#difficulty-value')).toContainText('1.00× Normal');
-
-  // 2. Drop-in map intro triggers on Play, skips cleanly on Space WITHOUT dismissing 'intro'
+  // 1. Drop-in map intro triggers on Play, skips cleanly on Space WITHOUT dismissing 'intro'
   await page.locator('#play-btn').click();
   await expect(page.locator('#title-overlay')).toBeHidden();
   expect(await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.audioUnlocked)).toBe(true);
@@ -123,6 +110,17 @@ test('Phase 4 UI: difficulty slider, drop-in skip, merge workflow, 16-tower kit,
   await expect(page.locator('#inspect-stats')).toContainText('Lv 3 ★');
   await page.locator('#close-inspect-btn').click();
 
+  // Double-click turret picker button places turret immediately
+  await tapTile(page, ranked[2].c, ranked[2].r, isTouch);
+  if (await page.locator('#tutorial-got-it-btn').isVisible()) {
+    await page.locator('#tutorial-got-it-btn').click();
+  }
+  await expect(page.locator('#build-panel')).not.toHaveClass(/panel-hidden/);
+  await page.locator('#pick-dart').click();
+  await page.locator('#pick-dart').click();
+  await expect(page.locator('#build-panel')).toHaveClass(/panel-hidden/);
+  expect(await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.towers)).toBe(2);
+
   // 4. Showcase all 16 tower states simultaneously within budget (<= 120 draw calls)
   await page.evaluate(() => {
     window.__THREE_GAME_TEST_HOOKS__?.setState('build');
@@ -156,7 +154,8 @@ test('Phase 4 UI: difficulty slider, drop-in skip, merge workflow, 16-tower kit,
   const showcaseDiag = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__!);
   expect(showcaseDiag.towers).toBe(16);
   expect(showcaseDiag.renderer.calls).toBeLessThanOrEqual(120);
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p4-towers.png` });
+  const outDir = process.env.UPDATE_ARTIFACTS === '1' ? 'artifacts' : 'test-results';
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p4-towers.png` });
 
   // Reset board cleanly for Wave 5 / 10 / 15 combat checks
   await page.evaluate(() => {
@@ -200,7 +199,7 @@ test('Phase 4 UI: difficulty slider, drop-in skip, merge workflow, 16-tower kit,
 
   const combatDiag = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__!);
   expect(combatDiag.renderer.calls).toBeLessThanOrEqual(120);
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p4-combat.png` });
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p4-combat.png` });
 
   // Wait for camera shake to decay cleanly
   await page.evaluate(() => window.__THREE_GAME_TEST_HOOKS__?.simulate?.(2.0));
@@ -287,7 +286,7 @@ test('Phase 4 UI: difficulty slider, drop-in skip, merge workflow, 16-tower kit,
     (await page.evaluate(() => localStorage.getItem('tabletop-siege:v1')))!,
   );
   expect(savedAfterW16.endlessBestWave).toBeGreaterThanOrEqual(16);
-  await page.screenshot({ path: `artifacts/${testInfo.project.name}-p4-endless.png` });
+  await page.screenshot({ path: `${outDir}/${testInfo.project.name}-p4-endless.png` });
 
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
