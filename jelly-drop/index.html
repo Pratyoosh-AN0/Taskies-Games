@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#B8E8FC" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Jelly Drop</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Jelly Drop game canvas"></canvas>
+
+      <div id="score-popups" aria-hidden="true"></div>
+
+      <aside id="evolution-ring" class="evo-panel" aria-label="Jelly evolution ladder" data-ui-control></aside>
+
+      <aside id="hud" aria-label="Game status">
+        <div class="hud-card">
+          <div class="hud-label-row">
+            <span class="hud-label">Score</span>
+            <span id="daily-badge" class="daily-badge hidden">DAILY</span>
+          </div>
+          <strong id="score-value" class="hud-num">0</strong>
+        </div>
+
+        <div class="hud-card hud-desktop-only">
+          <span class="hud-label">Best</span>
+          <strong id="best-value" class="hud-num">0</strong>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Next</span>
+          <div class="next-wrap">
+            <span id="next-swatch" class="next-swatch" aria-hidden="true"></span>
+            <strong id="next-level" class="hud-num">Drop</strong>
+          </div>
+        </div>
+
+        <div class="hud-card hud-desktop-only">
+          <span class="hud-label">Best Blob</span>
+          <strong id="max-level-value" class="hud-num">Drop</strong>
+        </div>
+
+        <div class="hud-actions">
+          <button id="shake-btn" class="btn-accent" type="button" data-ui-control>
+            Shake (1)
+          </button>
+          <button id="pause-btn" class="btn-secondary" type="button" aria-label="Pause game" data-ui-control>
+            Pause
+          </button>
+          <button id="restart-btn" class="btn-secondary hud-desktop-only-btn" type="button" data-ui-control>
+            Restart
+          </button>
+        </div>
+
+        <p class="hud-hint hud-desktop-only">
+          Drag or ← / → to aim · Release or Space to drop · S shake · P pause · M mute · R restart
+        </p>
+      </aside>
+
+      <section id="loading-overlay" class="overlay" aria-label="Loading">
+        <div class="overlay-card">
+          <h1>Jelly Drop</h1>
+          <p class="overlay-sub">Preparing glass jar…</p>
+          <div class="loading-track"><div id="loading-fill" class="loading-fill"></div></div>
+        </div>
+      </section>
+
+      <section
+        id="pause-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pause-title"
+      >
+        <div class="overlay-card" data-ui-control>
+          <h1 id="pause-title">Paused</h1>
+          <p class="overlay-sub">Best Score: <strong id="pause-best">0</strong></p>
+          <div class="modal-actions">
+            <button id="resume-btn" class="btn-primary" type="button" data-ui-control>
+              Resume
+            </button>
+            <button id="pause-restart-btn" class="btn-secondary" type="button" data-ui-control>
+              Restart Run
+            </button>
+            <div class="modal-row">
+              <button id="mute-btn" class="btn-secondary" type="button" data-ui-control>
+                Sound: On
+              </button>
+              <button id="haptics-btn" class="btn-secondary" type="button" data-ui-control>
+                Haptics: On
+              </button>
+            </div>
+            <button id="daily-btn" class="btn-secondary" type="button" data-ui-control>
+              Daily Seed: Off
+            </button>
+            <button id="palette-btn" class="btn-secondary" type="button" data-ui-control>
+              Palette: Pastel Classic
+            </button>
+            <button id="stats-btn" class="btn-secondary" type="button" data-ui-control>
+              Stats
+            </button>
+            <p class="modal-note">Toggling Daily restarts the current run.</p>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="stats-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stats-title"
+      >
+        <div class="overlay-card" data-ui-control>
+          <h1 id="stats-title">Lifetime Stats</h1>
+          <div class="stats-grid">
+            <div class="stat-cell">
+              <span class="hud-label">Runs</span>
+              <strong id="stat-runs" class="hud-num">0</strong>
+            </div>
+            <div class="stat-cell">
+              <span class="hud-label">Best</span>
+              <strong id="stat-best" class="hud-num">0</strong>
+            </div>
+            <div class="stat-cell">
+              <span class="hud-label">Daily Best</span>
+              <strong id="stat-daily-best" class="hud-num">0</strong>
+            </div>
+            <div class="stat-cell">
+              <span class="hud-label">Merges</span>
+              <strong id="stat-merges" class="hud-num">0</strong>
+            </div>
+            <div class="stat-cell">
+              <span class="hud-label">Supernovas</span>
+              <strong id="stat-supernovas" class="hud-num">0</strong>
+            </div>
+            <div class="stat-cell">
+              <span class="hud-label">Best Blob</span>
+              <strong id="stat-highest" class="hud-num">Drop</strong>
+            </div>
+          </div>
+          <p class="overlay-sub">
+            Palettes Unlocked: <strong id="stat-palettes">1 / 4</strong>
+          </p>
+          <button id="stats-close-btn" class="btn-primary" type="button" data-ui-control>
+            Back
+          </button>
+        </div>
+      </section>
+
+      <section
+        id="gameover-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="gameover-title"
+      >
+        <div class="overlay-card" data-ui-control>
+          <h1 id="gameover-title">Jar Overflowed!</h1>
+          <p class="overlay-score">Score: <strong id="final-score">0</strong></p>
+          <p class="overlay-sub">
+            Best: <strong id="final-best">0</strong> · Highest: <strong id="final-level">Drop</strong>
+          </p>
+          <button id="gameover-restart-btn" class="btn-primary" type="button" data-ui-control>
+            Play Again
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

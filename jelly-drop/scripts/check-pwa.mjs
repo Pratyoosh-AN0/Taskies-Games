@@ -1,0 +1,83 @@
+import { spawn } from 'node:child_process';
+import { readdirSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { chromium } from '@playwright/test';
+
+const DIST_DIR = resolve('dist');
+const PREVIEW_URL = 'http://127.0.0.1:4192';
+
+function walkBytes(dir) {
+  let raw = 0;
+  for (const name of readdirSync(dir)) {
+    if (name.endsWith('.map')) continue;
+    const p = resolve(dir, name);
+    const st = statSync(p);
+    if (st.isDirectory()) raw += walkBytes(p);
+    else raw += st.size;
+  }
+  return raw;
+}
+
+const rawBytes = walkBytes(DIST_DIR);
+console.log(`Dist size: ${(rawBytes / 1024).toFixed(1)} kB raw`);
+if (rawBytes >= 3 * 1024 * 1024) {
+  throw new Error(`Dist exceeds 3 MB ceiling: ${rawBytes} bytes`);
+}
+
+const srv = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', '4192', '--strictPort'], {
+  shell: true,
+  stdio: 'ignore',
+});
+
+async function waitForServer(timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(PREVIEW_URL);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('Preview server did not start in time');
+}
+
+try {
+  await waitForServer();
+  const res = await fetch(`${PREVIEW_URL}/manifest.webmanifest`);
+  if (!res.ok) throw new Error(`Manifest HTTP ${res.status}`);
+  const manifest = await res.json();
+  console.log(`Manifest OK (${res.status}): ${manifest.name}, display=${manifest.display}`);
+
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  await page.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
+  const sw = await page.evaluate(async () => {
+    if (!('serviceWorker' in navigator)) return { supported: false };
+    const reg = await navigator.serviceWorker.ready;
+    return {
+      supported: true,
+      scope: reg.scope,
+      activeState: reg.active?.state ?? null,
+    };
+  });
+  console.log(`Service worker: ${JSON.stringify(sw)}`);
+  await browser.close();
+
+  if (!sw.supported || sw.activeState !== 'activated') {
+    throw new Error(`Service worker not activated: ${JSON.stringify(sw)}`);
+  }
+  if (errors.length > 0) {
+    throw new Error(`Preview console/page errors: ${errors.join('; ')}`);
+  }
+  console.log('PWA preview check PASSED');
+} finally {
+  srv.kill();
+}
