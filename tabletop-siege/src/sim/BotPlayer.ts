@@ -275,14 +275,23 @@ export function runBot(
     }
   };
 
+  const tileRank = new Map<string, number>();
+  for (let i = 0; i < ranked25.length; i += 1) {
+    tileRank.set(`${ranked25[i].c},${ranked25[i].r}`, i);
+  }
+
   const tryMergeDuplicates = (): boolean => {
-    if (sim.towers.count < 12 || sim.coins < 220) return false;
+    if (sim.towers.count < 11 || sim.coins < 150) return false;
     for (let i = 0; i < sim.towers.towers.length; i += 1) {
-      const target = sim.towers.towers[i];
-      if (target.level < 2 || target.mergeRank >= 1) continue;
-      const partners = sim.towers.findMergePartners(target.id);
+      const a = sim.towers.towers[i];
+      if (a.towerId === 'frost' || a.level < 2 || a.mergeRank >= 1) continue;
+      const partners = sim.towers.findMergePartners(a.id);
       if (partners.length > 0) {
-        return sim.mergeTowers(target.id, partners[0].id);
+        const b = partners[0];
+        const rankA = tileRank.get(`${a.c},${a.r}`) ?? 999;
+        const rankB = tileRank.get(`${b.c},${b.r}`) ?? 999;
+        const [targetId, partnerId] = rankA <= rankB ? [a.id, b.id] : [b.id, a.id];
+        return sim.mergeTowers(targetId, partnerId);
       }
     }
     return false;
@@ -290,7 +299,7 @@ export function runBot(
 
   const spendExperienced = (waveNum: number): void => {
     spendMixed(waveNum);
-    if (waveNum >= 9 && tryMergeDuplicates()) {
+    if (waveNum >= 12 && tryMergeDuplicates()) {
       spendMixed(waveNum);
     }
   };
@@ -299,6 +308,9 @@ export function runBot(
     const waveNum = sim.waves.currentWaveNumber;
     if (policy === 'mixed') {
       spendMixed(waveNum);
+      if (waveNum >= 12 && tryMergeDuplicates()) {
+        spendMixed(waveNum);
+      }
     } else if (policy === 'novice') {
       spendNovice(waveNum);
     } else if (policy === 'experienced') {
@@ -310,6 +322,8 @@ export function runBot(
   };
 
   let steps = 0;
+  const spendsMidWave = policy === 'mixed' || policy === 'experienced';
+  const midWaveInterval = Math.max(1, Math.round(1 / dt));
   while (steps < stepsMax && (sim.state === 'build' || sim.state === 'wave')) {
     if (sim.waves.canCall) {
       spend();
@@ -317,6 +331,8 @@ export function runBot(
       if (callRes.started && callRes.bonus > 0) {
         totalCoinsEarned += callRes.bonus;
       }
+    } else if (spendsMidWave && steps % midWaveInterval === 0) {
+      spend();
     }
     sim.step(dt);
     steps += 1;
