@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#070a14" />
+    <title>Cursor Clash — Neon Parry Duel</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23070a14'/><polygon points='32,8 52,52 32,42 12,52' fill='%2300f0ff'/></svg>"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <header id="hud-top">
+        <div class="hud-pill" aria-label="Alive cursors">
+          <span class="label">ALIVE</span>
+          <strong id="hud-alive">6 / 6</strong>
+        </div>
+
+        <div class="hud-pill speed-pill" aria-label="Orb speed">
+          <span class="label">ORB</span>
+          <strong id="hud-speed">405 u/s</strong>
+        </div>
+
+        <button
+          id="btn-restart"
+          class="icon-btn"
+          type="button"
+          data-ui-control="true"
+          aria-label="Restart round"
+          title="Restart (R)"
+        >
+          ↻
+        </button>
+      </header>
+
+      <div id="hud-clash" aria-live="polite">CLASH ×2!</div>
+      <div id="hud-countdown" aria-live="polite"></div>
+
+      <div id="action-cluster">
+        <button
+          id="btn-dash"
+          class="action-btn dash-btn"
+          type="button"
+          data-ui-control="true"
+          aria-label="Blink Dash"
+        >
+          <span class="btn-title">DASH</span>
+          <span id="dash-cd" class="btn-sub">READY</span>
+        </button>
+
+        <button
+          id="btn-parry"
+          class="action-btn parry-btn"
+          type="button"
+          data-ui-control="true"
+          aria-label="Parry Orb"
+        >
+          <span class="btn-title">PARRY</span>
+          <span class="btn-sub">SPACE / TAP</span>
+        </button>
+      </div>
+
+      <section id="end-overlay" role="dialog" aria-modal="true" aria-labelledby="end-title">
+        <div class="end-card">
+          <h1 id="end-title" class="end-title">VICTORY!</h1>
+          <div id="end-stats" class="end-stats"></div>
+          <button
+            id="btn-play-again"
+            class="primary-btn"
+            type="button"
+            data-ui-control="true"
+          >
+            Play Again (R)
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

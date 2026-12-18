@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "module": "ESNext",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@shell/headless": ["../shared/shell/src/headless.ts"],
+      "@shell/three": ["../shared/shell/src/three.ts"],
+      "@shell/audio": ["../shared/shell/src/audio.ts"],
+      "@shell/platform": ["../shared/shell/src/platform.ts"],
+      "@shell/debug": ["../shared/shell/src/debug.ts"],
+      "three": ["./node_modules/@types/three"]
+    }
+  },
+  "include": ["src", "tests", "vite.config.ts", "playwright.config.ts"]
+}
