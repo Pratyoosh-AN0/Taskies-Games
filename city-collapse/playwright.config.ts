@@ -35,7 +35,7 @@ export default defineConfig({
     },
     {
       name: 'mobile-landscape',
-      testMatch: /tests\/ui\/phase3\.spec\.ts/,
+      testMatch: /tests\/ui\/phase[34]\.spec\.ts/,
       use: {
         ...devices['Pixel 7 landscape'],
         viewport: { width: 844, height: 390 },

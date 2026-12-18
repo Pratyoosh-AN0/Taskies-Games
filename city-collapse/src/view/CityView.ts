@@ -19,6 +19,7 @@ export class CityView {
   private readonly chunkMeshes: THREE.InstancedMesh[] = [];
   private readonly propsMesh: THREE.InstancedMesh;
   private readonly debrisMesh: THREE.InstancedMesh;
+  private readonly projectilesMesh: THREE.InstancedMesh;
   private readonly rocketMesh: THREE.Mesh;
   private readonly flashMesh: THREE.Mesh;
 
@@ -118,6 +119,15 @@ export class CityView {
     this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.initInstanceColors(this.debrisMesh, debrisCap);
     this.scene.add(this.debrisMesh);
+
+    // 4b. Pooled throwables & clink sparks InstancedMesh (1 draw call)
+    this.projectilesMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, 48);
+    this.projectilesMesh.count = 0;
+    this.projectilesMesh.frustumCulled = false;
+    this.projectilesMesh.castShadow = false;
+    this.projectilesMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.initInstanceColors(this.projectilesMesh, 48);
+    this.scene.add(this.projectilesMesh);
 
     // 5. Prototype RPG rocket & explosion flash
     this.rocketMesh = new THREE.Mesh(
@@ -372,6 +382,46 @@ export class CityView {
       this.debrisMesh.instanceMatrix.needsUpdate = true;
       if (this.debrisMesh.instanceColor) {
         this.debrisMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // 4b. Sync throwables & clink sparks
+    let tCount = 0;
+    for (let i = 0; i < sim.throwables.items.length && tCount < 48; i += 1) {
+      const item = sim.throwables.items[i];
+      if (!item.active) continue;
+      this.dummy.position.set(item.x, item.y, item.z);
+      this.dummy.rotation.set(0, 0, 0);
+      if (item.kind === 'dynamite') {
+        this.dummy.scale.set(0.24, 0.24, 0.42);
+        const blink = item.fuseTimer <= 0.45 && Math.floor(item.fuseTimer * 16) % 2 === 0;
+        this.tmpColor.setHex(blink ? 0xffd447 : 0xd93829);
+      } else {
+        this.dummy.scale.setScalar(0.16);
+        this.tmpColor.setHex(0xff7a3d);
+      }
+      this.dummy.updateMatrix();
+      this.projectilesMesh.setMatrixAt(tCount, this.dummy.matrix);
+      this.projectilesMesh.setColorAt(tCount, this.tmpColor);
+      tCount += 1;
+    }
+    for (let i = 0; i < sim.throwables.sparks.length && tCount < 48; i += 1) {
+      const sp = sim.throwables.sparks[i];
+      if (!sp.active) continue;
+      this.dummy.position.set(sp.x, sp.y, sp.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.setScalar(0.11);
+      this.dummy.updateMatrix();
+      this.projectilesMesh.setMatrixAt(tCount, this.dummy.matrix);
+      this.tmpColor.setHex(0xffdf4d);
+      this.projectilesMesh.setColorAt(tCount, this.tmpColor);
+      tCount += 1;
+    }
+    this.projectilesMesh.count = tCount;
+    if (tCount > 0) {
+      this.projectilesMesh.instanceMatrix.needsUpdate = true;
+      if (this.projectilesMesh.instanceColor) {
+        this.projectilesMesh.instanceColor.needsUpdate = true;
       }
     }
 

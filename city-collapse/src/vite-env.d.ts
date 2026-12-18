@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+import type { ToolId } from './data/tools';
+
 declare global {
   interface CityDiagnostics {
     frame: number;
@@ -14,7 +16,10 @@ declare global {
     rebuildMs: number;
     toolId: string;
     toolName: string;
+    toolCount: number;
     unlockedTools: string[];
+    activeThrowables: number;
+    sledgeCharge: number;
     timeLeftSec: number;
     score: number;
     meterScore: number;
@@ -54,8 +59,10 @@ declare global {
     startDaily(): number;
     cutTallestTower(): number;
     setPlayerPose(x: number, y: number, z: number, yaw: number, pitch: number): void;
-    selectTool(id: 'fists' | 'sledgehammer' | 'rpg'): boolean;
-    fire(): boolean;
+    selectTool(id: ToolId): boolean;
+    fire(chargeNorm?: number): boolean;
+    beginCharge(): void;
+    releaseCharge(): boolean;
     cutTowerBase(buildingIndex: number, minLocalX: number, maxLocalX: number, maxLocalY: number): number;
     simulate(seconds: number): void;
     setTimeLeft(seconds: number): void;

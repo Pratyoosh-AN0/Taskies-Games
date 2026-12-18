@@ -1,5 +1,5 @@
 import { BONUSES, COMBO, RUN, STARS, TIME_EXT } from '../data/run';
-import { PHASE3_TOOLS, ToolId, getNextToolSpec, getUnlockedTools } from '../data/tools';
+import { PHASE4_TOOLS, ToolId, getNextToolSpec, getUnlockedTools } from '../data/tools';
 
 export type CueKind = 'time' | 'bonus' | 'unlock';
 
@@ -77,7 +77,7 @@ export class RunSim {
 
     this.unlockedTools.clear();
     if (sliceMode) {
-      for (const t of PHASE3_TOOLS) this.unlockedTools.add(t.id);
+      for (const t of PHASE4_TOOLS) this.unlockedTools.add(t.id);
     } else {
       this.unlockedTools.add('fists');
     }
@@ -274,7 +274,8 @@ export class RunSim {
   getNextToolInfo(): { name: string; remainingMeter: number; progress: number } | null {
     const next = getNextToolSpec(this.meterScore);
     if (!next) return null;
-    const prevThreshold = next.id === 'sledgehammer' ? 0 : 200;
+    const idx = PHASE4_TOOLS.findIndex((t) => t.id === next.id);
+    const prevThreshold = idx > 0 ? PHASE4_TOOLS[idx - 1].meterThreshold : 0;
     const span = Math.max(1, next.meterThreshold - prevThreshold);
     const progress = Math.max(0, Math.min(1, (this.meterScore - prevThreshold) / span));
     return {

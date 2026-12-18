@@ -46,6 +46,24 @@ body {
   z-index: 5;
 }
 
+.charge-ring {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  border: 3px solid #ffc83d;
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(255, 200, 61, 0.65);
+  transform: translate(-50%, -50%) scale(0.6);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.charge-ring.hidden {
+  display: none;
+}
+
 #hud {
   position: fixed;
   top: calc(env(safe-area-inset-top, 0px) + 8px);

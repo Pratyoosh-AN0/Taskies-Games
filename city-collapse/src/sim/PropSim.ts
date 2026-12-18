@@ -121,6 +121,7 @@ export class PropSim {
     radius: number,
     baseDamage: number,
     toolTier: number,
+    knockbackMult = 1,
   ): PropImpactResult {
     let destroyedCount = 0;
     let scoreGained = 0;
@@ -149,7 +150,7 @@ export class PropSim {
 
       // Apply knockback / skid velocity (even if destroyed, or especially when skidding)
       const inv = dist > 0.05 ? 1 / dist : 1;
-      const impulse = (7.5 + baseDamage * 0.35) * p.knockbackScale * falloff;
+      const impulse = (7.5 + baseDamage * 0.35) * p.knockbackScale * knockbackMult * falloff;
       p.vx += dx * inv * impulse;
       p.vy = Math.max(p.vy, 1.8 * falloff);
       p.vz += dz * inv * impulse;

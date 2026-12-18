@@ -5,7 +5,7 @@ import { SoundFx } from '../audio/SoundFx';
 import { REBUILD_BUDGET } from '../data/city';
 import { PALETTE, PLAYER, SOLVER } from '../data/physics';
 import { RUN, STARS, dailyDateKey, dailySeedFromDate } from '../data/run';
-import { PHASE3_TOOLS, getToolSpec, type ToolId } from '../data/tools';
+import { PHASE4_TOOLS, getToolSpec, type ToolId } from '../data/tools';
 import { CitySim, type SimEvent } from '../sim/CitySim';
 import { CityView } from '../view/CityView';
 
@@ -90,6 +90,7 @@ export class Game {
   private readonly muteBtnEl: HTMLButtonElement;
   private readonly muteLabelEl: HTMLElement;
   private readonly cueBannerEl: HTMLElement;
+  private readonly chargeRingEl: HTMLElement;
   private readonly lockOverlayEl: HTMLElement;
   private readonly wipeOverlayEl: HTMLElement;
   private readonly resumeBtn: HTMLButtonElement;
@@ -166,6 +167,7 @@ export class Game {
     this.muteBtnEl = document.getElementById('mute-btn') as HTMLButtonElement;
     this.muteLabelEl = document.getElementById('mute-label')!;
     this.cueBannerEl = document.getElementById('cue-banner')!;
+    this.chargeRingEl = document.getElementById('charge-ring')!;
     this.lockOverlayEl = document.getElementById('lock-overlay')!;
     this.wipeOverlayEl = document.getElementById('wipe-overlay')!;
     this.resumeBtn = document.getElementById('resume-btn') as HTMLButtonElement;
@@ -212,6 +214,7 @@ export class Game {
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('pointerdown', this.onFirstGesture);
     window.removeEventListener('touchstart', this.onFirstGesture);
     window.removeEventListener('mousemove', this.onMouseMove);
@@ -246,10 +249,12 @@ export class Game {
   private pauseGame(showOverlay = true): void {
     this.paused = true;
     this.sim.run.paused = true;
+    this.sim.player.cancelCharge();
     this.keys.clear();
     if (showOverlay && !this.resultsShown) {
       this.lockOverlayEl.classList.remove('hidden');
     }
+    this.syncHud();
     this.publishDiagnostics();
   }
 
@@ -301,6 +306,7 @@ export class Game {
   private openResultsScreen(): void {
     this.resultsShown = true;
     this.resultsOpenedAtMs = performance.now();
+    this.sim.player.cancelCharge();
     this.keys.clear();
 
     try {
@@ -412,6 +418,12 @@ export class Game {
         this.view.triggerFlash(ev.x, ev.y, ev.z, ev.radius);
         this.view.triggerCameraShake(0.18, 0.28);
         this.sfx.playExplosion();
+      } else if (ev.type === 'pop') {
+        this.view.triggerFlash(ev.x, ev.y, ev.z, 1.1);
+        this.view.triggerCameraShake(0.05, 0.1);
+        this.sfx.playPop();
+      } else if (ev.type === 'beep') {
+        this.sfx.playBeep(ev.urgency);
       } else if (ev.type === 'topple') {
         this.view.triggerCameraShake(0.24, 0.42);
         this.sfx.playTimeBonus();
@@ -478,6 +490,14 @@ export class Game {
       this.meterFillEl.style.width = '100%';
       this.meterNextEl.textContent = 'All Tools Unlocked!';
     }
+
+    const chargeNorm = this.sim.player.getChargeNorm();
+    if (chargeNorm > 0 && !this.paused && !this.resultsShown) {
+      this.chargeRingEl.classList.remove('hidden');
+      this.chargeRingEl.style.transform = `translate(-50%, -50%) scale(${(0.75 + chargeNorm * 0.75).toFixed(2)})`;
+    } else {
+      this.chargeRingEl.classList.add('hidden');
+    }
   }
 
   private triggerWipe(): void {
@@ -511,13 +531,14 @@ export class Game {
     return totalMs;
   }
 
-  private cycleUnlockedTool(): void {
-    const unlocked = PHASE3_TOOLS.filter((t) => this.sim.run.unlockedTools.has(t.id));
+  private cycleUnlockedTool(dir = 1): void {
+    const unlocked = PHASE4_TOOLS.filter((t) => this.sim.run.unlockedTools.has(t.id));
     if (unlocked.length <= 1) return;
     const idx = unlocked.findIndex((t) => t.id === this.sim.player.toolId);
-    const next = unlocked[(idx + 1) % unlocked.length];
+    const next = unlocked[(idx + dir + unlocked.length) % unlocked.length];
     this.sim.selectTool(next.id);
     this.syncHud();
+    this.publishDiagnostics();
   }
 
   private bindEvents(): void {
@@ -530,6 +551,7 @@ export class Game {
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.canvas.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('pointerdown', this.onFirstGesture, { passive: true });
     window.addEventListener('touchstart', this.onFirstGesture, { passive: true });
     window.addEventListener('mousemove', this.onMouseMove);
@@ -617,7 +639,23 @@ export class Game {
       return;
     }
     if (!this.paused) {
-      this.sim.usePrimaryTool();
+      const spec = getToolSpec(this.sim.player.toolId);
+      if (spec.chargeMaxSec > 0) {
+        this.sim.player.beginCharge();
+      } else {
+        this.sfx.playSwing(spec.tier >= 3);
+        this.sim.usePrimaryTool();
+        this.processSimEvents();
+      }
+    }
+  };
+
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button !== 0 || !this.sim.player.charging) return;
+    const chargeNorm = this.sim.player.releaseCharge();
+    if (!this.paused && !this.resultsShown) {
+      this.sfx.playSwing(true);
+      this.sim.usePrimaryTool(chargeNorm);
       this.processSimEvents();
     }
   };
@@ -665,13 +703,37 @@ export class Game {
       return;
     }
     if (e.code === 'Digit2') {
-      this.sim.selectTool(this.sim.sliceMode ? 'rpg' : 'sledgehammer');
+      this.sim.selectTool(this.sim.sliceMode ? 'rpg' : 'wooden_hammer');
       this.syncHud();
       return;
     }
     if (e.code === 'Digit3') {
-      this.sim.selectTool(this.sim.sliceMode ? 'fists' : 'rpg');
+      this.sim.selectTool(this.sim.sliceMode ? 'fists' : 'ball_peen');
       this.syncHud();
+      return;
+    }
+    if (e.code === 'Digit4') {
+      this.sim.selectTool('sledgehammer');
+      this.syncHud();
+      return;
+    }
+    if (e.code === 'Digit5') {
+      this.sim.selectTool('firecrackers');
+      this.syncHud();
+      return;
+    }
+    if (e.code === 'Digit6') {
+      this.sim.selectTool('dynamite');
+      this.syncHud();
+      return;
+    }
+    if (e.code === 'Digit7') {
+      this.sim.selectTool('rpg');
+      this.syncHud();
+      return;
+    }
+    if (e.code === 'KeyQ') {
+      this.cycleUnlockedTool(-1);
       return;
     }
     if (e.code === 'KeyR') {
@@ -712,7 +774,10 @@ export class Game {
       rebuildMs: this.sim.lastRebuildMs,
       toolId: this.sim.player.toolId,
       toolName: getToolSpec(this.sim.player.toolId).name,
+      toolCount: PHASE4_TOOLS.length,
       unlockedTools: Array.from(this.sim.run.unlockedTools),
+      activeThrowables: this.sim.throwables.activeCount,
+      sledgeCharge: this.sim.player.getChargeNorm(),
       timeLeftSec: Math.round(this.sim.run.timeLeftSec * 100) / 100,
       score: this.sim.run.score,
       meterScore: this.sim.run.meterScore,
@@ -790,8 +855,21 @@ export class Game {
         this.publishDiagnostics();
         return ok;
       },
-      fire: () => {
-        const ok = this.sim.usePrimaryTool();
+      fire: (chargeNorm = 0) => {
+        const ok = this.sim.usePrimaryTool(chargeNorm);
+        this.processSimEvents();
+        this.syncHud();
+        this.publishDiagnostics();
+        return ok;
+      },
+      beginCharge: () => {
+        this.sim.player.beginCharge();
+        this.syncHud();
+        this.publishDiagnostics();
+      },
+      releaseCharge: () => {
+        const chargeNorm = this.sim.player.releaseCharge();
+        const ok = this.sim.usePrimaryTool(chargeNorm);
         this.processSimEvents();
         this.syncHud();
         this.publishDiagnostics();

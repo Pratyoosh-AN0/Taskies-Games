@@ -9,12 +9,15 @@ import { PlayerSim } from './PlayerSim';
 import { PropSim } from './PropSim';
 import { RunSim } from './RunSim';
 import { StructureSim } from './StructureSim';
+import { ThrowableSim } from './ThrowableSim';
 import { VoxelGrid } from './VoxelGrid';
 
 export type SimEvent =
   | { type: 'hit'; x: number; y: number; z: number; destroyed: number }
   | { type: 'clink'; x: number; y: number; z: number }
   | { type: 'explosion'; x: number; y: number; z: number; radius: number }
+  | { type: 'pop'; x: number; y: number; z: number }
+  | { type: 'beep'; x: number; y: number; z: number; urgency: number }
   | { type: 'topple'; buildingName: string; x: number; z: number; cells: number };
 
 export class CitySim {
@@ -24,6 +27,7 @@ export class CitySim {
   readonly props = new PropSim();
   readonly player = new PlayerSim();
   readonly run = new RunSim();
+  readonly throwables = new ThrowableSim();
 
   // Preallocated ring queue for structure solves (zero GC allocations)
   private readonly solveRing = new Int32Array(32);
@@ -141,6 +145,7 @@ export class CitySim {
     this.events.length = 0;
     this.hasBlast = false;
     this.collapse.reset();
+    this.throwables.reset();
   }
 
   drainEvents(out: SimEvent[] = []): SimEvent[] {
@@ -154,11 +159,12 @@ export class CitySim {
 
   selectTool(id: ToolId): boolean {
     if (!this.run.unlockedTools.has(id)) return false;
+    this.player.cancelCharge();
     this.player.toolId = id;
     return true;
   }
 
-  usePrimaryTool(): boolean {
+  usePrimaryTool(chargeNorm = 0): boolean {
     if (this.run.ended || this.run.paused) return false;
     if (!this.player.canFire()) return false;
     const spec = getToolSpec(this.player.toolId);
@@ -166,15 +172,62 @@ export class CitySim {
       return this.player.launchRocket();
     }
 
-    const hit = this.player.raycastBuildings(spec.range, this.buildings, this.activeBuildingCount);
-    this.player.cooldown = spec.cooldownSec;
-
-    // Check props along look ray; if a prop is closer than the building hit, strike the prop
-    const eyeY = this.player.y + 1.6;
+    const eyeY = this.player.eyeY;
     const cp = Math.cos(this.player.pitch);
     const dx = -Math.sin(this.player.yaw) * cp;
     const dy = Math.sin(this.player.pitch);
     const dz = -Math.cos(this.player.yaw) * cp;
+
+    if (spec.isThrowable) {
+      this.player.cooldown = spec.cooldownSec;
+      const sx = this.player.x + dx * 0.5;
+      const sy = eyeY + dy * 0.5 - 0.1;
+      const sz = this.player.z + dz * 0.5;
+      if (spec.id === 'firecrackers') {
+        return (
+          this.throwables.spawnFirecrackers(
+            sx,
+            sy,
+            sz,
+            dx,
+            dy,
+            dz,
+            spec.projectileSpeed,
+            spec.damage,
+            spec.radius,
+            spec.tier,
+            spec.fuseSec,
+            spec.clusterCount,
+            this.seed + Math.round(this.run.elapsedSec * 60),
+          ) > 0
+        );
+      }
+      return this.throwables.spawnDynamite(
+        sx,
+        sy,
+        sz,
+        dx,
+        dy,
+        dz,
+        spec.projectileSpeed,
+        spec.damage,
+        spec.radius,
+        spec.tier,
+        spec.fuseSec,
+      );
+    }
+
+    const hit = this.player.raycastBuildings(spec.range, this.buildings, this.activeBuildingCount);
+    this.player.cooldown = spec.cooldownSec;
+
+    const clampedCharge = Math.max(0, Math.min(1, chargeNorm));
+    const dmg = Math.max(
+      1,
+      Math.round(spec.damage * (1 + clampedCharge * (spec.chargeDamageMult - 1))),
+    );
+    const kbMult = spec.knockbackMult * (1 + clampedCharge * (spec.chargeKnockbackMult - 1));
+
+    // Check props along look ray; if a prop is closer than the building hit, strike the prop
     let bestDist = hit.hit ? hit.dist : spec.range;
     let bestX = 0;
     let bestY = 0;
@@ -200,11 +253,11 @@ export class CitySim {
     }
 
     if (foundCloserProp) {
-      this.applyImpact(bestX, bestY, bestZ, spec.radius, spec.damage, spec.tier, false);
+      this.applyImpact(bestX, bestY, bestZ, spec.radius, dmg, spec.tier, false, kbMult);
       return true;
     }
     if (hit.hit) {
-      this.applyImpact(hit.x, hit.y, hit.z, spec.radius, spec.damage, spec.tier, false);
+      this.applyImpact(hit.x, hit.y, hit.z, spec.radius, dmg, spec.tier, false, kbMult);
       return true;
     }
     return false;
@@ -248,6 +301,7 @@ export class CitySim {
       return;
     }
 
+    this.player.stepCharge(dt);
     this.player.stepMove(
       dt,
       moveForward,
@@ -257,6 +311,17 @@ export class CitySim {
       this.activeBuildingCount,
     );
     this.stepRocket(dt);
+    this.throwables.step(dt, this.buildings, this.activeBuildingCount, {
+      onDetonate: (x, y, z, radius, damage, tier, isExplosion, kind) => {
+        if (kind === 'firecracker') {
+          this.events.push({ type: 'pop', x, y, z });
+        }
+        this.applyImpact(x, y, z, radius, damage, tier, isExplosion, isExplosion ? 1.5 : 1.0);
+      },
+      onBeep: (x, y, z, urgency) => {
+        this.events.push({ type: 'beep', x, y, z, urgency });
+      },
+    });
     this.processSolveQueue();
     this.collapse.step(dt, this.buildings, this.activeBuildingCount, {
       onBuildingImpacted: (b, scoreGained, impactGen) => {
@@ -343,6 +408,7 @@ export class CitySim {
     damage: number,
     tier: number,
     isExplosion: boolean,
+    knockbackMult = 1,
   ): void {
     let totalDestroyed = 0;
     let anyClink = false;
@@ -375,7 +441,7 @@ export class CitySim {
       }
     }
 
-    const propRes = this.props.applyRadialImpact(wx, wy, wz, radius, damage, tier);
+    const propRes = this.props.applyRadialImpact(wx, wy, wz, radius, damage, tier, knockbackMult);
     totalDestroyed += propRes.destroyedCount;
     if (propRes.clinked) anyClink = true;
     this.run.recordDestruction(propRes.scoreGained, propRes.destroyedCount);
@@ -397,6 +463,7 @@ export class CitySim {
       this.lastBlastStrength = 0.45;
       this.events.push({ type: 'hit', x: wx, y: wy, z: wz, destroyed: totalDestroyed });
     } else if (anyClink) {
+      this.throwables.spawnClinkSpark(wx, wy, wz);
       this.events.push({ type: 'clink', x: wx, y: wy, z: wz });
     }
   }

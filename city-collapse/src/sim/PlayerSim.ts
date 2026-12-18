@@ -34,6 +34,8 @@ export class PlayerSim {
   grounded = true;
   toolId: ToolId = 'sledgehammer';
   cooldown = 0;
+  charging = false;
+  chargeSec = 0;
   readonly rocket: RocketState = {
     active: false,
     x: 0,
@@ -63,7 +65,45 @@ export class PlayerSim {
     this.pitch = pitch;
     this.grounded = true;
     this.cooldown = 0;
+    this.charging = false;
+    this.chargeSec = 0;
     this.rocket.active = false;
+  }
+
+  beginCharge(): void {
+    const spec = getToolSpec(this.toolId);
+    if (spec.chargeMaxSec <= 0 || this.cooldown > 0) return;
+    this.charging = true;
+    this.chargeSec = 0;
+  }
+
+  stepCharge(dt: number): void {
+    if (!this.charging) return;
+    const spec = getToolSpec(this.toolId);
+    if (spec.chargeMaxSec <= 0) {
+      this.charging = false;
+      this.chargeSec = 0;
+      return;
+    }
+    this.chargeSec = Math.min(spec.chargeMaxSec, this.chargeSec + dt);
+  }
+
+  getChargeNorm(): number {
+    const spec = getToolSpec(this.toolId);
+    if (!this.charging || spec.chargeMaxSec <= 0) return 0;
+    return Math.max(0, Math.min(1, this.chargeSec / spec.chargeMaxSec));
+  }
+
+  releaseCharge(): number {
+    const norm = this.getChargeNorm();
+    this.charging = false;
+    this.chargeSec = 0;
+    return norm;
+  }
+
+  cancelCharge(): void {
+    this.charging = false;
+    this.chargeSec = 0;
   }
 
   get eyeY(): number {
