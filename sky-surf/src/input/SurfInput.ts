@@ -9,8 +9,7 @@ export interface SurfInputCallbacks {
 }
 
 const MOUSE_SENSITIVITY = 0.0022;
-const TOUCH_DRAG_PX = 80;
-const TOUCH_DRAG_DEADZONE_PX = 10;
+const TOUCH_YAW_SENSITIVITY = 0.009; // ~90 deg per 175 px swipe, unlimited range
 
 export class SurfInput {
   private readonly keys = new Set<string>();
@@ -20,8 +19,7 @@ export class SurfInput {
 
   private steerPointerId: number | null = null;
   private jumpPointerId: number | null = null;
-  private touchStartX = 0;
-  private touchDragging = false;
+  private lastTouchX = 0;
   private touchSteer = 0;
   private jumpQueued = false;
   private disposed = false;
@@ -66,6 +64,8 @@ export class SurfInput {
     this.lookDeltaYaw = 0;
     this.lookDeltaPitch = 0;
     this.jumpQueued = false;
+    // Clear touchSteer after sampling so pausing finger stops lateral drift immediately
+    this.touchSteer = 0;
 
     return {
       steer,
@@ -101,6 +101,15 @@ export class SurfInput {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
+    const active = document.activeElement;
+    if (
+      active &&
+      (active.tagName === 'INPUT' ||
+        active.tagName === 'TEXTAREA' ||
+        active.tagName === 'SELECT')
+    ) {
+      return;
+    }
     if (e.repeat) return;
     if (e.code === 'Space') {
       this.jumpQueued = true;
@@ -151,7 +160,6 @@ export class SurfInput {
     this.keys.clear();
     this.steerPointerId = null;
     this.jumpPointerId = null;
-    this.touchDragging = false;
     this.touchSteer = 0;
   };
 
@@ -198,21 +206,19 @@ export class SurfInput {
     if (target?.closest('[data-ui-control]')) return;
     if (this.steerPointerId !== null) return;
     this.steerPointerId = e.pointerId;
-    this.touchStartX = e.clientX;
-    this.touchDragging = false;
-    // Intuitive one-handed hold left/right half to carve immediately
-    this.touchSteer = e.clientX < window.innerWidth * 0.5 ? -0.72 : 0.72;
+    this.lastTouchX = e.clientX;
+    this.touchSteer = 0;
   };
 
   private readonly onWindowPointerMove = (e: PointerEvent) => {
     if (e.pointerId !== this.steerPointerId) return;
-    const dx = e.clientX - this.touchStartX;
-    if (!this.touchDragging && Math.abs(dx) > TOUCH_DRAG_DEADZONE_PX) {
-      this.touchDragging = true;
-    }
-    if (this.touchDragging) {
-      this.touchSteer = Math.max(-1, Math.min(1, dx / TOUCH_DRAG_PX));
-    }
+    const stepDx = e.clientX - this.lastTouchX;
+    this.lastTouchX = e.clientX;
+    if (Math.abs(stepDx) < 0.01) return;
+
+    // Direct 1:1 touch-delta yaw + synced sideways strafe carving
+    this.lookDeltaYaw += stepDx * TOUCH_YAW_SENSITIVITY;
+    this.touchSteer = Math.max(-1, Math.min(1, stepDx / 8));
   };
 
   private readonly onWindowPointerUp = (e: PointerEvent) => {
@@ -221,7 +227,6 @@ export class SurfInput {
     }
     if (e.pointerId === this.steerPointerId) {
       this.steerPointerId = null;
-      this.touchDragging = false;
       this.touchSteer = 0;
     }
   };

@@ -1,3 +1,5 @@
+import type { EndlessPb } from '../sim/EndlessController';
+import type { MedalTier } from '../sim/MedalEvaluator';
 import type { FinishSummary } from '../sim/SplitTracker';
 
 function formatTime(seconds: number): string {
@@ -12,6 +14,11 @@ function formatDelta(delta: number): string {
   return `${sign}${Math.abs(delta).toFixed(2)}s`;
 }
 
+export interface FinishOverlayCallbacks {
+  onRestart: () => void;
+  onNextRandom: () => void;
+}
+
 export class FinishOverlay {
   private readonly root = document.getElementById('finish-overlay')!;
   private readonly badgeEl = document.getElementById('finish-badge')!;
@@ -20,11 +27,15 @@ export class FinishOverlay {
   private readonly speedEl = document.getElementById('finish-speed')!;
   private readonly splitsEl = document.getElementById('finish-splits')!;
   private readonly retryBtn = document.getElementById('finish-retry-btn') as HTMLButtonElement;
+  private readonly nextRandomBtn = document.getElementById(
+    'finish-next-random-btn',
+  ) as HTMLButtonElement;
 
   private visible = false;
 
-  constructor(private readonly onRestart: () => void) {
+  constructor(private readonly callbacks: FinishOverlayCallbacks) {
     this.retryBtn.addEventListener('click', this.handleRetry);
+    this.nextRandomBtn.addEventListener('click', this.handleNextRandom);
     window.addEventListener('keydown', this.handleKeyDown);
   }
 
@@ -32,18 +43,21 @@ export class FinishOverlay {
     return this.visible;
   }
 
-  show(summary: FinishSummary): void {
+  show(summary: FinishSummary, medal: MedalTier = 'none'): void {
     this.visible = true;
     this.root.classList.remove('hidden');
+    this.nextRandomBtn.classList.remove('hidden');
+    this.retryBtn.textContent = 'Run Again (R / Space)';
 
     if (summary.practiceMode) {
       this.badgeEl.textContent = 'PRACTICE FINISH';
       this.badgeEl.className = 'finish-badge practice';
     } else if (summary.isNewPb) {
-      this.badgeEl.textContent = 'NEW PB!';
+      this.badgeEl.textContent = medal !== 'none' ? `NEW PB! · ${medal.toUpperCase()}` : 'NEW PB!';
       this.badgeEl.className = 'finish-badge new-pb';
     } else {
-      this.badgeEl.textContent = 'COURSE COMPLETE';
+      this.badgeEl.textContent =
+        medal !== 'none' ? `COURSE COMPLETE · ${medal.toUpperCase()}` : 'COURSE COMPLETE';
       this.badgeEl.className = 'finish-badge';
     }
 
@@ -59,6 +73,7 @@ export class FinishOverlay {
     this.speedEl.textContent = `${summary.topSpeedUnits} u/s`;
 
     this.splitsEl.innerHTML = summary.splits
+      .slice(-6)
       .map((s) => {
         const deltaHtml =
           s.delta === null
@@ -69,6 +84,30 @@ export class FinishOverlay {
       .join('');
   }
 
+  showEndless(
+    stagesCleared: number,
+    distanceMeters: number,
+    topSpeedUnits: number,
+    score: number,
+    isNewPb: boolean,
+    pb: EndlessPb,
+  ): void {
+    this.visible = true;
+    this.root.classList.remove('hidden');
+    this.nextRandomBtn.classList.add('hidden');
+    this.retryBtn.textContent = 'Surf Again (R / Space)';
+
+    this.badgeEl.textContent = isNewPb ? 'NEW ENDLESS PB!' : 'ENDLESS RUN OVER';
+    this.badgeEl.className = isNewPb ? 'finish-badge new-pb' : 'finish-badge';
+    this.timeEl.textContent = `${score} pts`;
+    this.pbEl.textContent = `Best: ${pb.bestStages} stages · ${pb.bestDistance} m`;
+    this.speedEl.textContent = `${topSpeedUnits} u/s`;
+    this.splitsEl.innerHTML = `
+      <div class="split-row"><span>Stages Cleared</span><span>${stagesCleared}</span></div>
+      <div class="split-row"><span>Distance</span><span>${distanceMeters} m</span></div>
+    `;
+  }
+
   hide(): void {
     if (!this.visible) return;
     this.visible = false;
@@ -77,21 +116,30 @@ export class FinishOverlay {
 
   dispose(): void {
     this.retryBtn.removeEventListener('click', this.handleRetry);
+    this.nextRandomBtn.removeEventListener('click', this.handleNextRandom);
     window.removeEventListener('keydown', this.handleKeyDown);
   }
 
   private readonly handleRetry = (e: MouseEvent) => {
     e.stopPropagation();
     this.hide();
-    this.onRestart();
+    this.callbacks.onRestart();
+  };
+
+  private readonly handleNextRandom = (e: MouseEvent) => {
+    e.stopPropagation();
+    this.hide();
+    this.callbacks.onNextRandom();
   };
 
   private readonly handleKeyDown = (e: KeyboardEvent) => {
     if (!this.visible || e.repeat) return;
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'SELECT')) return;
     if (e.code === 'Space' || e.code === 'Enter') {
       e.preventDefault();
       this.hide();
-      this.onRestart();
+      this.callbacks.onRestart();
     }
   };
 }

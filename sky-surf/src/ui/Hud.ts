@@ -8,6 +8,7 @@ export interface HudCallbacks {
   onToggleMute: () => void;
   onToggleGhost: () => void;
   onJumpStage: (stage: number) => void;
+  onOpenMenu: () => void;
 }
 
 function formatTime(seconds: number): string {
@@ -26,15 +27,21 @@ export class Hud {
   private readonly muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
   private readonly ghostBtn = document.getElementById('ghost-btn') as HTMLButtonElement;
   private readonly restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
-  private readonly stageBtns = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[data-stage-jump]'),
-  );
+  private readonly menuBtn = document.getElementById('menu-btn') as HTMLButtonElement;
+  private readonly stagePrevBtn = document.getElementById('stage-prev-btn') as HTMLButtonElement;
+  private readonly stageNextBtn = document.getElementById('stage-next-btn') as HTMLButtonElement;
+  private readonly stageSteppersEl = document.getElementById('stage-steppers')!;
 
   private lastSpeed = -1;
   private lastStage = -1;
+  private lastTotalStages = -1;
+  private lastDistance = -1;
+  private lastEndless = false;
   private lastFinished = false;
   private lastPractice = false;
   private lastTimerCs = -1;
+  private currentStage = 1;
+  private currentTotal = 1;
   private splitToastTimeout: number | null = null;
 
   constructor(private readonly callbacks: HudCallbacks) {
@@ -42,9 +49,9 @@ export class Hud {
     this.camBtn.addEventListener('click', this.onCamClick);
     this.muteBtn.addEventListener('click', this.onMuteClick);
     this.ghostBtn.addEventListener('click', this.onGhostClick);
-    for (const btn of this.stageBtns) {
-      btn.addEventListener('click', this.onStageClick);
-    }
+    this.menuBtn.addEventListener('click', this.onMenuClick);
+    this.stagePrevBtn.addEventListener('click', this.onStagePrevClick);
+    this.stageNextBtn.addEventListener('click', this.onStageNextClick);
   }
 
   setCameraMode(mode: CameraMode): void {
@@ -79,6 +86,9 @@ export class Hud {
   }
 
   update(snap: SurfSnapshot): void {
+    this.currentStage = snap.stage;
+    this.currentTotal = snap.totalStages;
+
     if (snap.speedUnits !== this.lastSpeed) {
       this.lastSpeed = snap.speedUnits;
       this.speedEl.textContent = String(snap.speedUnits);
@@ -94,22 +104,29 @@ export class Hud {
 
     if (
       snap.stage !== this.lastStage ||
+      snap.totalStages !== this.lastTotalStages ||
+      snap.distanceMeters !== this.lastDistance ||
+      snap.endlessMode !== this.lastEndless ||
       snap.finished !== this.lastFinished ||
       snap.practiceMode !== this.lastPractice
     ) {
       this.lastStage = snap.stage;
+      this.lastTotalStages = snap.totalStages;
+      this.lastDistance = snap.distanceMeters;
+      this.lastEndless = snap.endlessMode;
       this.lastFinished = snap.finished;
       this.lastPractice = snap.practiceMode;
-      if (snap.finished) {
+
+      this.stageSteppersEl.classList.toggle('hidden', snap.endlessMode);
+
+      if (snap.endlessMode) {
+        this.stageEl.textContent = `STAGE ${snap.stage} • ${snap.distanceMeters} m`;
+      } else if (snap.finished) {
         this.stageEl.textContent = 'FINISH!';
       } else if (snap.practiceMode) {
         this.stageEl.textContent = `PRAC ${snap.stage}/${snap.totalStages}`;
       } else {
         this.stageEl.textContent = `STAGE ${snap.stage}/${snap.totalStages}`;
-      }
-      for (const btn of this.stageBtns) {
-        const s = Number(btn.dataset.stageJump);
-        btn.classList.toggle('active', s === snap.stage);
       }
     }
   }
@@ -119,9 +136,9 @@ export class Hud {
     this.camBtn.removeEventListener('click', this.onCamClick);
     this.muteBtn.removeEventListener('click', this.onMuteClick);
     this.ghostBtn.removeEventListener('click', this.onGhostClick);
-    for (const btn of this.stageBtns) {
-      btn.removeEventListener('click', this.onStageClick);
-    }
+    this.menuBtn.removeEventListener('click', this.onMenuClick);
+    this.stagePrevBtn.removeEventListener('click', this.onStagePrevClick);
+    this.stageNextBtn.removeEventListener('click', this.onStageNextClick);
     if (this.splitToastTimeout !== null) {
       window.clearTimeout(this.splitToastTimeout);
     }
@@ -147,12 +164,18 @@ export class Hud {
     this.callbacks.onToggleGhost();
   };
 
-  private readonly onStageClick = (e: MouseEvent) => {
+  private readonly onMenuClick = (e: MouseEvent) => {
     e.stopPropagation();
-    const target = e.currentTarget as HTMLButtonElement;
-    const stage = Number(target.dataset.stageJump);
-    if (Number.isFinite(stage)) {
-      this.callbacks.onJumpStage(stage);
-    }
+    this.callbacks.onOpenMenu();
+  };
+
+  private readonly onStagePrevClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    this.callbacks.onJumpStage(Math.max(1, this.currentStage - 1));
+  };
+
+  private readonly onStageNextClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    this.callbacks.onJumpStage(Math.min(this.currentTotal, this.currentStage + 1));
   };
 }

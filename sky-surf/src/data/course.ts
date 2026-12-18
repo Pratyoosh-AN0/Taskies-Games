@@ -8,11 +8,13 @@ export interface StagePadDef {
   size: Vec3; // full width, height, depth
   spawnOffset: Vec3;
   spawnYaw: number;
+  speedBoost?: number;
   isFinish?: boolean;
 }
 
 export interface BoostRingDef {
   id: string;
+  stage?: number;
   center: Vec3;
   forward: Vec3;
   radius: number;
@@ -21,17 +23,82 @@ export interface BoostRingDef {
   upBoost: number;
 }
 
+export interface StageGateDef {
+  id: string;
+  stage: number;
+  center: Vec3;
+  width: number;
+  height: number;
+}
+
+export interface CoursePalette {
+  id: string;
+  name: string;
+  skyTop: number;
+  skyHorizon: number;
+  skyBottom: number;
+  fogColor: number;
+  chevronHex: string;
+  rampBaseHex: string;
+  spineTrim: number;
+  padTrim: number;
+  boostColor: number;
+  gateColor: number;
+}
+
+export interface MedalTargets {
+  author: number;
+  gold: number;
+  silver: number;
+  bronze: number;
+}
+
+export type StageArchetype =
+  | 'straight-drop'
+  | 's-curve-switch'
+  | 'split-air-transfer'
+  | 'spiral-bank'
+  | 'double-boost-canyon'
+  | 'apex-kicker-climb';
+
+export interface StageAnchor {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface GeneratedStage {
+  stage: number;
+  archetype: StageArchetype;
+  pads: StagePadDef[];
+  ramps: (RampDef & { stage: number })[];
+  boostRings: BoostRingDef[];
+  gates: StageGateDef[];
+  minY: number;
+  nextAnchor: StageAnchor;
+}
+
+export type CourseMode = 'curated' | 'daily' | 'custom' | 'endless';
+
 export interface CourseDef {
   id: string;
   name: string;
   killY: number;
+  tier?: number;
+  seed?: number;
+  mode?: CourseMode;
+  palette?: CoursePalette;
+  medals?: MedalTargets;
   pads: StagePadDef[];
-  ramps: RampDef[];
+  ramps: (RampDef & { stage?: number })[];
   boostRings: BoostRingDef[];
+  gates?: StageGateDef[];
+  stages?: GeneratedStage[];
 }
 
 /**
- * 3-stage surf_utopia / surf_kitsune inspired Phase 1 test course.
+ * Legacy Phase 1 3-stage test course (kept for Phase 1/2 unit tests).
  * Forward direction is -Z (yaw = 0 faces -Z).
  */
 export const PHASE1_COURSE: CourseDef = {
@@ -78,7 +145,6 @@ export const PHASE1_COURSE: CourseDef = {
     },
   ],
   ramps: [
-    // Stage 1: Wide 50 deg descending starter ramp
     {
       id: 's1-ramp-1',
       start: { x: 0, y: 17.5, z: -8 },
@@ -86,8 +152,6 @@ export const PHASE1_COURSE: CourseDef = {
       height: 5.2,
       slopeDeg: 50,
     },
-
-    // Stage 2: Left-to-right 52 deg air-strafe transfer
     {
       id: 's2-ramp-left',
       start: { x: -3.2, y: 6.0, z: -79 },
@@ -102,8 +166,6 @@ export const PHASE1_COURSE: CourseDef = {
       height: 4.8,
       slopeDeg: 52,
     },
-
-    // Stage 3: High-speed 54 deg S-curve chain + launch kicker
     {
       id: 's3-ramp-1',
       start: { x: 2.5, y: -4.0, z: -167 },

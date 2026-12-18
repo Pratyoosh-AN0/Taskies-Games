@@ -11,6 +11,8 @@ const SAMPLE_INTERVAL_SEC = 0.05; // 20 Hz
 const MAX_FRAMES = 3600; // 180 seconds
 const STRIDE = 5; // t, x, y, z, yaw
 const QUANT_SCALE = 100;
+const CUSTOM_LRU_KEY = 'sky-surf:v1:ghost-lru';
+const MAX_CUSTOM_GHOSTS = 5;
 
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = b - a;
@@ -28,22 +30,37 @@ function isFlatIntArray(value: unknown): value is number[] {
   return true;
 }
 
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((item) => typeof item === 'string');
+}
+
 export class GhostRecorder {
   private readonly storageKey: string;
+  private readonly courseId: string;
   private recording: number[] = [];
   private pbFrames: number[] = [];
   private nextSampleTime = 0;
+  private enabled = true;
 
   constructor(
     private readonly storage: SafeStorage,
     courseId: string,
+    enabled = true,
   ) {
+    this.courseId = courseId;
+    this.enabled = enabled;
     this.storageKey = `sky-surf:v1:ghost:${courseId}`;
-    this.pbFrames = this.storage.getJson<number[]>(this.storageKey, [], isFlatIntArray);
+    this.pbFrames = enabled
+      ? this.storage.getJson<number[]>(this.storageKey, [], isFlatIntArray)
+      : [];
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
   }
 
   hasGhost(): boolean {
-    return this.pbFrames.length >= STRIDE;
+    return this.enabled && this.pbFrames.length >= STRIDE;
   }
 
   getPbFrameCount(): number {
@@ -60,6 +77,7 @@ export class GhostRecorder {
   }
 
   recordFrame(timeSec: number, x: number, y: number, z: number, yaw: number): void {
+    if (!this.enabled) return;
     if (this.recording.length >= MAX_FRAMES * STRIDE) return;
     if (timeSec + 1e-6 < this.nextSampleTime) return;
     this.nextSampleTime = timeSec + SAMPLE_INTERVAL_SEC;
@@ -73,17 +91,34 @@ export class GhostRecorder {
   }
 
   commitIfPb(): boolean {
-    if (this.recording.length < STRIDE) return false;
+    if (!this.enabled || this.recording.length < STRIDE) return false;
     this.pbFrames = this.recording.slice();
     try {
       this.storage.setJson(this.storageKey, this.pbFrames);
+      if (this.courseId.startsWith('custom-')) {
+        this.enforceCustomLru(this.storageKey);
+      }
     } catch {
       // Ignore quota exceeded errors gracefully
     }
     return true;
   }
 
+  private enforceCustomLru(activeKey: string): void {
+    const lru = this.storage.getJson<string[]>(CUSTOM_LRU_KEY, [], isStringArray);
+    const filtered = lru.filter((k) => k !== activeKey);
+    filtered.push(activeKey);
+    while (filtered.length > MAX_CUSTOM_GHOSTS) {
+      const oldest = filtered.shift();
+      if (oldest) {
+        this.storage.setJson(oldest, []);
+      }
+    }
+    this.storage.setJson(CUSTOM_LRU_KEY, filtered);
+  }
+
   sampleAt(timeSec: number): GhostSample | null {
+    if (!this.enabled) return null;
     const count = Math.floor(this.pbFrames.length / STRIDE);
     if (count === 0) return null;
 
@@ -107,7 +142,6 @@ export class GhostRecorder {
       };
     }
 
-    // Binary search for bracketing frames
     let lo = 0;
     let hi = count - 1;
     while (lo + 1 < hi) {

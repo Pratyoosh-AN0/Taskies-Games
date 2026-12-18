@@ -17,7 +17,7 @@ test('Phase 1 playability, draw-call budget, and controls', async ({ page }, tes
   const initial = await page.evaluate(() => window.__SKY_SURF_DEBUG__!());
   expect(initial.drawCalls).toBeLessThanOrEqual(20);
   expect(initial.stage).toBe(1);
-  expect(initial.totalStages).toBe(3);
+  expect(initial.totalStages).toBeGreaterThanOrEqual(3);
 
   const isMobile = testInfo.project.name.startsWith('mobile-');
 

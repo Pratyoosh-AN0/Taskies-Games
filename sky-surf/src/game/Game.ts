@@ -2,14 +2,20 @@ import { FixedLoop, SafeStorage } from '@shell/headless';
 import { GestureGuards, LifecyclePause } from '@shell/platform';
 import { createRenderer, disposeObject3D, resizeRenderer } from '@shell/three';
 import type * as THREE from 'three';
-import { PHASE1_COURSE } from '../data/course';
+import type { CourseDef } from '../data/course';
+import { CURATED_COURSES, getPaletteById } from '../data/courses';
 import { FIXED_HZ } from '../data/physics';
 import { SurfInput, type SurfInputCallbacks } from '../input/SurfInput';
+import { createDailyCourse } from '../sim/DailySeed';
+import { EndlessController } from '../sim/EndlessController';
 import { GhostRecorder } from '../sim/GhostRecorder';
+import { generateVerifiedCourse } from '../sim/MapValidator';
+import { MedalEvaluator } from '../sim/MedalEvaluator';
 import { SplitTracker } from '../sim/SplitTracker';
 import { SurfSim } from '../sim/SurfSim';
 import { FinishOverlay } from '../ui/FinishOverlay';
 import { Hud } from '../ui/Hud';
+import { PlayMenuOverlay, type CustomGeneratorConfig } from '../ui/PlayMenuOverlay';
 import { CameraRig } from '../view/CameraRig';
 import { GhostView } from '../view/GhostView';
 import { SpeedVfx } from '../view/SpeedVfx';
@@ -23,6 +29,9 @@ declare global {
       speedMs: number;
       stage: number;
       totalStages: number;
+      distanceMeters: number;
+      endlessMode: boolean;
+      courseId: string;
       finished: boolean;
       practiceMode: boolean;
       contactMode: string;
@@ -31,6 +40,7 @@ declare global {
       geometries: number;
       pos: { x: number; y: number; z: number };
       vel: { x: number; y: number; z: number };
+      yaw: number;
       timerSeconds: number;
       resetCount: number;
       pointerLocked: boolean;
@@ -38,6 +48,7 @@ declare global {
       ghostVisible: boolean;
       ghostFrames: number;
       triggerFinishForTest: () => void;
+      advanceEndlessStageForTest: (targetStage: number) => void;
     };
   }
 }
@@ -45,9 +56,14 @@ declare global {
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly storage = new SafeStorage();
+  private readonly medalEvaluator = new MedalEvaluator(this.storage);
+  private readonly endlessCtrl = new EndlessController(this.storage);
+  private readonly dailyCourse = createDailyCourse();
+
+  private activeCourse: CourseDef;
   private readonly sim: SurfSim;
-  private readonly ghostRecorder: GhostRecorder;
-  private readonly splitTracker: SplitTracker;
+  private ghostRecorder: GhostRecorder;
+  private splitTracker: SplitTracker;
   private readonly soundFx: SoundFx;
   private readonly input: SurfInput;
   private readonly cameraRig: CameraRig;
@@ -56,6 +72,7 @@ export class Game {
   private readonly speedVfx: SpeedVfx;
   private readonly hud: Hud;
   private readonly finishOverlay: FinishOverlay;
+  private readonly playMenu: PlayMenuOverlay;
   private readonly loop: FixedLoop;
   private readonly lifecyclePause: LifecyclePause;
   private readonly gestureGuards: GestureGuards;
@@ -66,9 +83,12 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = createRenderer(canvas, { antialias: true, shadows: false });
-    this.sim = new SurfSim(PHASE1_COURSE);
-    this.ghostRecorder = new GhostRecorder(this.storage, PHASE1_COURSE.id);
-    this.splitTracker = new SplitTracker(this.storage, PHASE1_COURSE.id);
+    this.activeCourse = this.resolveInitialCourse();
+
+    const isEndless = this.activeCourse.mode === 'endless';
+    this.sim = new SurfSim(this.activeCourse, isEndless);
+    this.ghostRecorder = new GhostRecorder(this.storage, this.activeCourse.id, !isEndless);
+    this.splitTracker = new SplitTracker(this.storage, this.activeCourse.id);
     this.soundFx = new SoundFx(this.storage);
 
     const aspect = Math.max(0.35, canvas.clientWidth / Math.max(1, canvas.clientHeight));
@@ -78,7 +98,7 @@ export class Game {
         window.matchMedia('(pointer: coarse)').matches);
     this.cameraRig = new CameraRig(aspect, isMobileViewport ? 'third-person' : 'first-person');
 
-    this.worldView = new WorldView(PHASE1_COURSE, this.sim.builtRamps, this.cameraRig.playerMesh);
+    this.worldView = new WorldView(this.activeCourse, this.sim.builtRamps, this.cameraRig.playerMesh);
     this.ghostView = new GhostView();
     const savedGhostVisible = this.storage.getJson<boolean>(
       'sky-surf:v1:ghostVisible',
@@ -91,9 +111,14 @@ export class Game {
 
     const restartRun = () => {
       this.finishOverlay.hide();
-      this.sim.resetRun(true);
-      this.ghostRecorder.resetRecording();
-      this.splitTracker.resetRun();
+      if (this.sim.endlessMode) {
+        const course = this.endlessCtrl.createInitialCourse();
+        this.loadCourse(course, true);
+      } else {
+        this.sim.resetRun(true);
+        this.ghostRecorder.resetRecording();
+        this.splitTracker.resetRun();
+      }
       this.soundFx.playReset();
     };
 
@@ -114,6 +139,7 @@ export class Game {
         this.hud.setGhostVisible(next);
       },
       onJumpStage: (stage) => {
+        if (this.sim.endlessMode) return;
         this.finishOverlay.hide();
         this.sim.jumpToStage(stage);
         this.ghostRecorder.resetRecording();
@@ -130,12 +156,53 @@ export class Game {
       onToggleMute: callbacks.onToggleMute,
       onToggleGhost: callbacks.onToggleGhost,
       onJumpStage: callbacks.onJumpStage,
+      onOpenMenu: () => {
+        this.soundFx.setSilenced(true);
+        this.loop.pause();
+        this.playMenu.show(this.dailyCourse, this.endlessCtrl.getPb(), this.activeCourse.id);
+      },
     });
     this.hud.setCameraMode(this.cameraRig.getMode());
     this.hud.setMuted(this.soundFx.isMuted());
     this.hud.setGhostVisible(this.ghostView.isVisiblePref());
 
-    this.finishOverlay = new FinishOverlay(restartRun);
+    this.playMenu = new PlayMenuOverlay(this.storage, this.medalEvaluator, {
+      onSelectCurated: (course) => {
+        this.loadCourse(course, false);
+        this.soundFx.setSilenced(false);
+        this.loop.resume();
+      },
+      onSelectDaily: () => {
+        this.loadCourse(this.dailyCourse, false);
+        this.soundFx.setSilenced(false);
+        this.loop.resume();
+      },
+      onSelectEndless: () => {
+        const course = this.endlessCtrl.createInitialCourse();
+        this.loadCourse(course, true);
+        this.soundFx.setSilenced(false);
+        this.loop.resume();
+      },
+      onPlayCustom: (cfg) => {
+        this.launchCustomConfig(cfg);
+        this.soundFx.setSilenced(false);
+        this.loop.resume();
+      },
+      onClose: () => {
+        this.soundFx.setSilenced(false);
+        this.loop.resume();
+      },
+    });
+
+    this.finishOverlay = new FinishOverlay({
+      onRestart: restartRun,
+      onNextRandom: () => {
+        const seed = this.playMenu.rollRandomSeed();
+        const cfg = this.playMenu.getConfig();
+        cfg.seed = seed;
+        this.launchCustomConfig(cfg);
+      },
+    });
 
     this.loop = new FixedLoop(
       (fixedDt) => {
@@ -152,19 +219,31 @@ export class Game {
           this.speedVfx.emitBoostBurst(this.sim.pos.x, this.sim.pos.y, this.sim.pos.z);
         }
         if (ev.stageCleared !== null) {
-          const split = this.splitTracker.recordStageSplit(
-            ev.stageCleared,
-            this.sim.timerSeconds,
-            this.sim.practiceMode,
-          );
-          this.hud.showSplitDelta(split);
-          this.soundFx.playSplit(split.delta === null || split.delta <= 0);
+          if (this.sim.endlessMode) {
+            this.handleEndlessStageAdvance(this.sim.stage);
+            this.soundFx.playSplit(true);
+          } else {
+            const split = this.splitTracker.recordStageSplit(
+              ev.stageCleared,
+              this.sim.timerSeconds,
+              this.sim.practiceMode,
+            );
+            this.hud.showSplitDelta(split);
+            this.soundFx.playSplit(split.delta === null || split.delta <= 0);
+          }
         }
-        if (ev.killed) {
+        if (ev.killed && !this.sim.endlessMode) {
           this.soundFx.playReset();
         }
 
-        if (this.sim.timerRunning && !this.sim.practiceMode) {
+        if (this.sim.endlessMode) {
+          const shift = this.endlessCtrl.checkOriginRebase(this.sim);
+          if (shift) {
+            this.worldView.applyOriginShift(shift.dx, shift.dy, shift.dz);
+            this.cameraRig.applyOriginShift(shift.dx, shift.dy, shift.dz);
+            this.speedVfx.applyOriginShift(shift.dx, shift.dy, shift.dz);
+          }
+        } else if (this.sim.timerRunning && !this.sim.practiceMode) {
           this.ghostRecorder.recordFrame(
             this.sim.timerSeconds,
             this.sim.pos.x,
@@ -187,7 +266,7 @@ export class Game {
         this.speedVfx.update(snap, rawDt);
 
         const ghostSample =
-          !snap.practiceMode && !snap.finished
+          !snap.endlessMode && !snap.practiceMode && !snap.finished
             ? this.ghostRecorder.sampleAt(snap.timerSeconds)
             : null;
         this.ghostView.update(ghostSample);
@@ -205,6 +284,7 @@ export class Game {
         this.loop.pause();
       },
       onResume: () => {
+        if (this.playMenu.isVisible()) return;
         this.soundFx.setSilenced(false);
         this.loop.resume();
       },
@@ -228,6 +308,9 @@ export class Game {
         speedMs: snap.speedMs,
         stage: snap.stage,
         totalStages: snap.totalStages,
+        distanceMeters: snap.distanceMeters,
+        endlessMode: snap.endlessMode,
+        courseId: this.activeCourse.id,
         finished: snap.finished,
         practiceMode: snap.practiceMode,
         contactMode: snap.contactMode,
@@ -236,6 +319,7 @@ export class Game {
         geometries: this.renderer.info.memory.geometries,
         pos: snap.pos,
         vel: snap.vel,
+        yaw: snap.yaw,
         timerSeconds: snap.timerSeconds,
         resetCount: snap.resetCount,
         pointerLocked: this.input.isPointerLocked(),
@@ -248,23 +332,129 @@ export class Game {
           this.sim.timerSeconds = Math.max(12.34, this.sim.timerSeconds);
           this.completeRun();
         },
+        advanceEndlessStageForTest: (targetStage: number) => {
+          if (!this.sim.endlessMode) return;
+          while (this.sim.stage < targetStage) {
+            this.sim.stage += 1;
+            this.handleEndlessStageAdvance(this.sim.stage);
+          }
+        },
       };
     };
 
     this.loop.start();
   }
 
+  private resolveInitialCourse(): CourseDef {
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get('mode');
+    if (mode === 'endless') {
+      return this.endlessCtrl.createInitialCourse();
+    }
+    if (mode === 'daily') {
+      return this.dailyCourse;
+    }
+    if (mode === 'custom') {
+      const seed = Number.parseInt(params.get('seed') ?? '428193', 10) || 428193;
+      const rawStages = Number.parseInt(params.get('stages') ?? '6', 10);
+      const stages = rawStages === 4 || rawStages === 8 || rawStages === 12 ? rawStages : 6;
+      const rawTier = Number.parseInt(params.get('tier') ?? '2', 10);
+      const tier = rawTier === 1 || rawTier === 3 ? rawTier : 2;
+      const themeId = params.get('theme') ?? 'sky-utopia';
+      return generateVerifiedCourse({
+        id: `custom-${seed}-${stages}-${tier}`,
+        name: `Seed #${seed}`,
+        seed,
+        stageCount: stages,
+        tier,
+        palette: getPaletteById(themeId),
+        mode: 'custom',
+      });
+    }
+    return CURATED_COURSES[0];
+  }
+
+  private launchCustomConfig(cfg: CustomGeneratorConfig): void {
+    const url = new URL(window.location.href);
+    url.searchParams.set('mode', 'custom');
+    url.searchParams.set('seed', String(cfg.seed));
+    url.searchParams.set('stages', String(cfg.stages));
+    url.searchParams.set('tier', String(cfg.tier));
+    url.searchParams.set('theme', cfg.themeId);
+    window.history.replaceState(null, '', url.toString());
+
+    const course = generateVerifiedCourse({
+      id: `custom-${cfg.seed}-${cfg.stages}-${cfg.tier}`,
+      name: `Seed #${cfg.seed}`,
+      seed: cfg.seed,
+      stageCount: cfg.stages,
+      tier: cfg.tier,
+      palette: getPaletteById(cfg.themeId),
+      mode: 'custom',
+    });
+    this.loadCourse(course, false);
+  }
+
+  private loadCourse(course: CourseDef, endlessMode: boolean): void {
+    this.activeCourse = course;
+    this.finishOverlay.hide();
+    this.sim.setCourse(course, endlessMode);
+    this.ghostRecorder = new GhostRecorder(this.storage, course.id, !endlessMode);
+    this.splitTracker = new SplitTracker(this.storage, course.id);
+    this.worldView.setCourse(course, this.sim.builtRamps);
+    this.ghostView.update(null);
+  }
+
+  private handleEndlessStageAdvance(newStage: number): void {
+    const res = this.endlessCtrl.onStageAdvance(newStage, this.sim);
+    if (!res) return;
+    this.worldView.appendStage(res.appended);
+    if (res.evictedStage !== null) {
+      this.worldView.evictStage(res.evictedStage);
+    }
+    if (res.palette) {
+      this.worldView.setPalette(res.palette);
+    }
+  }
+
   private completeRun(): void {
+    if (this.sim.endlessMode) {
+      const stagesCleared = Math.max(0, this.sim.stage - 1);
+      const res = this.endlessCtrl.recordRunEnd(
+        stagesCleared,
+        Math.round(this.sim.distanceMeters),
+        this.sim.topSpeedUnits,
+      );
+      this.soundFx.playFinish(res.isNewPb);
+      this.finishOverlay.showEndless(
+        stagesCleared,
+        Math.round(this.sim.distanceMeters),
+        this.sim.topSpeedUnits,
+        res.score,
+        res.isNewPb,
+        res.pb,
+      );
+      return;
+    }
+
     const summary = this.splitTracker.finishRun(
       this.sim.timerSeconds,
       this.sim.topSpeedUnits,
       this.sim.practiceMode,
     );
+    let medal = this.medalEvaluator.getCourseMedal(this.activeCourse.id);
+    if (!summary.practiceMode) {
+      medal = this.medalEvaluator.recordFinish(
+        this.activeCourse.id,
+        summary.finalTime,
+        this.activeCourse.medals,
+      );
+    }
     if (summary.isNewPb && !summary.practiceMode) {
       this.ghostRecorder.commitIfPb();
     }
     this.soundFx.playFinish(summary.isNewPb);
-    this.finishOverlay.show(summary);
+    this.finishOverlay.show(summary, medal);
   }
 
   private readonly onResize = () => {
@@ -277,6 +467,7 @@ export class Game {
     this.gestureGuards.dispose();
     this.input.dispose();
     this.hud.dispose();
+    this.playMenu.dispose();
     this.finishOverlay.dispose();
     this.speedVfx.dispose();
     this.soundFx.dispose();

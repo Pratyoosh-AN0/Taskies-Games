@@ -83,6 +83,12 @@ export class CameraRig {
     this.trauma = Math.min(1, this.trauma + amount);
   }
 
+  applyOriginShift(dx: number, dy: number, dz: number): void {
+    this.chasePos.x += dx;
+    this.chasePos.y += dy;
+    this.chasePos.z += dz;
+  }
+
   resize(width: number, height: number): void {
     this.aspect = Math.max(0.35, width / Math.max(1, height));
     this.camera.aspect = this.aspect;
@@ -157,10 +163,11 @@ export class CameraRig {
         this.chasePos.set(desiredX, desiredY, desiredZ);
         this.initialized = true;
       } else {
-        const follow = Math.min(1, dt * 18);
-        this.chasePos.x += (desiredX - this.chasePos.x) * follow;
-        this.chasePos.y += (desiredY - this.chasePos.y) * follow;
-        this.chasePos.z += (desiredZ - this.chasePos.z) * follow;
+        // Zero horizontal lag so 3rd-person camera tracks finger/mouse yaw 1:1
+        this.chasePos.x = desiredX;
+        this.chasePos.z = desiredZ;
+        const followY = Math.min(1, dt * 18);
+        this.chasePos.y += (desiredY - this.chasePos.y) * followY;
       }
 
       this.camera.position.copy(this.chasePos);

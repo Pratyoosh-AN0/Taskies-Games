@@ -47,7 +47,10 @@ test('Step 0 + Phase 2: portrait/landscape/desktop flow, jump, HUD, draw calls &
     await page.keyboard.up('KeyD');
     await page.screenshot({ path: 'test-results/phase2-desktop.png' });
   } else {
-    // Mobile portrait or mobile landscape: test multi-touch steer + Jump button
+    // Mobile portrait or mobile landscape: reset onto pad, then test 1:1 touch-swipe yaw + multi-touch Jump button
+    await page.locator('#restart-btn').click();
+    await page.waitForTimeout(40);
+    const beforeSwipe = await page.evaluate(() => window.__SKY_SURF_DEBUG__!());
     await page.evaluate(() => {
       const c = document.getElementById('game-canvas')!;
       c.dispatchEvent(
@@ -59,8 +62,20 @@ test('Step 0 + Phase 2: portrait/landscape/desktop flow, jump, HUD, draw calls &
           bubbles: true,
         }),
       );
+      window.dispatchEvent(
+        new PointerEvent('pointermove', {
+          pointerId: 10,
+          pointerType: 'touch',
+          clientX: 240,
+          clientY: 300,
+          bubbles: true,
+        }),
+      );
     });
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(80);
+    const afterSwipe = await page.evaluate(() => window.__SKY_SURF_DEBUG__!());
+    expect(Math.abs(afterSwipe.yaw - beforeSwipe.yaw)).toBeGreaterThan(0.7);
+
     await jumpBtn.dispatchEvent('pointerdown', { pointerId: 11, pointerType: 'touch' });
     await page.waitForTimeout(80);
     const jumpedState = await page.evaluate(() => window.__SKY_SURF_DEBUG__!());

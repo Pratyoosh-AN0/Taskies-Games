@@ -189,4 +189,17 @@ export class SpeedVfx {
   dispose(): void {
     this.batches.dispose();
   }
+
+  applyOriginShift(dx: number, dy: number, dz: number): void {
+    for (const s of this.activeSparks) {
+      s.x += dx;
+      s.y += dy;
+      s.z += dz;
+    }
+    for (const st of this.activeStreaks) {
+      st.x += dx;
+      st.y += dy;
+      st.z += dz;
+    }
+  }
 }

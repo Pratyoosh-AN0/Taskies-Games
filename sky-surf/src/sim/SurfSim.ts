@@ -1,4 +1,4 @@
-import type { BoostRingDef, CourseDef, StagePadDef } from '../data/course';
+import type { BoostRingDef, CourseDef, GeneratedStage, StagePadDef } from '../data/course';
 import {
   BOOST_COOLDOWN_SEC,
   COYOTE_TIME_SEC,
@@ -40,15 +40,28 @@ export interface SurfSnapshot {
   speedMs: number;
   speedUnits: number;
   topSpeedUnits: number;
+  distanceMeters: number;
   contactMode: ContactMode;
   surfNormal: Vec3;
   stage: number;
   totalStages: number;
   finished: boolean;
+  endlessMode: boolean;
   practiceMode: boolean;
   timerSeconds: number;
   resetCount: number;
   boostFlash: number;
+}
+
+interface TaggedRamp {
+  stage: number | undefined;
+  built: BuiltRamp;
+}
+
+interface TaggedRing {
+  stage: number | undefined;
+  ring: BoostRingDef;
+  cooldown: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -160,9 +173,15 @@ function segmentHitsBoostRing(prevPos: Vec3, currPos: Vec3, ring: BoostRingDef):
 }
 
 export class SurfSim {
-  readonly course: CourseDef;
-  readonly builtRamps: BuiltRamp[];
-  readonly totalStages: number;
+  course!: CourseDef;
+  builtRamps: BuiltRamp[] = [];
+  totalStages = 1;
+  endlessMode = false;
+
+  private pads: StagePadDef[] = [];
+  private taggedRamps: TaggedRamp[] = [];
+  private taggedRings: TaggedRing[] = [];
+  private stageMinY = new Map<number, number>();
 
   pos: Vec3 = { x: 0, y: 0, z: 0 };
   prevPos: Vec3 = { x: 0, y: 0, z: 0 };
@@ -180,6 +199,7 @@ export class SurfSim {
   resetCount = 0;
   boostFlash = 0;
   topSpeedUnits = 0;
+  distanceMeters = 0;
 
   lastEvents: SurfEvents = {
     jumped: false,
@@ -194,14 +214,134 @@ export class SurfSim {
   private coyoteTimer = 0;
   private coyoteMode: ContactMode = 'air';
   private coyoteNormal: Vec3 = { x: 0, y: 1, z: 0 };
-  private readonly boostCooldowns: Float32Array;
 
-  constructor(course: CourseDef) {
+  constructor(course: CourseDef, endlessMode = false) {
+    this.setCourse(course, endlessMode);
+  }
+
+  setCourse(course: CourseDef, endlessMode = false): void {
     this.course = course;
-    this.builtRamps = course.ramps.map((r) => buildWedgeRamp(r));
-    this.totalStages = Math.max(1, course.pads.filter((p) => !p.isFinish).length);
-    this.boostCooldowns = new Float32Array(course.boostRings.length);
+    this.endlessMode = endlessMode;
+    this.pads = course.pads.map((p) => ({
+      ...p,
+      center: { ...p.center },
+      size: { ...p.size },
+      spawnOffset: { ...p.spawnOffset },
+    }));
+    this.taggedRamps = course.ramps.map((r) => ({
+      stage: r.stage,
+      built: buildWedgeRamp(r),
+    }));
+    this.builtRamps = this.taggedRamps.map((tr) => tr.built);
+    this.taggedRings = course.boostRings.map((ring) => ({
+      stage: ring.stage,
+      ring: { ...ring, center: { ...ring.center }, forward: { ...ring.forward } },
+      cooldown: 0,
+    }));
+    this.stageMinY.clear();
+    if (course.stages) {
+      for (const s of course.stages) {
+        this.stageMinY.set(s.stage, s.minY);
+      }
+    }
+    this.totalStages = endlessMode
+      ? 999
+      : Math.max(1, this.pads.filter((p) => !p.isFinish).length);
     this.resetRun(false);
+  }
+
+  appendStage(stage: GeneratedStage): void {
+    this.stageMinY.set(stage.stage, stage.minY);
+    for (const p of stage.pads) {
+      this.pads.push({
+        ...p,
+        center: { ...p.center },
+        size: { ...p.size },
+        spawnOffset: { ...p.spawnOffset },
+      });
+    }
+    for (const r of stage.ramps) {
+      const built = buildWedgeRamp(r);
+      this.taggedRamps.push({ stage: stage.stage, built });
+      this.builtRamps.push(built);
+    }
+    for (const ring of stage.boostRings) {
+      this.taggedRings.push({
+        stage: stage.stage,
+        ring: { ...ring, center: { ...ring.center }, forward: { ...ring.forward } },
+        cooldown: 0,
+      });
+    }
+  }
+
+  evictStage(stageNum: number): void {
+    this.stageMinY.delete(stageNum);
+    this.pads = this.pads.filter((p) => p.stage !== stageNum);
+    this.taggedRamps = this.taggedRamps.filter((tr) => tr.stage !== stageNum);
+    this.builtRamps = this.taggedRamps.map((tr) => tr.built);
+    this.taggedRings = this.taggedRings.filter((tr) => tr.stage !== stageNum);
+  }
+
+  applyOriginShift(dx: number, dy: number, dz: number): void {
+    this.pos.x += dx;
+    this.pos.y += dy;
+    this.pos.z += dz;
+    this.prevPos.x += dx;
+    this.prevPos.y += dy;
+    this.prevPos.z += dz;
+
+    for (const p of this.pads) {
+      p.center.x += dx;
+      p.center.y += dy;
+      p.center.z += dz;
+    }
+    for (const tr of this.taggedRamps) {
+      const b = tr.built;
+      b.spineStart.x += dx;
+      b.spineStart.y += dy;
+      b.spineStart.z += dz;
+      b.spineEnd.x += dx;
+      b.spineEnd.y += dy;
+      b.spineEnd.z += dz;
+      b.aabb.minX += dx;
+      b.aabb.maxX += dx;
+      b.aabb.minY += dy;
+      b.aabb.maxY += dy;
+      b.aabb.minZ += dz;
+      b.aabb.maxZ += dz;
+      for (const tri of b.physicsTris) {
+        tri.a.x += dx;
+        tri.a.y += dy;
+        tri.a.z += dz;
+        tri.b.x += dx;
+        tri.b.y += dy;
+        tri.b.z += dz;
+        tri.c.x += dx;
+        tri.c.y += dy;
+        tri.c.z += dz;
+      }
+    }
+    for (const tr of this.taggedRings) {
+      tr.ring.center.x += dx;
+      tr.ring.center.y += dy;
+      tr.ring.center.z += dz;
+    }
+    for (const [k, minY] of this.stageMinY.entries()) {
+      this.stageMinY.set(k, minY + dy);
+    }
+  }
+
+  getActiveKillY(): number {
+    if (!this.endlessMode) {
+      return this.course.killY;
+    }
+    const currMin = this.stageMinY.get(this.stage);
+    const nextMin = this.stageMinY.get(this.stage + 1);
+    const minVal = Math.min(
+      currMin ?? this.pos.y - 20,
+      nextMin ?? this.pos.y - 20,
+    );
+    return minVal - 18;
   }
 
   resetRun(countReset = true): void {
@@ -211,6 +351,7 @@ export class SurfSim {
     this.timerSeconds = 0;
     this.timerRunning = false;
     this.topSpeedUnits = 0;
+    this.distanceMeters = 0;
     if (countReset) {
       this.resetCount += 1;
     }
@@ -218,6 +359,7 @@ export class SurfSim {
   }
 
   jumpToStage(stageNum: number): void {
+    if (this.endlessMode) return;
     const clamped = clamp(Math.floor(stageNum), 1, this.totalStages);
     this.practiceMode = true;
     this.finished = false;
@@ -229,7 +371,7 @@ export class SurfSim {
 
   resetToStage(stageNum: number, countReset = false): void {
     const pad =
-      this.course.pads.find((p) => p.stage === stageNum && !p.isFinish) ?? this.course.pads[0];
+      this.pads.find((p) => p.stage === stageNum && !p.isFinish) ?? this.pads[0];
     this.stage = pad.stage;
     this.pos = {
       x: pad.center.x + pad.spawnOffset.x,
@@ -246,7 +388,9 @@ export class SurfSim {
     this.coyoteTimer = COYOTE_TIME_SEC;
     this.coyoteMode = 'pad';
     this.coyoteNormal = { x: 0, y: 1, z: 0 };
-    this.boostCooldowns.fill(0);
+    for (const tr of this.taggedRings) {
+      tr.cooldown = 0;
+    }
     this.boostFlash = 0;
     if (countReset) {
       this.resetCount += 1;
@@ -270,16 +414,15 @@ export class SurfSim {
     this.prevPos.y = this.pos.y;
     this.prevPos.z = this.pos.z;
 
-    for (let i = 0; i < this.boostCooldowns.length; i += 1) {
-      if (this.boostCooldowns[i] > 0) {
-        this.boostCooldowns[i] = Math.max(0, this.boostCooldowns[i] - dt);
+    for (let i = 0; i < this.taggedRings.length; i += 1) {
+      if (this.taggedRings[i].cooldown > 0) {
+        this.taggedRings[i].cooldown = Math.max(0, this.taggedRings[i].cooldown - dt);
       }
     }
     if (this.boostFlash > 0) {
       this.boostFlash = Math.max(0, this.boostFlash - dt * 2.5);
     }
 
-    // Update jump buffer & coyote timers
     if (input.jumpPressed) {
       this.jumpBufferTimer = JUMP_BUFFER_SEC;
     } else if (this.jumpBufferTimer > 0) {
@@ -297,20 +440,34 @@ export class SurfSim {
     const steer = clamp(input.steer, -1, 1);
     const forwardIn = clamp(input.forward, -1, 1);
 
-    // 1. State-split steering & look
-    if (input.pointerLocked) {
+    // 1. State-split steering & 1:1 look
+    const hasLookDelta = Math.abs(input.lookDeltaYaw) > 1e-5;
+    if (hasLookDelta) {
       this.yaw = wrapAngle(this.yaw - input.lookDeltaYaw);
+      if (this.contactMode !== 'surf') {
+        const rotAngle = -input.lookDeltaYaw * 0.45;
+        const c = Math.cos(rotAngle);
+        const s = Math.sin(rotAngle);
+        const vx = this.vel.x * c + this.vel.z * s;
+        const vz = -this.vel.x * s + this.vel.z * c;
+        this.vel.x = vx;
+        this.vel.z = vz;
+      }
+    }
+    if (input.pointerLocked) {
       this.pitch = clamp(this.pitch - input.lookDeltaPitch, -1.35, 1.35);
-    } else if (this.contactMode === 'pad') {
-      this.yaw = wrapAngle(this.yaw - steer * PHYSICS.nonLockPadTurnRate * dt);
-    } else if (this.contactMode === 'surf') {
-      // Soft-align yaw along ramp forward spine tangent while carving
-      const targetYaw = Math.atan2(-this.activeSpineTangent.x, -this.activeSpineTangent.z);
-      const diff = wrapAngle(targetYaw - this.yaw);
-      this.yaw = wrapAngle(this.yaw + diff * Math.min(1, PHYSICS.rampSpineAlignRate * dt));
-    } else {
-      // Airborne: intuitive turn + carve
-      this.yaw = wrapAngle(this.yaw - steer * PHYSICS.nonLockAirTurnRate * dt);
+    } else if (!hasLookDelta) {
+      if (this.contactMode === 'pad') {
+        this.yaw = wrapAngle(this.yaw - steer * PHYSICS.nonLockPadTurnRate * dt);
+      } else if (this.contactMode === 'surf') {
+        if (Math.abs(steer) < 0.05) {
+          const targetYaw = Math.atan2(-this.activeSpineTangent.x, -this.activeSpineTangent.z);
+          const diff = wrapAngle(targetYaw - this.yaw);
+          this.yaw = wrapAngle(this.yaw + diff * Math.min(1, PHYSICS.rampSpineAlignRate * dt * 0.5));
+        }
+      } else {
+        this.yaw = wrapAngle(this.yaw - steer * PHYSICS.nonLockAirTurnRate * dt);
+      }
     }
 
     const fwdX = -Math.sin(this.yaw);
@@ -318,17 +475,14 @@ export class SurfSim {
     const rightX = Math.cos(this.yaw);
     const rightZ = -Math.sin(this.yaw);
 
-    // 2. Gravity, Continuous Forward Flow & Acceleration (before integration)
+    // 2. Gravity, Continuous Forward Flow & Acceleration
     const fwdSpeed = this.vel.x * fwdX + this.vel.z * fwdZ;
-
-    // Continuous forward glide drive (unless holding S brake)
     if (forwardIn >= -0.1 && fwdSpeed < PHYSICS.minForwardSpeed) {
       const add = Math.min(PHYSICS.autoForwardAccel * dt, PHYSICS.minForwardSpeed - fwdSpeed);
       this.vel.x += fwdX * add;
       this.vel.z += fwdZ * add;
     }
 
-    // Intuitive W forward tuck (works on pads, ramps, and in air)
     if (forwardIn > 0.1 && fwdSpeed < PHYSICS.tuckMaxSpeed) {
       const add = Math.min(
         PHYSICS.forwardTuckAccel * forwardIn * dt,
@@ -361,7 +515,6 @@ export class SurfSim {
       }
       this.vel.y -= PHYSICS.gravity * dt;
     } else {
-      // Surf or Air: Gravity + Source-style AirAccelerate + carve
       this.vel.y -= PHYSICS.gravity * dt;
 
       if (Math.abs(steer) > 1e-3) {
@@ -376,7 +529,6 @@ export class SurfSim {
           this.vel.z += accelSpeed * wishZ;
         }
 
-        // Gentle ramp-hug assist when carving on a ramp face
         if (this.contactMode === 'surf') {
           this.vel.x -= this.surfNormal.x * PHYSICS.rampHugStrength * dt;
           this.vel.z -= this.surfNormal.z * PHYSICS.rampHugStrength * dt;
@@ -384,7 +536,6 @@ export class SurfSim {
       }
     }
 
-    // Responsive Jump (120 ms buffer + 120 ms coyote, zero mid-air double jump)
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
       if (this.coyoteMode === 'pad') {
         this.vel.y = PHYSICS.padJumpSpeed;
@@ -399,7 +550,6 @@ export class SurfSim {
       this.lastEvents.jumped = true;
     }
 
-    // Clamp max speed
     const totalSpeed = Math.hypot(this.vel.x, this.vel.y, this.vel.z);
     if (totalSpeed > PHYSICS.maxSpeed) {
       const s = PHYSICS.maxSpeed / totalSpeed;
@@ -413,13 +563,17 @@ export class SurfSim {
     this.pos.y += this.vel.y * dt;
     this.pos.z += this.vel.z * dt;
 
-    // 4. Substepped Collision & Zero-Friction Projection (restitution = 0)
-    this.resolveCollisions(prevContactMode);
+    const dz = this.prevPos.z - this.pos.z;
+    if (dz > 0 && !this.finished) {
+      this.distanceMeters += dz;
+    }
+
+    // 4. Substepped Collision & Zero-Friction Projection (Stage spatial broadphase)
+    this.resolveCollisions(prevContactMode, dt);
 
     // 5. Swept Boost-Ring Triggers
     this.checkBoostRings();
 
-    // Track top speed
     const postSpeedUnits = Math.round(
       Math.hypot(this.vel.x, this.vel.y, this.vel.z) * SPEED_DISPLAY_SCALE,
     );
@@ -427,7 +581,7 @@ export class SurfSim {
       this.topSpeedUnits = postSpeedUnits;
     }
 
-    // 6. Timer & Kill Plane
+    // 6. Timer & Dynamic Kill Plane
     if (!this.finished) {
       if (!this.timerRunning && (this.stage > 1 || this.contactMode !== 'pad')) {
         this.timerRunning = true;
@@ -437,21 +591,28 @@ export class SurfSim {
       }
     }
 
-    if (this.pos.y < this.course.killY) {
+    if (!this.finished && this.pos.y < this.getActiveKillY()) {
       this.lastEvents.killed = true;
-      this.resetToStage(this.stage, true);
+      if (this.endlessMode) {
+        this.finished = true;
+        this.timerRunning = false;
+        this.lastEvents.runFinished = true;
+      } else {
+        this.resetToStage(this.stage, true);
+      }
     }
   }
 
-  private resolveCollisions(prevContactMode: ContactMode): void {
+  private resolveCollisions(prevContactMode: ContactMode, dt: number): void {
     let hitPad: StagePadDef | null = null;
     let hitSurfNormal: Vec3 | null = null;
     let hitSpineTangent: Vec3 | null = null;
 
     for (let pass = 0; pass < 3; pass += 1) {
-      // Stage pads (AABB vs sphere)
-      for (let i = 0; i < this.course.pads.length; i += 1) {
-        const pad = this.course.pads[i];
+      for (let i = 0; i < this.pads.length; i += 1) {
+        const pad = this.pads[i];
+        if (!pad.isFinish && Math.abs(pad.stage - this.stage) > 2) continue;
+
         const hx = pad.size.x * 0.5;
         const hy = pad.size.y * 0.5;
         const hz = pad.size.z * 0.5;
@@ -497,9 +658,11 @@ export class SurfSim {
         }
       }
 
-      // Wedge ramps (broadphase AABB + triangle closest-point)
-      for (let r = 0; r < this.builtRamps.length; r += 1) {
-        const ramp = this.builtRamps[r];
+      for (let r = 0; r < this.taggedRamps.length; r += 1) {
+        const tr = this.taggedRamps[r];
+        if (tr.stage !== undefined && Math.abs(tr.stage - this.stage) > 1) continue;
+
+        const ramp = tr.built;
         const b = ramp.aabb;
         if (
           this.pos.x + PLAYER_RADIUS < b.minX ||
@@ -535,7 +698,6 @@ export class SurfSim {
             this.pos.y += ny * pen;
             this.pos.z += nz * pen;
 
-            // Zero-friction projection (restitution = 0)
             const vn = this.vel.x * nx + this.vel.y * ny + this.vel.z * nz;
             if (vn < 0) {
               this.vel.x -= vn * nx;
@@ -555,7 +717,17 @@ export class SurfSim {
     if (hitPad) {
       this.contactMode = 'pad';
       this.surfNormal = { x: 0, y: 1, z: 0 };
-      if (hitPad.isFinish && !this.finished) {
+      if (hitPad.speedBoost && hitPad.speedBoost > 0) {
+        const fwdX = -Math.sin(this.yaw);
+        const fwdZ = -Math.cos(this.yaw);
+        const fwdSpd = this.vel.x * fwdX + this.vel.z * fwdZ;
+        if (fwdSpd < hitPad.speedBoost) {
+          const add = Math.min(48 * dt, hitPad.speedBoost - fwdSpd);
+          this.vel.x += fwdX * add;
+          this.vel.z += fwdZ * add;
+        }
+      }
+      if (hitPad.isFinish && !this.finished && !this.endlessMode) {
         this.finished = true;
         this.timerRunning = false;
         this.lastEvents.runFinished = true;
@@ -584,9 +756,11 @@ export class SurfSim {
   }
 
   private checkBoostRings(): void {
-    for (let i = 0; i < this.course.boostRings.length; i += 1) {
-      if (this.boostCooldowns[i] > 0) continue;
-      const ring = this.course.boostRings[i];
+    for (let i = 0; i < this.taggedRings.length; i += 1) {
+      const tr = this.taggedRings[i];
+      if (tr.cooldown > 0) continue;
+      if (tr.stage !== undefined && Math.abs(tr.stage - this.stage) > 1) continue;
+      const ring = tr.ring;
       if (segmentHitsBoostRing(this.prevPos, this.pos, ring)) {
         const fnLen = Math.hypot(ring.forward.x, ring.forward.y, ring.forward.z) || 1;
         this.vel.x += (ring.forward.x / fnLen) * ring.forwardBoost * PHYSICS.boostScale;
@@ -595,7 +769,7 @@ export class SurfSim {
           ring.upBoost * PHYSICS.boostScale,
         );
         this.vel.z += (ring.forward.z / fnLen) * ring.forwardBoost * PHYSICS.boostScale;
-        this.boostCooldowns[i] = BOOST_COOLDOWN_SEC;
+        tr.cooldown = BOOST_COOLDOWN_SEC;
         this.boostFlash = 1;
         this.lastEvents.boostHit = true;
       }
@@ -613,11 +787,13 @@ export class SurfSim {
       speedMs,
       speedUnits: Math.round(speedMs * SPEED_DISPLAY_SCALE),
       topSpeedUnits: this.topSpeedUnits,
+      distanceMeters: Math.round(this.distanceMeters),
       contactMode: this.contactMode,
       surfNormal: { ...this.surfNormal },
       stage: this.stage,
       totalStages: this.totalStages,
       finished: this.finished,
+      endlessMode: this.endlessMode,
       practiceMode: this.practiceMode,
       timerSeconds: this.timerSeconds,
       resetCount: this.resetCount,
