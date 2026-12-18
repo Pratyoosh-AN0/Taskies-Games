@@ -62,19 +62,21 @@ test('Step 0 + Phase 2: portrait/landscape/desktop flow, jump, HUD, draw calls &
           bubbles: true,
         }),
       );
-      window.dispatchEvent(
-        new PointerEvent('pointermove', {
-          pointerId: 10,
-          pointerType: 'touch',
-          clientX: 240,
-          clientY: 300,
-          bubbles: true,
-        }),
-      );
+      for (const x of [160, 200, 240]) {
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 10,
+            pointerType: 'touch',
+            clientX: x,
+            clientY: 300,
+            bubbles: true,
+          }),
+        );
+      }
     });
     await page.waitForTimeout(80);
     const afterSwipe = await page.evaluate(() => window.__SKY_SURF_DEBUG__!());
-    expect(Math.abs(afterSwipe.yaw - beforeSwipe.yaw)).toBeGreaterThan(0.7);
+    expect(Math.abs(afterSwipe.yaw - beforeSwipe.yaw)).toBeGreaterThan(0.35);
 
     await jumpBtn.dispatchEvent('pointerdown', { pointerId: 11, pointerType: 'touch' });
     await page.waitForTimeout(80);

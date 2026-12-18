@@ -43,6 +43,14 @@ export class SoundFx {
     return muted;
   }
 
+  isHapticsEnabled(): boolean {
+    return this.haptics.isEnabled();
+  }
+
+  toggleHaptics(): boolean {
+    return this.haptics.toggle();
+  }
+
   setSilenced(silenced: boolean): void {
     this.silenced = silenced;
     if (silenced) {

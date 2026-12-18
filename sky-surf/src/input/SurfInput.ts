@@ -5,17 +5,20 @@ export interface SurfInputCallbacks {
   onToggleCamera: () => void;
   onToggleMute: () => void;
   onToggleGhost: () => void;
+  onTogglePause: () => void;
   onJumpStage: (stage: number) => void;
 }
 
-const MOUSE_SENSITIVITY = 0.0022;
-const TOUCH_YAW_SENSITIVITY = 0.009; // ~90 deg per 175 px swipe, unlimited range
+const BASE_MOUSE_SENSITIVITY = 0.0022;
+const BASE_TOUCH_YAW_SENSITIVITY = 0.0042; // Smooth, controlled touch look without twitchy snaps
 
 export class SurfInput {
   private readonly keys = new Set<string>();
   private pointerLocked = false;
   private lookDeltaYaw = 0;
   private lookDeltaPitch = 0;
+  private touchSensitivity = 1.0;
+  private mouseSensitivity = 1.0;
 
   private steerPointerId: number | null = null;
   private jumpPointerId: number | null = null;
@@ -64,8 +67,10 @@ export class SurfInput {
     this.lookDeltaYaw = 0;
     this.lookDeltaPitch = 0;
     this.jumpQueued = false;
-    // Clear touchSteer after sampling so pausing finger stops lateral drift immediately
-    this.touchSteer = 0;
+    this.touchSteer *= 0.7;
+    if (Math.abs(this.touchSteer) < 0.02) {
+      this.touchSteer = 0;
+    }
 
     return {
       steer,
@@ -79,6 +84,21 @@ export class SurfInput {
 
   isPointerLocked(): boolean {
     return this.pointerLocked;
+  }
+
+  setTouchSensitivity(scale: number): void {
+    this.touchSensitivity = Math.max(0.5, Math.min(2.0, scale));
+  }
+
+  setMouseSensitivity(scale: number): void {
+    this.mouseSensitivity = Math.max(0.5, Math.min(2.0, scale));
+  }
+
+  clearAll(): void {
+    this.clearAllPointers();
+    this.lookDeltaYaw = 0;
+    this.lookDeltaPitch = 0;
+    this.jumpQueued = false;
   }
 
   dispose(): void {
@@ -129,6 +149,14 @@ export class SurfInput {
     }
     if (e.code === 'KeyG') {
       this.callbacks.onToggleGhost();
+      return;
+    }
+    if (e.code === 'KeyP') {
+      this.callbacks.onTogglePause();
+      return;
+    }
+    if (e.code === 'Escape' && !this.pointerLocked) {
+      this.callbacks.onTogglePause();
       return;
     }
     if (e.code === 'Digit1') {
@@ -188,8 +216,8 @@ export class SurfInput {
 
   private readonly onMouseMove = (e: MouseEvent) => {
     if (!this.pointerLocked) return;
-    this.lookDeltaYaw += e.movementX * MOUSE_SENSITIVITY;
-    this.lookDeltaPitch += e.movementY * MOUSE_SENSITIVITY;
+    this.lookDeltaYaw += e.movementX * BASE_MOUSE_SENSITIVITY * this.mouseSensitivity;
+    this.lookDeltaPitch += e.movementY * BASE_MOUSE_SENSITIVITY * this.mouseSensitivity;
   };
 
   private readonly onJumpPointerDown = (e: PointerEvent) => {
@@ -212,13 +240,14 @@ export class SurfInput {
 
   private readonly onWindowPointerMove = (e: PointerEvent) => {
     if (e.pointerId !== this.steerPointerId) return;
-    const stepDx = e.clientX - this.lastTouchX;
+    const rawDx = e.clientX - this.lastTouchX;
     this.lastTouchX = e.clientX;
-    if (Math.abs(stepDx) < 0.01) return;
+    if (Math.abs(rawDx) < 0.01) return;
 
-    // Direct 1:1 touch-delta yaw + synced sideways strafe carving
-    this.lookDeltaYaw += stepDx * TOUCH_YAW_SENSITIVITY;
-    this.touchSteer = Math.max(-1, Math.min(1, stepDx / 8));
+    // Clamp per-event spikes so touch-sampling bursts never jolt the camera
+    const stepDx = Math.max(-45, Math.min(45, rawDx));
+    this.lookDeltaYaw += stepDx * BASE_TOUCH_YAW_SENSITIVITY * this.touchSensitivity;
+    this.touchSteer = Math.max(-1, Math.min(1, stepDx / 16));
   };
 
   private readonly onWindowPointerUp = (e: PointerEvent) => {

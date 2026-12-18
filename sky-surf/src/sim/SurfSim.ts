@@ -444,15 +444,6 @@ export class SurfSim {
     const hasLookDelta = Math.abs(input.lookDeltaYaw) > 1e-5;
     if (hasLookDelta) {
       this.yaw = wrapAngle(this.yaw - input.lookDeltaYaw);
-      if (this.contactMode !== 'surf') {
-        const rotAngle = -input.lookDeltaYaw * 0.45;
-        const c = Math.cos(rotAngle);
-        const s = Math.sin(rotAngle);
-        const vx = this.vel.x * c + this.vel.z * s;
-        const vz = -this.vel.x * s + this.vel.z * c;
-        this.vel.x = vx;
-        this.vel.z = vz;
-      }
     }
     if (input.pointerLocked) {
       this.pitch = clamp(this.pitch - input.lookDeltaPitch, -1.35, 1.35);

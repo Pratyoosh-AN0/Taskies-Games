@@ -1,10 +1,11 @@
 import { FixedLoop, SafeStorage } from '@shell/headless';
-import { GestureGuards, LifecyclePause } from '@shell/platform';
+import { AdaptiveDpr, GestureGuards, LifecyclePause } from '@shell/platform';
 import { createRenderer, disposeObject3D, resizeRenderer } from '@shell/three';
 import type * as THREE from 'three';
 import type { CourseDef } from '../data/course';
 import { CURATED_COURSES, getPaletteById } from '../data/courses';
 import { FIXED_HZ } from '../data/physics';
+import { resolveSelectedTrail, type TrailTheme } from '../data/trails';
 import { SurfInput, type SurfInputCallbacks } from '../input/SurfInput';
 import { createDailyCourse } from '../sim/DailySeed';
 import { EndlessController } from '../sim/EndlessController';
@@ -15,12 +16,16 @@ import { SplitTracker } from '../sim/SplitTracker';
 import { SurfSim } from '../sim/SurfSim';
 import { FinishOverlay } from '../ui/FinishOverlay';
 import { Hud } from '../ui/Hud';
+import { PauseOverlay } from '../ui/PauseOverlay';
 import { PlayMenuOverlay, type CustomGeneratorConfig } from '../ui/PlayMenuOverlay';
 import { CameraRig } from '../view/CameraRig';
 import { GhostView } from '../view/GhostView';
 import { SpeedVfx } from '../view/SpeedVfx';
+import { TrailRibbon } from '../view/TrailRibbon';
 import { WorldView } from '../view/WorldView';
 import { SoundFx } from './SoundFx';
+
+type PauseReason = 'user' | 'hidden' | 'blur' | 'contextlost' | 'menu';
 
 declare global {
   interface Window {
@@ -38,6 +43,10 @@ declare global {
       cameraMode: string;
       drawCalls: number;
       geometries: number;
+      dpr: number;
+      paused: boolean;
+      touchSensitivity: number;
+      mouseSensitivity: number;
       pos: { x: number; y: number; z: number };
       vel: { x: number; y: number; z: number };
       yaw: number;
@@ -47,13 +56,20 @@ declare global {
       muted: boolean;
       ghostVisible: boolean;
       ghostFrames: number;
+      ribbonVisible: boolean;
+      selectedTrail: string;
       triggerFinishForTest: () => void;
       advanceEndlessStageForTest: (targetStage: number) => void;
     };
   }
 }
 
+const TOUCH_SENS_KEY = 'sky-surf:v1:touchSensitivity';
+const MOUSE_SENS_KEY = 'sky-surf:v1:mouseSensitivity';
+const TRAIL_KEY = 'sky-surf:v1:selectedTrail';
+
 export class Game {
+  private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly storage = new SafeStorage();
   private readonly medalEvaluator = new MedalEvaluator(this.storage);
@@ -70,18 +86,27 @@ export class Game {
   private readonly worldView: WorldView;
   private readonly ghostView: GhostView;
   private readonly speedVfx: SpeedVfx;
+  private readonly trailRibbon: TrailRibbon;
+  private activeTrail: TrailTheme;
   private readonly hud: Hud;
+  private readonly pauseOverlay: PauseOverlay;
   private readonly finishOverlay: FinishOverlay;
   private readonly playMenu: PlayMenuOverlay;
   private readonly loop: FixedLoop;
+  private readonly adaptiveDpr = new AdaptiveDpr({ maxDpr: 2, minDpr: 1 });
   private readonly lifecyclePause: LifecyclePause;
   private readonly gestureGuards: GestureGuards;
 
+  private readonly pauseReasons = new Set<PauseReason>();
+  private touchSensitivity: number;
+  private mouseSensitivity: number;
+  private firstFrameRendered = false;
   private tuningCleanup: (() => void) | null = null;
   private elapsedSec = 0;
   private lastSteer = 0;
 
   constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
     this.renderer = createRenderer(canvas, { antialias: true, shadows: false });
     this.activeCourse = this.resolveInitialCourse();
 
@@ -107,10 +132,37 @@ export class Game {
     );
     this.ghostView.setVisiblePref(savedGhostVisible);
     this.speedVfx = new SpeedVfx();
-    this.worldView.scene.add(this.ghostView.group, this.speedVfx.group);
+    const savedTrailId = this.storage.getJson<string>(
+      TRAIL_KEY,
+      'cyan-pulse',
+      (v): v is string => typeof v === 'string',
+    );
+    this.activeTrail = resolveSelectedTrail(
+      savedTrailId,
+      this.medalEvaluator.getTotalMedalCount(),
+      this.endlessCtrl.getPb().bestStages,
+    );
+    this.cameraRig.setTrailTheme(this.activeTrail);
+    this.trailRibbon = new TrailRibbon(this.activeTrail.ribbonColor);
+    this.trailRibbon.setVisible(this.cameraRig.getMode() === 'third-person');
+    this.worldView.scene.add(this.ghostView.group, this.speedVfx.group, this.trailRibbon.mesh);
+
+    this.touchSensitivity = this.storage.getJson<number>(
+      TOUCH_SENS_KEY,
+      1.0,
+      (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0.5 && v <= 2.0,
+    );
+    this.mouseSensitivity = this.storage.getJson<number>(
+      MOUSE_SENS_KEY,
+      1.0,
+      (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0.5 && v <= 2.0,
+    );
 
     const restartRun = () => {
       this.finishOverlay.hide();
+      this.pauseOverlay.hide();
+      this.removePauseReason('user');
+      this.trailRibbon.clear();
       if (this.sim.endlessMode) {
         const course = this.endlessCtrl.createInitialCourse();
         this.loadCourse(course, true);
@@ -122,22 +174,53 @@ export class Game {
       this.soundFx.playReset();
     };
 
+    const toggleMute = () => {
+      const muted = this.soundFx.toggleMute();
+      this.hud.setMuted(muted);
+      return muted;
+    };
+
+    const toggleGhost = () => {
+      const next = !this.ghostView.isVisiblePref();
+      this.ghostView.setVisiblePref(next);
+      this.storage.setJson('sky-surf:v1:ghostVisible', next);
+      this.hud.setGhostVisible(next);
+      return next;
+    };
+
+    const togglePause = () => {
+      if (this.playMenu.isVisible() || this.finishOverlay.isVisible()) return;
+      if (this.pauseReasons.has('user')) {
+        this.pauseOverlay.hide();
+        this.removePauseReason('user');
+      } else {
+        this.pauseOverlay.syncSettings({
+          muted: this.soundFx.isMuted(),
+          haptics: this.soundFx.isHapticsEnabled(),
+          ghostVisible: this.ghostView.isVisiblePref(),
+          touchSens: this.touchSensitivity,
+          mouseSens: this.mouseSensitivity,
+        });
+        this.pauseOverlay.show();
+        this.addPauseReason('user');
+      }
+    };
+
     const callbacks: SurfInputCallbacks = {
       onReset: restartRun,
       onToggleCamera: () => {
         const mode = this.cameraRig.toggleMode();
         this.hud.setCameraMode(mode);
+        this.trailRibbon.clear();
+        this.trailRibbon.setVisible(mode === 'third-person');
       },
       onToggleMute: () => {
-        const muted = this.soundFx.toggleMute();
-        this.hud.setMuted(muted);
+        toggleMute();
       },
       onToggleGhost: () => {
-        const next = !this.ghostView.isVisiblePref();
-        this.ghostView.setVisiblePref(next);
-        this.storage.setJson('sky-surf:v1:ghostVisible', next);
-        this.hud.setGhostVisible(next);
+        toggleGhost();
       },
+      onTogglePause: togglePause,
       onJumpStage: (stage) => {
         if (this.sim.endlessMode) return;
         this.finishOverlay.hide();
@@ -150,47 +233,90 @@ export class Game {
 
     const jumpBtn = document.getElementById('jump-btn');
     this.input = new SurfInput(canvas, jumpBtn, callbacks);
+    this.input.setTouchSensitivity(this.touchSensitivity);
+    this.input.setMouseSensitivity(this.mouseSensitivity);
+
     this.hud = new Hud({
       onRestart: callbacks.onReset,
       onToggleCamera: callbacks.onToggleCamera,
       onToggleMute: callbacks.onToggleMute,
       onToggleGhost: callbacks.onToggleGhost,
+      onTogglePause: togglePause,
       onJumpStage: callbacks.onJumpStage,
       onOpenMenu: () => {
-        this.soundFx.setSilenced(true);
-        this.loop.pause();
-        this.playMenu.show(this.dailyCourse, this.endlessCtrl.getPb(), this.activeCourse.id);
+        this.pauseOverlay.hide();
+        this.removePauseReason('user');
+        this.addPauseReason('menu');
+        this.playMenu.show(
+          this.dailyCourse,
+          this.endlessCtrl.getPb(),
+          this.activeCourse.id,
+          this.activeTrail.id,
+        );
       },
     });
     this.hud.setCameraMode(this.cameraRig.getMode());
     this.hud.setMuted(this.soundFx.isMuted());
     this.hud.setGhostVisible(this.ghostView.isVisiblePref());
 
+    this.pauseOverlay = new PauseOverlay({
+      onResume: () => {
+        this.pauseOverlay.hide();
+        this.removePauseReason('user');
+      },
+      onRestart: restartRun,
+      onOpenMenu: () => {
+        this.pauseOverlay.hide();
+        this.removePauseReason('user');
+        this.addPauseReason('menu');
+        this.playMenu.show(
+          this.dailyCourse,
+          this.endlessCtrl.getPb(),
+          this.activeCourse.id,
+          this.activeTrail.id,
+        );
+      },
+      onToggleMute: toggleMute,
+      onToggleHaptics: () => this.soundFx.toggleHaptics(),
+      onToggleGhost: toggleGhost,
+      onTouchSensitivityChange: (val) => {
+        this.touchSensitivity = val;
+        this.input.setTouchSensitivity(val);
+        this.storage.setJson(TOUCH_SENS_KEY, val);
+      },
+      onMouseSensitivityChange: (val) => {
+        this.mouseSensitivity = val;
+        this.input.setMouseSensitivity(val);
+        this.storage.setJson(MOUSE_SENS_KEY, val);
+      },
+    });
+
     this.playMenu = new PlayMenuOverlay(this.storage, this.medalEvaluator, {
       onSelectCurated: (course) => {
         this.loadCourse(course, false);
-        this.soundFx.setSilenced(false);
-        this.loop.resume();
+        this.removePauseReason('menu');
       },
       onSelectDaily: () => {
         this.loadCourse(this.dailyCourse, false);
-        this.soundFx.setSilenced(false);
-        this.loop.resume();
+        this.removePauseReason('menu');
       },
       onSelectEndless: () => {
         const course = this.endlessCtrl.createInitialCourse();
         this.loadCourse(course, true);
-        this.soundFx.setSilenced(false);
-        this.loop.resume();
+        this.removePauseReason('menu');
       },
       onPlayCustom: (cfg) => {
         this.launchCustomConfig(cfg);
-        this.soundFx.setSilenced(false);
-        this.loop.resume();
+        this.removePauseReason('menu');
+      },
+      onSelectTrail: (theme) => {
+        this.activeTrail = theme;
+        this.storage.setJson(TRAIL_KEY, theme.id);
+        this.cameraRig.setTrailTheme(theme);
+        this.trailRibbon.setColor(theme.ribbonColor);
       },
       onClose: () => {
-        this.soundFx.setSilenced(false);
-        this.loop.resume();
+        this.removePauseReason('menu');
       },
     });
 
@@ -242,6 +368,7 @@ export class Game {
             this.worldView.applyOriginShift(shift.dx, shift.dy, shift.dz);
             this.cameraRig.applyOriginShift(shift.dx, shift.dy, shift.dz);
             this.speedVfx.applyOriginShift(shift.dx, shift.dy, shift.dz);
+            this.trailRibbon.applyOriginShift(shift.dx, shift.dy, shift.dz);
           }
         } else if (this.sim.timerRunning && !this.sim.practiceMode) {
           this.ghostRecorder.recordFrame(
@@ -258,12 +385,20 @@ export class Game {
         }
       },
       (alpha, rawDt) => {
-        resizeRenderer(this.renderer, 2, (w, h) => this.cameraRig.resize(w, h));
+        if (!this.loop.isPaused()) {
+          const perf = this.loop.getPerfMetrics();
+          this.adaptiveDpr.sample(perf.fps, rawDt);
+        }
+        resizeRenderer(this.renderer, this.adaptiveDpr.getMaxDpr(), (w, h) =>
+          this.cameraRig.resize(w, h),
+        );
         this.elapsedSec += rawDt;
         this.worldView.updateBoostRings(this.elapsedSec);
         const snap = this.sim.getSnapshot();
         this.cameraRig.update(snap, alpha, rawDt, this.lastSteer);
+        this.worldView.updateParallax(snap.pos.z);
         this.speedVfx.update(snap, rawDt);
+        this.trailRibbon.pushPoint(snap.pos.x, snap.pos.y, snap.pos.z, snap.speedUnits);
 
         const ghostSample =
           !snap.endlessMode && !snap.practiceMode && !snap.finished
@@ -271,26 +406,51 @@ export class Game {
             : null;
         this.ghostView.update(ghostSample);
 
-        this.soundFx.updateContinuous(snap.speedUnits, snap.contactMode, snap.finished);
+        this.soundFx.updateContinuous(
+          snap.speedUnits,
+          snap.contactMode,
+          snap.finished || this.pauseReasons.size > 0,
+        );
         this.hud.update(snap);
         this.renderer.render(this.worldView.scene, this.cameraRig.camera);
+
+        if (!this.firstFrameRendered) {
+          this.firstFrameRendered = true;
+          document.getElementById('loading-overlay')?.classList.add('hidden');
+        }
       },
       { fixedHz: FIXED_HZ, maxFrameDeltaSeconds: 0.08, maxSubSteps: 6 },
     );
 
     this.lifecyclePause = new LifecyclePause({
-      onPause: () => {
-        this.soundFx.setSilenced(true);
-        this.loop.pause();
+      onPause: (reason) => {
+        if (reason === 'hidden') {
+          this.addPauseReason('hidden');
+          // Promote to user pause during active run so returning from another app shows PauseOverlay
+          if (!this.sim.finished && !this.playMenu.isVisible()) {
+            this.pauseOverlay.syncSettings({
+              muted: this.soundFx.isMuted(),
+              haptics: this.soundFx.isHapticsEnabled(),
+              ghostVisible: this.ghostView.isVisiblePref(),
+              touchSens: this.touchSensitivity,
+              mouseSens: this.mouseSensitivity,
+            });
+            this.pauseOverlay.show();
+            this.addPauseReason('user');
+          }
+        } else {
+          this.addPauseReason('blur');
+        }
       },
       onResume: () => {
-        if (this.playMenu.isVisible()) return;
-        this.soundFx.setSilenced(false);
-        this.loop.resume();
+        this.removePauseReason('hidden');
+        this.removePauseReason('blur');
       },
     });
     this.gestureGuards = new GestureGuards(canvas);
 
+    this.canvas.addEventListener('webglcontextlost', this.onContextLost);
+    this.canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     window.addEventListener('resize', this.onResize);
     window.addEventListener('orientationchange', this.onResize);
     this.onResize();
@@ -317,6 +477,10 @@ export class Game {
         cameraMode: this.cameraRig.getMode(),
         drawCalls: this.renderer.info.render.calls,
         geometries: this.renderer.info.memory.geometries,
+        dpr: this.renderer.getPixelRatio(),
+        paused: this.pauseReasons.size > 0,
+        touchSensitivity: this.touchSensitivity,
+        mouseSensitivity: this.mouseSensitivity,
         pos: snap.pos,
         vel: snap.vel,
         yaw: snap.yaw,
@@ -326,6 +490,8 @@ export class Game {
         muted: this.soundFx.isMuted(),
         ghostVisible: this.ghostView.isVisiblePref(),
         ghostFrames: this.ghostRecorder.getPbFrameCount(),
+        ribbonVisible: this.trailRibbon.mesh.visible,
+        selectedTrail: this.activeTrail.id,
         triggerFinishForTest: () => {
           this.sim.finished = true;
           this.sim.timerRunning = false;
@@ -344,6 +510,39 @@ export class Game {
 
     this.loop.start();
   }
+
+  private addPauseReason(reason: PauseReason): void {
+    this.pauseReasons.add(reason);
+    this.syncPauseState();
+  }
+
+  private removePauseReason(reason: PauseReason): void {
+    this.pauseReasons.delete(reason);
+    this.syncPauseState();
+  }
+
+  private syncPauseState(): void {
+    const paused = this.pauseReasons.size > 0;
+    this.soundFx.setSilenced(paused);
+    this.adaptiveDpr.setSuspended(paused);
+    if (paused) {
+      this.input.clearAll();
+      this.loop.pause();
+    } else {
+      this.loop.resume();
+    }
+  }
+
+  private readonly onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.addPauseReason('contextlost');
+  };
+
+  private readonly onContextRestored = () => {
+    this.worldView.markTexturesNeedsUpdate();
+    this.onResize();
+    this.removePauseReason('contextlost');
+  };
 
   private resolveInitialCourse(): CourseDef {
     const params = new URLSearchParams(window.location.search);
@@ -398,6 +597,7 @@ export class Game {
   private loadCourse(course: CourseDef, endlessMode: boolean): void {
     this.activeCourse = course;
     this.finishOverlay.hide();
+    this.trailRibbon.clear();
     this.sim.setCourse(course, endlessMode);
     this.ghostRecorder = new GhostRecorder(this.storage, course.id, !endlessMode);
     this.splitTracker = new SplitTracker(this.storage, course.id);
@@ -458,7 +658,9 @@ export class Game {
   }
 
   private readonly onResize = () => {
-    resizeRenderer(this.renderer, 2, (w, h) => this.cameraRig.resize(w, h));
+    resizeRenderer(this.renderer, this.adaptiveDpr.getMaxDpr(), (w, h) =>
+      this.cameraRig.resize(w, h),
+    );
   };
 
   dispose(): void {
@@ -467,11 +669,15 @@ export class Game {
     this.gestureGuards.dispose();
     this.input.dispose();
     this.hud.dispose();
+    this.pauseOverlay.dispose();
     this.playMenu.dispose();
     this.finishOverlay.dispose();
     this.speedVfx.dispose();
+    this.trailRibbon.dispose();
     this.soundFx.dispose();
     this.tuningCleanup?.();
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('orientationchange', this.onResize);
     disposeObject3D(this.worldView.scene);

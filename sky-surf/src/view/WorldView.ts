@@ -104,6 +104,8 @@ function pushRampSpineTrim(ramp: BuiltRamp, trimPos: number[], trimNorm: number[
 const MAX_BOOST_INSTANCES = 32;
 const MAX_SPEEDPAD_INSTANCES = 24;
 const MAX_GATE_INSTANCES = 24;
+const MONOLITH_COUNT = 24;
+const MONOLITH_SPAN_Z = 420;
 
 export class WorldView {
   readonly scene: THREE.Scene;
@@ -121,6 +123,11 @@ export class WorldView {
   private boostRingsMesh: THREE.InstancedMesh;
   private speedPadsMesh: THREE.InstancedMesh;
   private gatesMesh: THREE.InstancedMesh;
+  private monolithsMesh: THREE.InstancedMesh;
+  private readonly monolithX = new Float32Array(MONOLITH_COUNT);
+  private readonly monolithY = new Float32Array(MONOLITH_COUNT);
+  private readonly monolithZ = new Float32Array(MONOLITH_COUNT);
+  private readonly monolithScale = new Float32Array(MONOLITH_COUNT);
 
   private activeRings: (BoostRingDef & { stage?: number })[] = [];
   private activePads: StagePadDef[] = [];
@@ -211,11 +218,35 @@ export class WorldView {
     );
     this.gatesMesh.frustumCulled = false;
 
+    // Distant floating sky monoliths for depth & parallax (1 draw call)
+    this.monolithsMesh = new THREE.InstancedMesh(
+      new THREE.OctahedronGeometry(1, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.85,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.72,
+      }),
+      MONOLITH_COUNT,
+    );
+    this.monolithsMesh.frustumCulled = false;
+    for (let i = 0; i < MONOLITH_COUNT; i += 1) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const lat = 48 + ((i * 29) % 68);
+      this.monolithX[i] = side * lat;
+      this.monolithY[i] = -30 + ((i * 19) % 70);
+      this.monolithZ[i] = -i * (MONOLITH_SPAN_Z / MONOLITH_COUNT);
+      this.monolithScale[i] = 4.5 + (i % 5) * 2.4;
+    }
+    this.syncMonoliths();
+
     this.scene.add(
       this.courseRoot,
       this.boostRingsMesh,
       this.speedPadsMesh,
       this.gatesMesh,
+      this.monolithsMesh,
       playerMesh,
     );
 
@@ -237,6 +268,44 @@ export class WorldView {
     this.padTrimMat.color.setHex(pal.padTrim);
     (this.boostRingsMesh.material as THREE.MeshBasicMaterial).color.setHex(pal.boostColor);
     (this.gatesMesh.material as THREE.MeshBasicMaterial).color.setHex(pal.gateColor);
+  }
+
+  markTexturesNeedsUpdate(): void {
+    if (this.surfMat.map) {
+      this.surfMat.map.needsUpdate = true;
+    }
+    this.boostRingsMesh.instanceMatrix.needsUpdate = true;
+    this.speedPadsMesh.instanceMatrix.needsUpdate = true;
+    this.gatesMesh.instanceMatrix.needsUpdate = true;
+    this.monolithsMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  updateParallax(playerZ: number): void {
+    let dirty = false;
+    for (let i = 0; i < MONOLITH_COUNT; i += 1) {
+      if (this.monolithZ[i] > playerZ + 70) {
+        this.monolithZ[i] -= MONOLITH_SPAN_Z;
+        dirty = true;
+      } else if (this.monolithZ[i] < playerZ - MONOLITH_SPAN_Z + 40) {
+        this.monolithZ[i] += MONOLITH_SPAN_Z;
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      this.syncMonoliths();
+    }
+  }
+
+  private syncMonoliths(): void {
+    for (let i = 0; i < MONOLITH_COUNT; i += 1) {
+      const s = this.monolithScale[i];
+      this.dummy.position.set(this.monolithX[i], this.monolithY[i], this.monolithZ[i]);
+      this.dummy.rotation.set(0.2 * (i % 3), i * 0.4, 0.1);
+      this.dummy.scale.set(s, s * 2.2, s);
+      this.dummy.updateMatrix();
+      this.monolithsMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.monolithsMesh.instanceMatrix.needsUpdate = true;
   }
 
   setCourse(course: CourseDef, builtRamps: BuiltRamp[]): void {
@@ -333,6 +402,12 @@ export class WorldView {
       g.center.y += dy;
       g.center.z += dz;
     }
+    for (let i = 0; i < MONOLITH_COUNT; i += 1) {
+      this.monolithX[i] += dx;
+      this.monolithY[i] += dy;
+      this.monolithZ[i] += dz;
+    }
+    this.syncMonoliths();
     this.syncStaticInstances();
   }
 

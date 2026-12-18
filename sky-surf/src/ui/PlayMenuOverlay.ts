@@ -1,6 +1,7 @@
 import type { SafeStorage } from '@shell/headless';
 import type { CourseDef } from '../data/course';
 import { COURSE_PALETTES, CURATED_COURSES } from '../data/courses';
+import { isTrailUnlocked, TRAIL_THEMES, type TrailTheme } from '../data/trails';
 import type { EndlessPb } from '../sim/EndlessController';
 import type { MedalEvaluator, MedalTier } from '../sim/MedalEvaluator';
 
@@ -16,6 +17,7 @@ export interface PlayMenuCallbacks {
   onSelectDaily: () => void;
   onSelectEndless: () => void;
   onPlayCustom: (config: CustomGeneratorConfig) => void;
+  onSelectTrail: (theme: TrailTheme) => void;
   onClose: () => void;
 }
 
@@ -40,6 +42,7 @@ export class PlayMenuOverlay {
   private readonly closeBtn = document.getElementById('menu-close-btn') as HTMLButtonElement;
   private readonly endlessBtn = document.getElementById('menu-endless-btn') as HTMLButtonElement;
   private readonly endlessStatsEl = document.getElementById('menu-endless-stats')!;
+  private readonly trailsListEl = document.getElementById('menu-trails-list')!;
   private readonly coursesListEl = document.getElementById('menu-courses-list')!;
   private readonly seedInput = document.getElementById('gen-seed-input') as HTMLInputElement;
   private readonly randomSeedBtn = document.getElementById('gen-random-btn') as HTMLButtonElement;
@@ -103,11 +106,50 @@ export class PlayMenuOverlay {
     return this.config.seed;
   }
 
-  show(dailyCourse: CourseDef, endlessPb: EndlessPb, activeCourseId: string): void {
+  show(
+    dailyCourse: CourseDef,
+    endlessPb: EndlessPb,
+    activeCourseId: string,
+    activeTrailId: string,
+  ): void {
     this.visible = true;
     this.root.classList.remove('hidden');
 
     this.endlessStatsEl.textContent = `Best: ${endlessPb.bestStages} stages · ${endlessPb.bestDistance} m · ${endlessPb.bestScore} pts`;
+
+    const totalMedals = this.medalEvaluator.getTotalMedalCount();
+    this.trailsListEl.innerHTML = TRAIL_THEMES.map((t) => {
+      const unlocked = isTrailUnlocked(t, totalMedals, endlessPb.bestStages);
+      const isSelected = t.id === activeTrailId;
+      const swatch = `#${t.ribbonColor.toString(16).padStart(6, '0')}`;
+      const label = unlocked ? t.name : `${t.name} (${t.reqMedals}🏅 / S${t.reqEndlessStage})`;
+      return `
+        <button
+          class="trail-chip ${isSelected ? 'active' : ''} ${unlocked ? '' : 'locked'}"
+          type="button"
+          data-trail-id="${t.id}"
+          data-unlocked="${unlocked ? '1' : '0'}"
+          data-ui-control="true"
+        >
+          <span class="trail-swatch" style="background:${swatch}"></span>
+          <span>${label}</span>
+        </button>
+      `;
+    }).join('');
+
+    for (const btn of this.trailsListEl.querySelectorAll<HTMLButtonElement>('[data-trail-id]')) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (btn.dataset.unlocked !== '1') return;
+        const theme = TRAIL_THEMES.find((t) => t.id === btn.dataset.trailId);
+        if (theme) {
+          this.callbacks.onSelectTrail(theme);
+          for (const sibling of this.trailsListEl.querySelectorAll<HTMLButtonElement>('[data-trail-id]')) {
+            sibling.classList.toggle('active', sibling === btn);
+          }
+        }
+      });
+    }
 
     const allCourses = [...CURATED_COURSES, dailyCourse];
     this.coursesListEl.innerHTML = allCourses

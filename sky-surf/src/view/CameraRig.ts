@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EYE_OFFSET_Y, PHYSICS } from '../data/physics';
+import type { TrailTheme } from '../data/trails';
 import type { SurfSnapshot } from '../sim/SurfSim';
 
 export type CameraMode = 'first-person' | 'third-person';
@@ -18,6 +19,8 @@ function computeAdaptiveVerticalFov(targetHfovDeg: number, aspect: number): numb
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   readonly playerMesh: THREE.Group;
+  private readonly orbMat: THREE.MeshStandardMaterial;
+  private readonly finMat: THREE.MeshStandardMaterial;
 
   private mode: CameraMode;
   private currentRoll = 0;
@@ -43,25 +46,32 @@ export class CameraRig {
     // Stylized glowing glider/orb for 3rd-person mode
     this.playerMesh = new THREE.Group();
     const orbGeo = new THREE.SphereGeometry(0.45, 20, 16);
-    const orbMat = new THREE.MeshStandardMaterial({
+    this.orbMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
       emissiveIntensity: 0.75,
       roughness: 0.25,
       metalness: 0.3,
     });
-    const orb = new THREE.Mesh(orbGeo, orbMat);
+    const orb = new THREE.Mesh(orbGeo, this.orbMat);
     const finGeo = new THREE.BoxGeometry(1.15, 0.12, 0.48);
-    const finMat = new THREE.MeshStandardMaterial({
+    this.finMat = new THREE.MeshStandardMaterial({
       color: 0xf472b6,
       emissive: 0xdb2777,
       emissiveIntensity: 0.5,
       roughness: 0.3,
     });
-    const fin = new THREE.Mesh(finGeo, finMat);
+    const fin = new THREE.Mesh(finGeo, this.finMat);
     fin.position.set(0, -0.05, 0.05);
     this.playerMesh.add(orb, fin);
     this.playerMesh.visible = this.mode === 'third-person';
+  }
+
+  setTrailTheme(theme: TrailTheme): void {
+    this.orbMat.color.setHex(theme.orbColor);
+    this.orbMat.emissive.setHex(theme.orbEmissive);
+    this.finMat.color.setHex(theme.finColor);
+    this.finMat.emissive.setHex(theme.finEmissive);
   }
 
   getMode(): CameraMode {
@@ -163,11 +173,10 @@ export class CameraRig {
         this.chasePos.set(desiredX, desiredY, desiredZ);
         this.initialized = true;
       } else {
-        // Zero horizontal lag so 3rd-person camera tracks finger/mouse yaw 1:1
-        this.chasePos.x = desiredX;
-        this.chasePos.z = desiredZ;
-        const followY = Math.min(1, dt * 18);
-        this.chasePos.y += (desiredY - this.chasePos.y) * followY;
+        const follow = Math.min(1, dt * 16);
+        this.chasePos.x += (desiredX - this.chasePos.x) * follow;
+        this.chasePos.y += (desiredY - this.chasePos.y) * follow;
+        this.chasePos.z += (desiredZ - this.chasePos.z) * follow;
       }
 
       this.camera.position.copy(this.chasePos);

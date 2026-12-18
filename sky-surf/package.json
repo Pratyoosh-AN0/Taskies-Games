@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5191",
-    "build": "tsc && vite build",
+    "build": "npm run icons && tsc && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4191",
+    "icons": "node scripts/generate-icons.mjs",
+    "check:pwa": "node scripts/check-pwa.mjs",
+    "playtest:60s": "node scripts/playtest-60s.mjs",
     "test": "playwright test"
   },
   "dependencies": {
@@ -17,7 +20,9 @@
     "@types/node": "25.9.0",
     "@types/three": "0.184.1",
     "lil-gui": "0.21.0",
+    "pngjs": "7.0.0",
     "typescript": "6.0.3",
-    "vite": "8.0.13"
+    "vite": "8.0.13",
+    "vite-plugin-pwa": "2.0.0"
   }
 }

@@ -10,11 +10,8 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#0ea5e9" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230ea5e9'/%3E%3Cpath d='M8 22L16 8l8 14h-4l-4-7-4 7H8z' fill='%23f8fafc'/%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
     <title>Sky Surf</title>
   </head>
   <body>
@@ -97,6 +94,15 @@
           >
             ↻
           </button>
+          <button
+            id="pause-btn"
+            class="hud-btn"
+            type="button"
+            data-ui-control="true"
+            aria-label="Pause game"
+          >
+            ⏸
+          </button>
         </div>
       </div>
 
@@ -107,7 +113,7 @@
           <span id="hud-speed">0</span>
           <span class="speed-unit">u/s</span>
         </div>
-        <div class="key-hints">W/S Boost · A/D Carve · Space Jump · R Reset</div>
+        <div class="key-hints">W/S Boost · A/D Carve · Space Jump · P Pause · R Reset</div>
       </div>
 
       <button
@@ -119,6 +125,68 @@
       >
         JUMP
       </button>
+
+      <section
+        id="pause-overlay"
+        class="menu-overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Paused"
+      >
+        <div class="menu-card" data-ui-control="true">
+          <div class="menu-header">
+            <h2>Paused</h2>
+          </div>
+          <div class="pause-actions">
+            <button id="pause-resume-btn" class="finish-retry-btn" type="button" data-ui-control="true">
+              Resume
+            </button>
+            <button id="pause-restart-btn" class="hud-btn pause-btn-wide" type="button" data-ui-control="true">
+              Restart Run
+            </button>
+            <button id="pause-menu-btn" class="hud-btn pause-btn-wide" type="button" data-ui-control="true">
+              Courses &amp; Generator
+            </button>
+          </div>
+          <div class="pause-toggles">
+            <button id="pause-mute-btn" class="hud-btn" type="button" data-ui-control="true">
+              Sound: On
+            </button>
+            <button id="pause-haptics-btn" class="hud-btn" type="button" data-ui-control="true">
+              Haptics: On
+            </button>
+            <button id="pause-ghost-btn" class="hud-btn" type="button" data-ui-control="true">
+              Ghost: On
+            </button>
+          </div>
+          <div class="pause-sliders">
+            <label class="slider-row" data-ui-control="true">
+              <span>Touch Sensitivity <strong id="pause-touch-val">1.0×</strong></span>
+              <input
+                id="pause-touch-sens"
+                type="range"
+                min="0.5"
+                max="2.0"
+                step="0.1"
+                value="1.0"
+                data-ui-control="true"
+              />
+            </label>
+            <label class="slider-row" data-ui-control="true">
+              <span>Mouse Sensitivity <strong id="pause-mouse-val">1.0×</strong></span>
+              <input
+                id="pause-mouse-sens"
+                type="range"
+                min="0.5"
+                max="2.0"
+                step="0.1"
+                value="1.0"
+                data-ui-control="true"
+              />
+            </label>
+          </div>
+        </div>
+      </section>
 
       <section
         id="play-menu-overlay"
@@ -222,6 +290,11 @@
           </div>
 
           <div class="menu-section">
+            <div class="menu-section-title">Glider &amp; Ribbon Trails</div>
+            <div id="menu-trails-list" class="trails-list"></div>
+          </div>
+
+          <div class="menu-section">
             <div class="menu-section-title">Curated &amp; Daily Courses</div>
             <div id="menu-courses-list" class="courses-list"></div>
           </div>
@@ -252,6 +325,13 @@
           >
             🎲 Next Random Map
           </button>
+        </div>
+      </section>
+
+      <section id="loading-overlay" class="loading-overlay" aria-label="Loading Sky Surf">
+        <div class="loading-card">
+          <div class="loading-title">SKY SURF</div>
+          <div class="loading-sub">Loading course…</div>
         </div>
       </section>
     </main>

@@ -7,6 +7,7 @@ export interface HudCallbacks {
   onToggleCamera: () => void;
   onToggleMute: () => void;
   onToggleGhost: () => void;
+  onTogglePause: () => void;
   onJumpStage: (stage: number) => void;
   onOpenMenu: () => void;
 }
@@ -27,6 +28,7 @@ export class Hud {
   private readonly muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
   private readonly ghostBtn = document.getElementById('ghost-btn') as HTMLButtonElement;
   private readonly restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
+  private readonly pauseBtn = document.getElementById('pause-btn') as HTMLButtonElement;
   private readonly menuBtn = document.getElementById('menu-btn') as HTMLButtonElement;
   private readonly stagePrevBtn = document.getElementById('stage-prev-btn') as HTMLButtonElement;
   private readonly stageNextBtn = document.getElementById('stage-next-btn') as HTMLButtonElement;
@@ -46,6 +48,7 @@ export class Hud {
 
   constructor(private readonly callbacks: HudCallbacks) {
     this.restartBtn.addEventListener('click', this.onRestartClick);
+    this.pauseBtn.addEventListener('click', this.onPauseClick);
     this.camBtn.addEventListener('click', this.onCamClick);
     this.muteBtn.addEventListener('click', this.onMuteClick);
     this.ghostBtn.addEventListener('click', this.onGhostClick);
@@ -133,6 +136,7 @@ export class Hud {
 
   dispose(): void {
     this.restartBtn.removeEventListener('click', this.onRestartClick);
+    this.pauseBtn.removeEventListener('click', this.onPauseClick);
     this.camBtn.removeEventListener('click', this.onCamClick);
     this.muteBtn.removeEventListener('click', this.onMuteClick);
     this.ghostBtn.removeEventListener('click', this.onGhostClick);
@@ -147,6 +151,11 @@ export class Hud {
   private readonly onRestartClick = (e: MouseEvent) => {
     e.stopPropagation();
     this.callbacks.onRestart();
+  };
+
+  private readonly onPauseClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    this.callbacks.onTogglePause();
   };
 
   private readonly onCamClick = (e: MouseEvent) => {
