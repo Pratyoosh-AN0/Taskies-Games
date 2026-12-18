@@ -98,14 +98,16 @@ export class CollapseSim {
   readonly chunks: ChunkSlot[] = [];
   readonly debris: DebrisParticle[] = [];
   readonly debrisCap: number;
+  readonly maxChunks: number;
   private debrisCursor = 0;
   activeChunkCount = 0;
   activeDebrisCount = 0;
   toppleCount = 0;
 
-  constructor(debrisCap: number = COLLAPSE.debrisCapDesktop) {
+  constructor(debrisCap: number = COLLAPSE.debrisCapDesktop, isMobile = false) {
     this.debrisCap = debrisCap;
-    for (let i = 0; i < SOLVER.chunkPoolCapacity; i += 1) {
+    this.maxChunks = isMobile ? SOLVER.chunkPoolMobile : SOLVER.chunkPoolCapacity;
+    for (let i = 0; i < this.maxChunks; i += 1) {
       this.chunks.push({
         slotIndex: i,
         active: false,

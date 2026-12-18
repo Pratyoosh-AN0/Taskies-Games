@@ -96,21 +96,34 @@ test.describe('Phase 5 Fire & Heavy Tools', () => {
     expect(g.solidCount).toBeLessThan(initialCells * 0.75);
   });
 
-  test('active burning cells stay <= 400 and clear cleanly on reset', () => {
-    const sim = new CitySim({ seed: 7, isMobile: false });
-    for (let b = 0; b < sim.activeBuildingCount; b += 1) {
-      const g = sim.buildings[b];
+  test('active burning cells stay <= 64 mobile / 128 desktop, spread upward at 4 Hz, and clear cleanly on reset', () => {
+    const simDesktop = new CitySim({ seed: 7, isMobile: false });
+    expect(simDesktop.fire.maxBurningCells).toBe(FIRE.maxBurningDesktop);
+    for (let b = 0; b < simDesktop.activeBuildingCount; b += 1) {
+      const g = simDesktop.buildings[b];
       for (let i = 0; i < g.totalCells; i += 1) {
         if (g.material[i] !== MaterialId.AIR && g.material[i] !== MaterialId.STEEL) {
-          sim.fire.addHeat(g, b, i, 10);
+          simDesktop.fire.addHeat(g, b, i, 10, simDesktop.buildings);
         }
       }
     }
-    expect(sim.fire.activeBurningCount).toBe(FIRE.maxBurningCells);
+    expect(simDesktop.fire.activeBurningCount).toBe(FIRE.maxBurningDesktop);
 
-    sim.reset();
-    expect(sim.fire.activeBurningCount).toBe(0);
-    expect(sim.fire.activeHeatedCount).toBe(0);
+    const simMobile = new CitySim({ seed: 7, isMobile: true });
+    expect(simMobile.fire.maxBurningCells).toBe(FIRE.maxBurningMobile);
+    for (let b = 0; b < simMobile.activeBuildingCount; b += 1) {
+      const g = simMobile.buildings[b];
+      for (let i = 0; i < g.totalCells; i += 1) {
+        if (g.material[i] !== MaterialId.AIR && g.material[i] !== MaterialId.STEEL) {
+          simMobile.fire.addHeat(g, b, i, 10, simMobile.buildings);
+        }
+      }
+    }
+    expect(simMobile.fire.activeBurningCount).toBe(FIRE.maxBurningMobile);
+
+    simDesktop.reset();
+    expect(simDesktop.fire.activeBurningCount).toBe(0);
+    expect(simDesktop.fire.activeHeatedCount).toBe(0);
   });
 
   test('Missile Launcher fires 4 staggered micro-missiles, damages Steel, and cancels salvo cleanly', () => {

@@ -17,6 +17,7 @@
     "types": ["node"],
     "paths": {
       "@shell/headless": ["../shared/shell/src/headless.ts"],
+      "@shell/platform": ["../shared/shell/src/platform.ts"],
       "@shell/three": ["../shared/shell/src/three.ts"],
       "three": ["./node_modules/@types/three"],
       "three/*": ["./node_modules/@types/three/*"]

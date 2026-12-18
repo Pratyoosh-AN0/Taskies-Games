@@ -3,10 +3,19 @@ import { disposeObject3D } from '@shell/three';
 import { LOT_BOUNDS } from '../data/buildings';
 import { CELL_BUDGET, CITY_GRID } from '../data/city';
 import { FIRE } from '../data/fire';
-import { MATERIALS } from '../data/materials';
+import { MATERIALS, MaterialId } from '../data/materials';
+import { NPC } from '../data/npcs';
 import { COLLAPSE, PALETTE, SOLVER } from '../data/physics';
 import { MAX_PROPS } from '../data/props';
 import type { CitySim } from '../sim/CitySim';
+import { LotGroundKind } from '../sim/CityGenerator';
+import { NpcState, RAGDOLL_NODES } from '../sim/NpcSim';
+
+const FIRE_MESH_CAP = 256;
+const STREET_DETAIL_CAP = 320;
+const HORIZON_CAP = 96;
+const NPC_BOXES_PER_NPC = 9;
+const BASE_FOV = 70;
 
 export class CityView {
   readonly scene = new THREE.Scene();
@@ -16,15 +25,20 @@ export class CityView {
   private readonly maxStaticInstances: number;
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly cellMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  private readonly flatWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   private readonly staticMesh: THREE.InstancedMesh;
+  private readonly streetDetailsMesh: THREE.InstancedMesh;
+  private readonly horizonMesh: THREE.InstancedMesh;
   private readonly chunkMeshes: THREE.InstancedMesh[] = [];
   private readonly propsMesh: THREE.InstancedMesh;
   private readonly debrisMesh: THREE.InstancedMesh;
   private readonly projectilesMesh: THREE.InstancedMesh;
   private readonly fireMesh: THREE.InstancedMesh;
+  private readonly npcsMesh: THREE.InstancedMesh;
   private readonly flashMesh: THREE.Mesh;
+  private readonly flamethrowerLight: THREE.PointLight;
 
-  // Preallocated O(1) swap-remove / append bookkeeping across all 16 lot slots (zero rebuild allocs)
+  // Preallocated O(1) swap-remove / append bookkeeping across all 16 lot slots
   private staticCount = 0;
   private readonly cellToSlot: Int32Array[] = [];
   private readonly slotToBuilding: Uint8Array;
@@ -33,9 +47,24 @@ export class CityView {
   private readonly dummy = new THREE.Object3D();
   private readonly tmpMatrix = new THREE.Matrix4();
   private readonly tmpColor = new THREE.Color();
+  private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpUp = new THREE.Vector3(0, 1, 0);
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpNpcRootMat = new THREE.Matrix4();
+  private readonly tmpNpcJointMat = new THREE.Matrix4();
+  private readonly tmpNpcPartMat = new THREE.Matrix4();
+  private readonly tmpNpcHeadMat = new THREE.Matrix4();
+  private readonly tmpNpcScaleMat = new THREE.Matrix4();
+  private readonly tmpNpcRotMat = new THREE.Matrix4();
+  private readonly tmpNpcTransMat = new THREE.Matrix4();
+  private readonly tmpEmberColor = new THREE.Color(0xff6622);
+
   private flashTimer = 0;
   private shakeTimer = 0;
   private shakeAmp = 0;
+  private currentFov = BASE_FOV;
 
   constructor(isMobile = false) {
     this.isMobile = isMobile;
@@ -49,11 +78,12 @@ export class CityView {
     }
 
     this.scene.background = new THREE.Color(PALETTE.skyHex);
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, 220);
+    this.scene.fog = new THREE.FogExp2(PALETTE.skyHex, 0.0072);
+    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.1, 220);
 
-    // Lighting: desktop 1024 sun shadow map; mobile no shadow map
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x5c6d78, 0.9);
-    const sun = new THREE.DirectionalLight(0xfff8eb, 1.15);
+    // Block Buster Lighting: warm sunlit directional key + cool sky hemisphere fill
+    const hemi = new THREE.HemisphereLight(0xdbf0ff, 0x4c5d70, 0.95);
+    const sun = new THREE.DirectionalLight(0xfff3dc, 1.35);
     sun.position.set(28, 52, 24);
     if (!isMobile) {
       sun.castShadow = true;
@@ -67,14 +97,39 @@ export class CityView {
     }
     this.scene.add(hemi, sun);
 
+    // Single reusable flamethrower muzzle light (visible=false when idle, no shadow map)
+    this.flamethrowerLight = new THREE.PointLight(0xff8c33, 0, 9.5, 1.6);
+    this.flamethrowerLight.visible = false;
+    this.flamethrowerLight.castShadow = false;
+    this.scene.add(this.flamethrowerLight);
+
     // Ground plane
+    const asphaltTex = this.createAsphaltTexture();
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(LOT_BOUNDS.size, LOT_BOUNDS.size),
-      new THREE.MeshLambertMaterial({ color: PALETTE.groundHex }),
+      new THREE.MeshLambertMaterial({ color: 0xffffff, map: asphaltTex }),
     );
     ground.rotation.x = -Math.PI * 0.5;
     ground.receiveShadow = !isMobile;
     this.scene.add(ground);
+
+    // Street details InstancedMesh (sidewalks, curbs, crosswalks, centerlines, parks, plazas — 1 draw call)
+    this.streetDetailsMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, STREET_DETAIL_CAP);
+    this.streetDetailsMesh.frustumCulled = false;
+    this.streetDetailsMesh.castShadow = false;
+    this.streetDetailsMesh.receiveShadow = !isMobile;
+    this.initInstanceColors(this.streetDetailsMesh, STREET_DETAIL_CAP);
+    this.buildStreetDetails();
+    this.scene.add(this.streetDetailsMesh);
+
+    // Distant horizon hills, coastal embankments, and muted skyline silhouettes (1 draw call)
+    this.horizonMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, HORIZON_CAP);
+    this.horizonMesh.frustumCulled = false;
+    this.horizonMesh.castShadow = false;
+    this.horizonMesh.receiveShadow = false;
+    this.initInstanceColors(this.horizonMesh, HORIZON_CAP);
+    this.buildHorizon();
+    this.scene.add(this.horizonMesh);
 
     // 1. Static city InstancedMesh (exposed cells only)
     this.staticMesh = new THREE.InstancedMesh(
@@ -88,8 +143,9 @@ export class CityView {
     this.initInstanceColors(this.staticMesh, this.maxStaticInstances);
     this.scene.add(this.staticMesh);
 
-    // 2. Pooled per-chunk InstancedMeshes (only first 4 cast shadows on desktop to stay <= 35 draw calls)
-    for (let i = 0; i < SOLVER.chunkPoolCapacity; i += 1) {
+    // 2. Pooled per-chunk InstancedMeshes (12 mobile / 16 desktop)
+    const maxChunks = isMobile ? SOLVER.chunkPoolMobile : SOLVER.chunkPoolCapacity;
+    for (let i = 0; i < maxChunks; i += 1) {
       const mesh = new THREE.InstancedMesh(
         this.unitBoxGeo,
         this.cellMat,
@@ -103,7 +159,7 @@ export class CityView {
       this.scene.add(mesh);
     }
 
-    // 3. Street & plaza props InstancedMesh (cars use 2 boxes: body + cabin)
+    // 3. Street & plaza props InstancedMesh
     const propCap = MAX_PROPS * 2;
     this.propsMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, propCap);
     this.propsMesh.count = 0;
@@ -130,22 +186,26 @@ export class CityView {
     this.initInstanceColors(this.projectilesMesh, 72);
     this.scene.add(this.projectilesMesh);
 
-    // 4c. Pooled fire & flame stream InstancedMesh (400 burning cells + 48 stream puffs = 448, 1 draw call)
-    const fireCap = FIRE.maxBurningCells + FIRE.maxFlamePuffs;
-    this.fireMesh = new THREE.InstancedMesh(
-      this.unitBoxGeo,
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
-      fireCap,
-    );
+    // 4c. Pooled fire, opaque tapered jet puffs & warm-tan dust plumes (NormalBlending, opaque, 1 draw call)
+    this.fireMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.flatWhiteMat, FIRE_MESH_CAP);
     this.fireMesh.count = 0;
     this.fireMesh.frustumCulled = false;
     this.fireMesh.castShadow = false;
     this.fireMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.initInstanceColors(this.fireMesh, fireCap);
+    this.initInstanceColors(this.fireMesh, FIRE_MESH_CAP);
     this.scene.add(this.fireMesh);
 
-    // 5. Explosion flash sphere
+    // 4d. Walking & Verlet Ragdoll NPCs InstancedMesh (9 boxes per NPC: 6 limbs + 3 face features, 1 draw call)
+    const npcCap = (isMobile ? NPC.maxMobile : NPC.maxDesktop) * NPC_BOXES_PER_NPC;
+    this.npcsMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, npcCap);
+    this.npcsMesh.count = 0;
+    this.npcsMesh.frustumCulled = false;
+    this.npcsMesh.castShadow = false;
+    this.npcsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.initInstanceColors(this.npcsMesh, npcCap);
+    this.scene.add(this.npcsMesh);
 
+    // 5. Explosion flash sphere
     this.flashMesh = new THREE.Mesh(
       new THREE.SphereGeometry(1, 12, 10),
       new THREE.MeshBasicMaterial({
@@ -169,10 +229,222 @@ export class CityView {
     }
   }
 
+  private createAsphaltTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#3a4752';
+      ctx.fillRect(0, 0, 256, 256);
+      let s = 0x51a7f3;
+      const next = () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+      for (let i = 0; i < 2400; i += 1) {
+        const x = Math.floor(next() * 256);
+        const y = Math.floor(next() * 256);
+        const v = 48 + Math.floor(next() * 26);
+        ctx.fillStyle = `rgb(${v}, ${v + 8}, ${v + 15})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+      ctx.fillStyle = 'rgba(26, 33, 40, 0.28)';
+      for (let y = 0; y < 256; y += 32) {
+        ctx.fillRect(0, y, 256, 1);
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(28, 28);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private buildHorizon(): void {
+    let idx = 0;
+    const addBlock = (
+      x: number,
+      y: number,
+      z: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      hex: number,
+      yaw = 0,
+    ) => {
+      if (idx >= HORIZON_CAP) return;
+      this.dummy.position.set(x, y, z);
+      this.dummy.rotation.set(0, yaw, 0);
+      this.dummy.scale.set(sx, sy, sz);
+      this.dummy.updateMatrix();
+      this.horizonMesh.setMatrixAt(idx, this.dummy.matrix);
+      this.tmpColor.setHex(hex);
+      this.horizonMesh.setColorAt(idx, this.tmpColor);
+      idx += 1;
+    };
+
+    // Rolling perimeter green hills & coastal embankments (radius 60..108)
+    for (let i = 0; i < 28; i += 1) {
+      const angle = (i / 28) * Math.PI * 2;
+      const dist = 74 + (i % 3) * 14;
+      const hx = Math.cos(angle) * dist;
+      const hz = Math.sin(angle) * dist;
+      const h = 4.5 + (i % 4) * 2.2;
+      const w = 18 + (i % 5) * 4;
+      addBlock(hx, h * 0.5 - 0.5, hz, w, h, 14, i % 2 === 0 ? 0x5c8c5e : 0x679966, angle);
+    }
+
+    // Muted distant skyline silhouettes fading into FogExp2
+    const skylinePalette = [0x6f8496, 0x7c90a1, 0x627789, 0x889aa8];
+    for (let i = 0; i < 40; i += 1) {
+      const angle = (i / 40) * Math.PI * 2 + 0.08;
+      const dist = 62 + ((i * 13) % 36);
+      const bx = Math.cos(angle) * dist;
+      const bz = Math.sin(angle) * dist;
+      const bh = 8 + ((i * 7) % 18);
+      const bw = 6 + (i % 4) * 2.2;
+      addBlock(bx, bh * 0.5 - 0.2, bz, bw, bh, bw, skylinePalette[i % skylinePalette.length], angle * 0.5);
+    }
+
+    this.horizonMesh.count = idx;
+    this.horizonMesh.instanceMatrix.needsUpdate = true;
+    if (this.horizonMesh.instanceColor) {
+      this.horizonMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private buildStreetDetails(sim?: CitySim): void {
+    let idx = 0;
+    const addBox = (
+      x: number,
+      y: number,
+      z: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      hex: number,
+    ) => {
+      if (idx >= STREET_DETAIL_CAP) return;
+      this.dummy.position.set(x, y, z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(sx, sy, sz);
+      this.dummy.updateMatrix();
+      this.streetDetailsMesh.setMatrixAt(idx, this.dummy.matrix);
+      this.tmpColor.setHex(hex);
+      this.streetDetailsMesh.setColorAt(idx, this.tmpColor);
+      idx += 1;
+    };
+
+    // Raised sidewalks + lot terrain themes (Standard, Park, Plaza, Industrial)
+    for (let r = 0; r < CITY_GRID.rows; r += 1) {
+      for (let c = 0; c < CITY_GRID.cols; c += 1) {
+        const cx = CITY_GRID.originX + c * CITY_GRID.lotPitch + 5;
+        const cz = CITY_GRID.originZ + r * CITY_GRID.lotPitch + 5;
+        const kind = sim ? sim.lotGroundKinds[r * CITY_GRID.cols + c] : LotGroundKind.STANDARD;
+
+        if (kind === LotGroundKind.PARK) {
+          addBox(cx, 0.04, cz, 11.6, 0.08, 11.6, 0x7d8a92);
+          addBox(cx, 0.09, cz, 10.6, 0.05, 10.6, 0x5ca356);
+          addBox(cx, 0.11, cz, 10.4, 0.03, 1.4, 0xbec5c9);
+          addBox(cx, 0.11, cz, 1.4, 0.03, 10.4, 0xbec5c9);
+          // Low-poly trees & planters in park corners
+          for (const [ox, oz] of [[-3.3, -3.3], [3.3, -3.3], [-3.3, 3.3], [3.3, 3.3]]) {
+            addBox(cx + ox, 0.25, cz + oz, 1.4, 0.3, 1.4, 0x9c8266);
+            addBox(cx + ox, 1.15, cz + oz, 0.45, 1.6, 0.45, 0x755233);
+            addBox(cx + ox, 2.35, cz + oz, 1.9, 1.5, 1.9, 0x4b8f48);
+          }
+        } else if (kind === LotGroundKind.PLAZA) {
+          addBox(cx, 0.04, cz, 11.8, 0.08, 11.8, 0x8f9ba3);
+          addBox(cx, 0.09, cz, 10.8, 0.04, 10.8, 0xc7d0d6);
+          addBox(cx, 0.11, cz, 4.6, 0.03, 4.6, 0xa8b5bd);
+          for (const [bx, bz] of [[-4.8, -4.8], [4.8, -4.8], [-4.8, 4.8], [4.8, 4.8]]) {
+            addBox(cx + bx, 0.42, cz + bz, 0.32, 0.68, 0.32, 0x5c6870);
+          }
+        } else if (kind === LotGroundKind.INDUSTRIAL) {
+          addBox(cx, 0.04, cz, 11.4, 0.08, 11.4, 0x6f7478);
+          addBox(cx, 0.08, cz, 10.4, 0.04, 10.4, 0x887f70);
+          for (let h = -4; h <= 4; h += 2) {
+            addBox(cx + h, 0.11, cz + 5.1, 0.9, 0.03, 0.45, h % 4 === 0 ? 0xf2bf38 : 0x2b3036);
+          }
+        } else {
+          addBox(cx, 0.035, cz, 11.6, 0.07, 11.6, 0x748088);
+          addBox(cx, 0.075, cz, 11.0, 0.05, 11.0, 0x95a1a8);
+        }
+      }
+    }
+
+    // Dashed road centerlines & stop bars between lots
+    for (let k = 0; k < 3; k += 1) {
+      const roadPosX = CITY_GRID.originX + k * CITY_GRID.lotPitch + 12.5;
+      const roadPosZ = CITY_GRID.originZ + k * CITY_GRID.lotPitch + 12.5;
+      for (let seg = -28; seg <= 24; seg += 7) {
+        addBox(roadPosX, 0.015, seg, 0.28, 0.03, 3.0, 0xf3c64f);
+        addBox(seg, 0.015, roadPosZ, 3.0, 0.03, 0.28, 0xf3c64f);
+      }
+      addBox(roadPosX, 0.016, 12.5, 0.9, 0.02, 0.9, 0x4f5a63);
+    }
+
+    // Crosswalk stripes near the spawn plaza
+    const plazaX = CITY_GRID.originX + CITY_GRID.spawnCol * CITY_GRID.lotPitch + 5;
+    const plazaZ = CITY_GRID.originZ + CITY_GRID.spawnRow * CITY_GRID.lotPitch + 5;
+    for (let s = -3; s <= 3; s += 1) {
+      addBox(plazaX + s * 1.1, 0.02, plazaZ - 7.5, 0.55, 0.03, 2.2, 0xe8edf0);
+    }
+
+    this.streetDetailsMesh.count = idx;
+    this.streetDetailsMesh.instanceMatrix.needsUpdate = true;
+    if (this.streetDetailsMesh.instanceColor) {
+      this.streetDetailsMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private facadeColorForCell(
+    bIdx: number,
+    mat: MaterialId,
+    x: number,
+    y: number,
+    z: number,
+    ny: number,
+  ): number {
+    if (mat === MaterialId.GLASS) {
+      // Rhythmic reflective window tint
+      return (x + y + z) % 2 === 0 ? 0x8fd3e8 : 0x6cb8d4;
+    }
+    if (mat === MaterialId.STEEL) {
+      return 0x5c6c82;
+    }
+    if (mat === MaterialId.WOOD) {
+      return y === ny - 1 ? 0xa47443 : 0xc99a63;
+    }
+    // Architectural bands for Brick & Concrete (dark storefront base, crisp rooftop trim, varied facade palette)
+    if (y === 0) return 0x3f4c56;
+    if (y === ny - 1) return 0xdce3e8;
+
+    const paletteShift = bIdx % 3;
+    if (mat === MaterialId.BRICK) {
+      return paletteShift === 0 ? 0xd9735b : paletteShift === 1 ? 0xe08955 : 0xc86452;
+    }
+    // Concrete structural walls: bright concrete / pastel-teal / warm limestone
+    if (y % 3 === 0) return 0x9aa4ab;
+    return paletteShift === 0 ? 0xc7ced4 : paletteShift === 1 ? 0xa9ccd1 : 0xd6cfc2;
+  }
+
+  setFovPunch(extraDeg: number): void {
+    const target = BASE_FOV + extraDeg;
+    if (Math.abs(target - this.currentFov) > 0.05) {
+      this.currentFov = target;
+      this.camera.fov = target;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   rebuildStaticCity(sim: CitySim): void {
     this.staticCount = 0;
     this.fireMesh.count = 0;
     this.projectilesMesh.count = 0;
+    this.buildStreetDetails(sim);
 
     for (let b = 0; b < sim.activeBuildingCount; b += 1) {
       const g = sim.buildings[b];
@@ -184,15 +456,18 @@ export class CityView {
           for (let x = 0; x < g.nx; x += 1) {
             const idx = g.cellIndex(x, y, z);
             if (g.exposed[idx] === 0) continue;
-            const mat = g.material[idx];
-            if (mat === 0) continue;
+            const mat = g.material[idx] as MaterialId;
+            if (mat === MaterialId.AIR) continue;
+            const colorHex = sim.sliceMode
+              ? MATERIALS[mat].colorHex
+              : this.facadeColorForCell(b, mat, x, y, z, g.ny);
             this.appendStaticCell(
               b,
               idx,
               g.ox + x + 0.5,
               g.oy + y + 0.5,
               g.oz + z + 0.5,
-              MATERIALS[mat].colorHex,
+              colorHex,
             );
           }
         }
@@ -215,9 +490,11 @@ export class CityView {
     }
     this.debrisMesh.count = 0;
     this.flashMesh.visible = false;
+    this.flamethrowerLight.visible = false;
     this.flashTimer = 0;
     this.shakeTimer = 0;
     this.syncProps(sim);
+    this.syncNpcs(sim);
   }
 
   private appendStaticCell(
@@ -235,7 +512,6 @@ export class CityView {
     this.slotToBuilding[slot] = buildingIndex;
     this.slotToCell[slot] = cellIdx;
 
-    // Fast direct write into instanceMatrix (axis-aligned 0.98 scale + translation)
     const arr = this.staticMesh.instanceMatrix.array as Float32Array;
     const o = slot * 16;
     arr[o] = 0.98; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0;
@@ -294,6 +570,8 @@ export class CityView {
   sync(sim: CitySim, dt: number): void {
     // 1. Apply incremental static cell deltas (O(1) swap-remove & append)
     let staticDirty = false;
+    let colorDirty = false;
+
     for (let b = 0; b < sim.activeBuildingCount; b += 1) {
       const g = sim.buildings[b];
       if (g.removedCount > 0) {
@@ -312,32 +590,44 @@ export class CityView {
           const rem = idx - y * g.strideY;
           const z = Math.floor(rem / g.nx);
           const x = rem - z * g.nx;
-          this.appendStaticCell(
-            b,
-            idx,
-            g.ox + x + 0.5,
-            g.oy + y + 0.5,
-            g.oz + z + 0.5,
-            MATERIALS[g.material[idx]].colorHex,
-          );
+          const mat = g.material[idx] as MaterialId;
+          const hex = sim.sliceMode
+            ? MATERIALS[mat].colorHex
+            : this.facadeColorForCell(b, mat, x, y, z, g.ny);
+          this.appendStaticCell(b, idx, g.ox + x + 0.5, g.oy + y + 0.5, g.oz + z + 0.5, hex);
         }
       }
       g.clearRenderDeltas();
     }
 
-    if (staticDirty) {
-      this.staticMesh.count = this.staticCount;
-      this.staticMesh.instanceMatrix.needsUpdate = true;
-      if (this.staticMesh.instanceColor) {
-        this.staticMesh.instanceColor.needsUpdate = true;
+    // Zero-draw-call burning/charred facade tinting directly on staticMesh instanceColor
+    const fire = sim.fire;
+    for (let i = 0; i < fire.activeBurningCount; i += 1) {
+      const b = fire.burnB[i];
+      const c = fire.burnC[i];
+      const slot = this.cellToSlot[b]?.[c] ?? -1;
+      if (slot >= 0) {
+        const isChar = fire.burnTimer[i] < 3.0;
+        this.tmpColor.setHex(isChar ? 0x2c2422 : 0xff6a2b);
+        this.staticMesh.setColorAt(slot, this.tmpColor);
+        colorDirty = true;
       }
     }
 
+    if (staticDirty) {
+      this.staticMesh.count = this.staticCount;
+      this.staticMesh.instanceMatrix.needsUpdate = true;
+      colorDirty = true;
+    }
+    if (colorDirty && this.staticMesh.instanceColor) {
+      this.staticMesh.instanceColor.needsUpdate = true;
+    }
+
     // 2. Sync pooled per-chunk InstancedMeshes
-    for (let i = 0; i < sim.collapse.chunks.length; i += 1) {
+    for (let i = 0; i < this.chunkMeshes.length; i += 1) {
       const slot = sim.collapse.chunks[i];
       const mesh = this.chunkMeshes[i];
-      if (!slot.active || slot.exposedCount <= 0) {
+      if (!slot || !slot.active) {
         mesh.visible = false;
         mesh.count = 0;
         continue;
@@ -345,20 +635,21 @@ export class CityView {
 
       if (slot.needsMeshUpload) {
         slot.needsMeshUpload = false;
-        mesh.count = slot.exposedCount;
-        for (let c = 0; c < slot.exposedCount; c += 1) {
+        for (let k = 0; k < slot.exposedCount; k += 1) {
           this.dummy.position.set(
-            slot.localX[c] + 0.5,
-            slot.localY[c] + 0.5,
-            slot.localZ[c] + 0.5,
+            slot.localX[k] + 0.5,
+            slot.localY[k] + 0.5,
+            slot.localZ[k] + 0.5,
           );
           this.dummy.rotation.set(0, 0, 0);
-          this.dummy.scale.set(0.98, 0.98, 0.98);
+          this.dummy.scale.setScalar(0.98);
           this.dummy.updateMatrix();
-          mesh.setMatrixAt(c, this.dummy.matrix);
-          this.tmpColor.setHex(MATERIALS[slot.matId[c]].colorHex);
-          mesh.setColorAt(c, this.tmpColor);
+          mesh.setMatrixAt(k, this.dummy.matrix);
+          const matId = slot.matId[k] as MaterialId;
+          this.tmpColor.setHex(MATERIALS[matId]?.colorHex ?? 0xb7bdc2);
+          mesh.setColorAt(k, this.tmpColor);
         }
+        mesh.count = slot.exposedCount;
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) {
           mesh.instanceColor.needsUpdate = true;
@@ -447,29 +738,44 @@ export class CityView {
       }
     }
 
-    // 4c. Sync burning cells & flamethrower stream puffs
+    // 4c. Sync burning embers, buoyant tapered flame jet puffs & warm-tan dust plumes inside fireMesh
     const nowPhase = performance.now() * 0.012;
     let fCount = 0;
-    const fire = sim.fire;
-    for (let i = 0; i < fire.activeBurningCount; i += 1) {
-      const pulse = 0.85 + Math.sin(nowPhase + i * 1.7) * 0.22;
-      this.dummy.position.set(fire.burnWx[i], fire.burnWy[i] + 0.15, fire.burnWz[i]);
+    for (let i = 0; i < fire.activeBurningCount && fCount < FIRE_MESH_CAP; i += 1) {
+      const pulse = 0.5 + Math.sin(nowPhase + i * 1.7) * 0.16;
+      this.dummy.position.set(fire.burnWx[i], fire.burnWy[i] + 0.32, fire.burnWz[i]);
       this.dummy.rotation.set(0, (i % 5) * 0.4, 0);
-      this.dummy.scale.set(0.75 * pulse, 1.15 * pulse, 0.75 * pulse);
+      this.dummy.scale.set(0.42 * pulse, 0.75 * pulse, 0.42 * pulse);
       this.dummy.updateMatrix();
       this.fireMesh.setMatrixAt(fCount, this.dummy.matrix);
-      this.tmpColor.setHex(i % 2 === 0 ? 0xff7a3d : 0xffc83d);
+      this.tmpColor.setHex(i % 2 === 0 ? 0xff7a3d : 0xffd046);
       this.fireMesh.setColorAt(fCount, this.tmpColor);
       fCount += 1;
     }
-    for (let i = 0; i < FIRE.maxFlamePuffs; i += 1) {
+    for (let i = 0; i < FIRE.maxFlamePuffs && fCount < FIRE_MESH_CAP; i += 1) {
       if (fire.puffTtl[i] <= 0) continue;
+      const ageNorm = 1 - fire.puffTtl[i] / fire.puffMaxTtl[i];
       this.dummy.position.set(fire.puffX[i], fire.puffY[i], fire.puffZ[i]);
-      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.rotation.set(ageNorm * 2.5, ageNorm * 1.8, 0);
       this.dummy.scale.setScalar(fire.puffScale[i]);
       this.dummy.updateMatrix();
       this.fireMesh.setMatrixAt(fCount, this.dummy.matrix);
-      this.tmpColor.setHex(i % 2 === 0 ? 0xffaa33 : 0xff5a26);
+      // Small white-yellow core -> orange flame -> dark-gray smoke
+      if (ageNorm < 0.22) this.tmpColor.setHex(0xfff3b0);
+      else if (ageNorm < 0.68) this.tmpColor.setHex(0xff7a26);
+      else this.tmpColor.setHex(0x4a4e54);
+      this.fireMesh.setColorAt(fCount, this.tmpColor);
+      fCount += 1;
+    }
+    for (let i = 0; i < FIRE.maxDustPuffs && fCount < FIRE_MESH_CAP; i += 1) {
+      if (fire.dustTtl[i] <= 0) continue;
+      const lifeRatio = fire.dustTtl[i] / fire.dustMaxTtl[i];
+      this.dummy.position.set(fire.dustX[i], fire.dustY[i], fire.dustZ[i]);
+      this.dummy.rotation.set(lifeRatio * 1.4, i * 0.5, 0);
+      this.dummy.scale.setScalar(fire.dustScale[i] * (0.45 + 0.75 * (1 - lifeRatio)));
+      this.dummy.updateMatrix();
+      this.fireMesh.setMatrixAt(fCount, this.dummy.matrix);
+      this.tmpColor.setHex(i % 2 === 0 ? 0xcabaa5 : 0xb5a38d);
       this.fireMesh.setColorAt(fCount, this.tmpColor);
       fCount += 1;
     }
@@ -481,8 +787,28 @@ export class CityView {
       }
     }
 
-    // 5. Sync explosion flash
+    // 4d. Sync walking & Verlet ragdoll NPCs
+    this.syncNpcs(sim);
 
+    // 4e. Single reusable flamethrower muzzle PointLight
+    const streaming = sim.player.streamingFlame && sim.player.toolId === 'flamethrower';
+    if (streaming) {
+      const cp = Math.cos(sim.player.pitch);
+      const dx = -Math.sin(sim.player.yaw) * cp;
+      const dy = Math.sin(sim.player.pitch);
+      const dz = -Math.cos(sim.player.yaw) * cp;
+      this.flamethrowerLight.visible = true;
+      this.flamethrowerLight.position.set(
+        sim.player.x + dx * 1.6,
+        sim.player.eyeY + dy * 1.6,
+        sim.player.z + dz * 1.6,
+      );
+      this.flamethrowerLight.intensity = 2.6 + Math.sin(nowPhase * 4.5) * 0.8;
+    } else {
+      this.flamethrowerLight.visible = false;
+    }
+
+    // 5. Sync explosion flash
     if (this.flashTimer > 0) {
       this.flashTimer = Math.max(0, this.flashTimer - dt);
       if (this.flashTimer === 0) {
@@ -505,6 +831,186 @@ export class CityView {
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = sim.player.yaw;
     this.camera.rotation.x = sim.player.pitch;
+  }
+
+  private syncNpcs(sim: CitySim): void {
+    const npcs = sim.npcs;
+    let count = 0;
+
+    const emitNpcColor = (hex: number, burning: boolean) => {
+      this.tmpColor.setHex(hex);
+      if (burning) {
+        this.tmpColor.lerp(this.tmpEmberColor, 0.55);
+      }
+      this.npcsMesh.setColorAt(count, this.tmpColor);
+    };
+
+    const emitFaceOnHead = (headMat: THREE.Matrix4, st: NpcState, burning: boolean) => {
+      const eyeColor = 0x161c24;
+      const mouthColor = st === NpcState.FLEE || burning ? 0x8f2424 : 0x2a1f1f;
+      const eyeScaleY = st === NpcState.RAGDOLL ? 0.06 : st === NpcState.WALK ? 0.14 : 0.21;
+      const eyeScaleX = st === NpcState.RAGDOLL ? 0.20 : 0.16;
+      const mouthW = st === NpcState.WALK ? 0.30 : 0.24;
+      const mouthH = st === NpcState.WALK ? 0.08 : st === NpcState.GASP ? 0.18 : 0.24;
+
+      // Left Eye (child of headMat, +Z face)
+      this.tmpNpcTransMat.makeTranslation(-0.22, 0.12, 0.52);
+      this.tmpNpcScaleMat.makeScale(eyeScaleX, eyeScaleY, 0.08);
+      this.tmpNpcPartMat.copy(headMat).multiply(this.tmpNpcTransMat).multiply(this.tmpNpcScaleMat);
+      this.npcsMesh.setMatrixAt(count, this.tmpNpcPartMat);
+      this.tmpColor.setHex(eyeColor);
+      this.npcsMesh.setColorAt(count, this.tmpColor);
+      count += 1;
+
+      // Right Eye
+      this.tmpNpcTransMat.makeTranslation(0.22, 0.12, 0.52);
+      this.tmpNpcScaleMat.makeScale(eyeScaleX, eyeScaleY, 0.08);
+      this.tmpNpcPartMat.copy(headMat).multiply(this.tmpNpcTransMat).multiply(this.tmpNpcScaleMat);
+      this.npcsMesh.setMatrixAt(count, this.tmpNpcPartMat);
+      this.tmpColor.setHex(eyeColor);
+      this.npcsMesh.setColorAt(count, this.tmpColor);
+      count += 1;
+
+      // Mouth
+      this.tmpNpcTransMat.makeTranslation(0, -0.20, 0.52);
+      this.tmpNpcScaleMat.makeScale(mouthW, mouthH, 0.08);
+      this.tmpNpcPartMat.copy(headMat).multiply(this.tmpNpcTransMat).multiply(this.tmpNpcScaleMat);
+      this.npcsMesh.setMatrixAt(count, this.tmpNpcPartMat);
+      this.tmpColor.setHex(mouthColor);
+      this.npcsMesh.setColorAt(count, this.tmpColor);
+      count += 1;
+    };
+
+    const addLimb = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      w: number,
+      d: number,
+      scale: number,
+      colorHex: number,
+      burning: boolean,
+    ) => {
+      this.tmpVecA.set(ax, ay, az);
+      this.tmpVecB.set(bx, by, bz);
+      this.tmpDir.subVectors(this.tmpVecB, this.tmpVecA);
+      const len = Math.max(0.05, this.tmpDir.length());
+      this.tmpDir.divideScalar(len);
+      this.tmpQuat.setFromUnitVectors(this.tmpUp, this.tmpDir);
+
+      this.dummy.position.addVectors(this.tmpVecA, this.tmpVecB).multiplyScalar(0.5);
+      this.dummy.quaternion.copy(this.tmpQuat);
+      this.dummy.scale.set(w * scale, len * scale, d * scale);
+      this.dummy.updateMatrix();
+      this.npcsMesh.setMatrixAt(count, this.dummy.matrix);
+      emitNpcColor(colorHex, burning);
+      count += 1;
+    };
+
+    for (let i = 0; i < npcs.maxNpcs; i += 1) {
+      const st = npcs.state[i];
+      if (st === NpcState.INACTIVE) continue;
+
+      const shirt = npcs.shirtColor[i];
+      const pants = npcs.pantsColor[i];
+      const skin = npcs.skinColor[i];
+      const burning = npcs.onFireTimer[i] > 0;
+
+      if (st === NpcState.RAGDOLL) {
+        const slot = npcs.ragdollSlot[i];
+        if (slot < 0 || npcs.ragActive[slot] === 0) continue;
+        const sc = npcs.ragScale[slot];
+        if (sc <= 0.02) continue;
+        const b = slot * RAGDOLL_NODES;
+        // 0=pelvis, 1=chest, 2=head, 3=handL, 4=handR, 5=feet
+        addLimb(npcs.nodeX[b], npcs.nodeY[b], npcs.nodeZ[b], npcs.nodeX[b + 1], npcs.nodeY[b + 1], npcs.nodeZ[b + 1], 0.34, 0.22, sc, shirt, burning);
+        addLimb(npcs.nodeX[b + 1], npcs.nodeY[b + 1], npcs.nodeZ[b + 1], npcs.nodeX[b + 2], npcs.nodeY[b + 2], npcs.nodeZ[b + 2], 0.28, 0.28, sc, skin, burning);
+        this.tmpNpcHeadMat.copy(this.dummy.matrix);
+        addLimb(npcs.nodeX[b + 1], npcs.nodeY[b + 1], npcs.nodeZ[b + 1], npcs.nodeX[b + 3], npcs.nodeY[b + 3], npcs.nodeZ[b + 3], 0.13, 0.13, sc, shirt, burning);
+        addLimb(npcs.nodeX[b + 1], npcs.nodeY[b + 1], npcs.nodeZ[b + 1], npcs.nodeX[b + 4], npcs.nodeY[b + 4], npcs.nodeZ[b + 4], 0.13, 0.13, sc, shirt, burning);
+        addLimb(npcs.nodeX[b], npcs.nodeY[b], npcs.nodeZ[b], npcs.nodeX[b + 5], npcs.nodeY[b + 5], npcs.nodeZ[b + 5], 0.26, 0.18, sc, pants, burning);
+        emitFaceOnHead(this.tmpNpcHeadMat, NpcState.RAGDOLL, burning);
+        continue;
+      }
+
+      // Joint-pinned standing/walking/gasp/flee pedestrian (6 limbs + 3 face boxes = 9 boxes)
+      const px = npcs.x[i];
+      const pz = npcs.z[i];
+      const yaw = npcs.yaw[i];
+      const swing = st === NpcState.GASP ? 0 : Math.sin(npcs.walkPhase[i]) * (st === NpcState.FLEE ? 0.85 : 0.48);
+      const bob = st === NpcState.GASP ? 0 : Math.abs(Math.sin(npcs.walkPhase[i])) * (st === NpcState.FLEE ? 0.08 : 0.04);
+
+      this.tmpNpcTransMat.makeTranslation(px, 0.92 + bob, pz);
+      this.tmpNpcRotMat.makeRotationY(yaw);
+      this.tmpNpcRootMat.copy(this.tmpNpcTransMat).multiply(this.tmpNpcRotMat);
+
+      // Torso (child of root)
+      this.tmpNpcScaleMat.makeScale(0.36, 0.50, 0.22);
+      this.tmpNpcPartMat.copy(this.tmpNpcRootMat).multiply(this.tmpNpcScaleMat);
+      this.npcsMesh.setMatrixAt(count, this.tmpNpcPartMat);
+      emitNpcColor(shirt, burning);
+      count += 1;
+
+      // Head (child of root, slightly tilted back when fleeing/gasping)
+      const headPitch = st === NpcState.FLEE || burning ? -0.18 : 0;
+      this.tmpNpcTransMat.makeTranslation(0, 0.41, 0);
+      this.tmpNpcRotMat.makeRotationX(headPitch);
+      this.tmpNpcScaleMat.makeScale(0.28, 0.28, 0.28);
+      this.tmpNpcHeadMat
+        .copy(this.tmpNpcRootMat)
+        .multiply(this.tmpNpcTransMat)
+        .multiply(this.tmpNpcRotMat)
+        .multiply(this.tmpNpcScaleMat);
+      this.npcsMesh.setMatrixAt(count, this.tmpNpcHeadMat);
+      emitNpcColor(skin, burning);
+      count += 1;
+
+      // Left & Right Legs (pinned at hip sockets y = -0.25)
+      for (const side of [-1, 1]) {
+        this.tmpNpcTransMat.makeTranslation(side * 0.10, -0.25, 0);
+        this.tmpNpcRotMat.makeRotationX(side * swing);
+        this.tmpNpcJointMat.copy(this.tmpNpcRootMat).multiply(this.tmpNpcTransMat).multiply(this.tmpNpcRotMat);
+        this.tmpNpcTransMat.makeTranslation(0, -0.31, 0);
+        this.tmpNpcScaleMat.makeScale(0.14, 0.62, 0.16);
+        this.tmpNpcPartMat.copy(this.tmpNpcJointMat).multiply(this.tmpNpcTransMat).multiply(this.tmpNpcScaleMat);
+        this.npcsMesh.setMatrixAt(count, this.tmpNpcPartMat);
+        emitNpcColor(pants, burning);
+        count += 1;
+      }
+
+      // Left & Right Arms (pinned at shoulder sockets y = +0.21; raised overhead in FLEE/GASP)
+      for (const side of [-1, 1]) {
+        this.tmpNpcTransMat.makeTranslation(side * 0.24, 0.21, 0);
+        const armAngle =
+          st === NpcState.FLEE || burning
+            ? -2.55 + Math.sin(npcs.walkPhase[i] * 1.3 + side) * 0.45
+            : st === NpcState.GASP
+              ? -1.65
+              : -side * swing * 0.9;
+        this.tmpNpcRotMat.makeRotationX(armAngle);
+        this.tmpNpcJointMat.copy(this.tmpNpcRootMat).multiply(this.tmpNpcTransMat).multiply(this.tmpNpcRotMat);
+        this.tmpNpcTransMat.makeTranslation(0, -0.22, 0);
+        this.tmpNpcScaleMat.makeScale(0.12, 0.46, 0.12);
+        this.tmpNpcPartMat.copy(this.tmpNpcJointMat).multiply(this.tmpNpcTransMat).multiply(this.tmpNpcScaleMat);
+        this.npcsMesh.setMatrixAt(count, this.tmpNpcPartMat);
+        emitNpcColor(shirt, burning);
+        count += 1;
+      }
+
+      // Face expressions (children of headMat)
+      emitFaceOnHead(this.tmpNpcHeadMat, st, burning);
+    }
+
+    this.npcsMesh.count = count;
+    if (count > 0) {
+      this.npcsMesh.instanceMatrix.needsUpdate = true;
+      if (this.npcsMesh.instanceColor) {
+        this.npcsMesh.instanceColor.needsUpdate = true;
+      }
+    }
   }
 
   private syncProps(sim: CitySim): void {

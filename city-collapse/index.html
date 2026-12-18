@@ -6,11 +6,11 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>City Collapse</title>
+    <title>Block Buster — City Demolition</title>
   </head>
   <body>
     <div id="app">
-      <canvas id="game-canvas" aria-label="City Collapse game canvas"></canvas>
+      <canvas id="game-canvas" aria-label="Block Buster game canvas"></canvas>
 
       <div id="crosshair" aria-hidden="true"></div>
       <div id="charge-ring" class="charge-ring hidden" aria-hidden="true"></div>
@@ -21,9 +21,9 @@
           <span class="hud-label">Time</span>
           <strong id="timer-value">90s</strong>
         </div>
-        <div class="hud-pill">
-          <span class="hud-label">Score</span>
-          <strong id="score-value">0</strong>
+        <div class="hud-pill hud-score-pill">
+          <span class="hud-label">$ Damage</span>
+          <strong id="score-value">$0</strong>
         </div>
         <div class="hud-pill hud-combo">
           <span class="hud-label">Combo</span>
@@ -32,12 +32,12 @@
         <div class="hud-pill hud-meter-pill">
           <div class="hud-meter-head">
             <span class="hud-label">Meter</span>
-            <span id="meter-next" class="hud-meter-next">Next: Sledgehammer (200)</span>
+            <span id="meter-next" class="hud-meter-next">Next: Wooden Hammer (40)</span>
           </div>
           <div class="meter-track"><div id="meter-fill" class="meter-fill"></div></div>
         </div>
         <div class="hud-pill">
-          <span class="hud-label">Demo</span>
+          <span class="hud-label">Wrecked</span>
           <strong id="demo-pct">0%</strong>
         </div>
         <button id="tool-pill" class="hud-pill hud-btn" type="button" data-ui-control="true" aria-label="Switch unlocked tool">
@@ -68,40 +68,86 @@
 
       <div id="cue-banner" class="cue-banner hidden" aria-live="polite"></div>
 
-      <section id="lock-overlay" class="overlay" aria-label="Click or tap to play">
+      <!-- Mobile Touch Controls -->
+      <div id="touch-controls" class="touch-controls hidden" aria-hidden="true">
+        <div id="touch-stick-base" class="touch-stick-base hidden">
+          <div id="touch-stick-knob" class="touch-stick-knob"></div>
+        </div>
+        <div class="touch-right-pad">
+          <button id="touch-jump-btn" class="touch-btn touch-jump-btn" type="button" data-ui-control="true" aria-label="Jump">JUMP</button>
+          <button id="touch-fire-btn" class="touch-btn touch-fire-btn" type="button" data-ui-control="true" aria-label="Smash or Fire">SMASH</button>
+        </div>
+      </div>
+
+      <!-- Landscape-only Rotate Overlay -->
+      <section id="rotate-overlay" class="overlay hidden" aria-label="Rotate device to landscape">
         <div class="overlay-card">
-          <h1>City Collapse</h1>
-          <p class="overlay-sub">
-            Smash street props with Fists to unlock the Sledgehammer &amp; RPG!
-            <span class="kbd-hint">
-              <br />Click to lock mouse · <strong>WASD</strong> move · <strong>Left Click</strong> smash/throw (hold to charge Sledgehammer) ·
-              <strong>1–9 / Q / Wheel</strong> switch tools ·
-              <strong>R</strong> retry · <strong>N</strong> new seed · <strong>Esc</strong> pause
-            </span>
-          </p>
-          <button id="resume-btn" class="btn-primary" type="button" data-ui-control="true">Tap / Click to Play</button>
+          <h1>Rotate to Landscape</h1>
+          <p class="overlay-sub">Block Buster plays in landscape mode. Rotate your phone sideways to continue.</p>
         </div>
       </section>
 
+      <!-- Pause / Title Overlay -->
+      <section id="lock-overlay" class="overlay" aria-label="Click or tap to play">
+        <div class="overlay-card overlay-two-col">
+          <div class="overlay-col">
+            <h1>Block Buster</h1>
+            <p class="overlay-sub">
+              Smash the city in 90 seconds! Knock down buildings to unlock 9 demolition tools.
+              <span class="kbd-hint">
+                <br />Click to lock mouse · <strong>WASD</strong> move · <strong>Left Click</strong> smash/fire ·
+                <strong>1–9 / Q / Wheel</strong> switch tools · <strong>R</strong> retry · <strong>Esc</strong> pause
+              </span>
+            </p>
+            <button id="resume-btn" class="btn-primary" type="button" data-ui-control="true">Tap / Click to Play</button>
+          </div>
+          <div class="overlay-col settings-col">
+            <div class="seed-share-row">
+              <label class="field-label" for="seed-input">City Seed</label>
+              <div class="seed-input-group">
+                <input id="seed-input" class="seed-input" type="number" min="1" step="1" value="1" data-ui-control="true" />
+                <button id="load-seed-btn" class="btn-secondary btn-sm" type="button" data-ui-control="true">Load</button>
+                <button id="random-seed-btn" class="btn-accent btn-sm" type="button" data-ui-control="true">🎲 Random</button>
+                <button id="copy-seed-btn" class="btn-secondary btn-sm" type="button" data-ui-control="true">Copy</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label class="field-label" for="sens-slider">Look Sensitivity</label>
+              <input id="sens-slider" type="range" min="0.5" max="2.0" step="0.1" value="1.0" data-ui-control="true" />
+            </div>
+            <div class="setting-toggles">
+              <button id="aim-assist-btn" class="btn-toggle" type="button" data-ui-control="true">Aim Assist: ON</button>
+              <button id="vibrate-btn" class="btn-toggle" type="button" data-ui-control="true">Vibrate: ON</button>
+              <button id="overlay-mute-btn" class="btn-toggle" type="button" data-ui-control="true">Audio: ON</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Results Overlay -->
       <section id="results-overlay" class="overlay hidden" aria-label="Run results">
         <div class="overlay-card results-card">
-          <h1 id="results-title">Time's Up!</h1>
+          <h1 id="results-title">Time's Up! — Block Buster</h1>
           <div id="results-stars" class="results-stars" aria-label="Stars earned">☆☆☆</div>
           <p id="results-next-star" class="results-next-star">35% more demolition to next star</p>
           <div class="results-grid">
-            <div class="res-stat"><span>Score</span><strong id="res-score">0</strong></div>
-            <div class="res-stat"><span>Best</span><strong id="res-best">0</strong></div>
-            <div class="res-stat"><span>Demolition</span><strong id="res-demo">0%</strong></div>
+            <div class="res-stat"><span>$ Damage</span><strong id="res-score">$0</strong></div>
+            <div class="res-stat"><span>Best</span><strong id="res-best">$0</strong></div>
+            <div class="res-stat"><span>Wrecked</span><strong id="res-demo">0%</strong></div>
             <div class="res-stat"><span>Toppled</span><strong id="res-toppled">0</strong></div>
             <div class="res-stat"><span>Surgical</span><strong id="res-surgical">0</strong></div>
             <div class="res-stat"><span>Total ★</span><strong id="res-total-stars">0</strong></div>
           </div>
+          <div class="results-seed-bar">
+            <span>Seed: <strong id="res-seed-label">1</strong></span>
+            <button id="res-copy-seed-btn" class="btn-secondary btn-sm" type="button" data-ui-control="true">Copy Seed</button>
+          </div>
           <div class="results-actions">
             <button id="retry-btn" class="btn-primary" type="button" data-ui-control="true">
-              Retry <span class="kbd-hint">[R]</span>
+              Replay Same Seed <span class="kbd-hint">[R]</span>
             </button>
             <button id="new-city-btn" class="btn-secondary" type="button" data-ui-control="true">
-              New City <span class="kbd-hint">[N]</span>
+              New Random City 🎲 <span class="kbd-hint">[N]</span>
             </button>
             <button id="daily-btn" class="btn-accent" type="button" data-ui-control="true">
               Daily <span class="kbd-hint">[D]</span>

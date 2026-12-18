@@ -76,6 +76,7 @@ export const SOLVER = Object.freeze({
   maxSolveMsPerFrame: 2.0,
   maxChunksPerSolve: 3,
   chunkPoolCapacity: 16,
+  chunkPoolMobile: 12,
   maxCellsPerBuilding: 4096,
   minSliceSupportRatio: 0.55,
   maxSupportCentroidOffset: 1.2,

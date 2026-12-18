@@ -6,6 +6,7 @@ import { getToolSpec, type ToolId } from '../data/tools';
 import { generateSeededCity, hashCity } from './CityGenerator';
 import { CollapseSim } from './CollapseSim';
 import { FireSim } from './FireSim';
+import { NpcSim } from './NpcSim';
 import { PlayerSim } from './PlayerSim';
 import { PropSim } from './PropSim';
 import { RunSim } from './RunSim';
@@ -14,14 +15,14 @@ import { ThrowableSim } from './ThrowableSim';
 import { VoxelGrid } from './VoxelGrid';
 
 export type SimEvent =
-  | { type: 'hit'; x: number; y: number; z: number; destroyed: number }
+  | { type: 'hit'; x: number; y: number; z: number; destroyed: number; heavy?: boolean }
   | { type: 'clink'; x: number; y: number; z: number }
   | { type: 'explosion'; x: number; y: number; z: number; radius: number }
   | { type: 'pop'; x: number; y: number; z: number }
   | { type: 'beep'; x: number; y: number; z: number; urgency: number }
   | { type: 'flame'; x: number; y: number; z: number }
   | { type: 'salvo'; x: number; y: number; z: number }
-  | { type: 'topple'; buildingName: string; x: number; z: number; cells: number };
+  | { type: 'topple'; buildingId: number; buildingName: string; x: number; z: number; cells: number };
 
 export class CitySim {
   readonly buildings: VoxelGrid[] = [];
@@ -31,7 +32,9 @@ export class CitySim {
   readonly player = new PlayerSim();
   readonly run = new RunSim();
   readonly throwables = new ThrowableSim();
-  readonly fire = new FireSim();
+  readonly fire: FireSim;
+  readonly npcs: NpcSim;
+  readonly lotGroundKinds = new Uint8Array(CITY_GRID.maxLots);
 
   // Preallocated ring queue for structure solves (zero GC allocations)
   private readonly solveRing = new Int32Array(32);
@@ -66,7 +69,9 @@ export class CitySim {
     this.seed = options.seed ?? 1;
 
     const debrisCap = this.isMobile ? COLLAPSE.debrisCapMobile : COLLAPSE.debrisCapDesktop;
-    this.collapse = new CollapseSim(debrisCap);
+    this.collapse = new CollapseSim(debrisCap, this.isMobile);
+    this.fire = new FireSim(this.isMobile);
+    this.npcs = new NpcSim(this.isMobile);
     for (let i = 0; i < CITY_GRID.maxLots; i += 1) {
       this.buildings.push(new VoxelGrid(i, `Lot_${i}`, 0, 0, 0, 1, 1, 1));
     }
@@ -101,6 +106,7 @@ export class CitySim {
     this.recountTotals();
     this.run.reset(this.totalSolidCells, true);
     this.player.toolId = 'sledgehammer';
+    this.npcs.clear();
     this.cityHash = hashCity(this.buildings, this.activeBuildingCount, this.props);
     this.lastRebuildMs = performance.now() - t0;
     return this.lastRebuildMs;
@@ -118,6 +124,7 @@ export class CitySim {
     this.tallestBuildingIndex = gen.tallestBuildingIndex;
     this.cityHash = gen.hash;
     this.totalSolidCells = gen.totalSolidCells;
+    this.lotGroundKinds.set(gen.lotGroundKinds);
     this.player.reset(gen.spawnX, gen.spawnY, gen.spawnZ, gen.spawnYaw, gen.spawnPitch);
     this.recountTotals();
     this.run.reset(this.totalSolidCells, false);
@@ -126,6 +133,7 @@ export class CitySim {
       this.run.registerBuilding(g.id, g.solidCount, g.ny);
     }
     this.player.toolId = 'fists';
+    this.npcs.spawnCityNpcs(this.seed, this.buildings, this.activeBuildingCount);
     this.lastRebuildMs = performance.now() - t0;
     return this.lastRebuildMs;
   }
@@ -150,7 +158,7 @@ export class CitySim {
     this.hasBlast = false;
     this.collapse.reset();
     this.throwables.reset();
-    this.fire.reset();
+    this.fire.reset(this.seed);
   }
 
   drainEvents(out: SimEvent[] = []): SimEvent[] {
@@ -265,12 +273,36 @@ export class CitySim {
       }
     }
 
+    // Always check melee cone against NPCs so punching/smashing pedestrians feels snappy
+    const npcHit = this.npcs.applyMeleeStrike(
+      this.player.x,
+      eyeY,
+      this.player.z,
+      dx,
+      dy,
+      dz,
+      Math.min(4.0, spec.range),
+      8.5 * kbMult,
+      5.5 + clampedCharge * 5.0,
+    );
+
     if (foundCloserProp) {
       this.applyImpact(bestX, bestY, bestZ, spec.radius, dmg, spec.tier, false, kbMult);
       return true;
     }
     if (hit.hit) {
       this.applyImpact(hit.x, hit.y, hit.z, spec.radius, dmg, spec.tier, false, kbMult);
+      return true;
+    }
+    if (npcHit.hitCount > 0) {
+      this.events.push({
+        type: 'hit',
+        x: npcHit.hitX,
+        y: npcHit.hitY,
+        z: npcHit.hitZ,
+        destroyed: 0,
+        heavy: spec.id === 'sledgehammer' || clampedCharge >= 0.4,
+      });
       return true;
     }
     return false;
@@ -354,6 +386,7 @@ export class CitySim {
           },
         },
       );
+      this.npcs.applyFlameConeToNpcs(this.player.x, this.player.eyeY, this.player.z, dx, dy, dz, dt);
       this.events.push({ type: 'flame', x: this.player.x, y: this.player.eyeY, z: this.player.z });
     }
     this.fire.step(dt, this.buildings, this.activeBuildingCount, {
@@ -387,15 +420,18 @@ export class CitySim {
         b.pendingGeneration = Math.max(b.pendingGeneration, impactGen + 1);
         this.enqueueSolve(b.id);
       },
-      onChunkGroundCrash: (sourceBuildingId, x, _y, z, cellCount, isTowerTopple) => {
+      onChunkGroundCrash: (sourceBuildingId, x, y, z, cellCount, isTowerTopple) => {
         if (cellCount > 0) {
           this.run.recordDestruction(cellCount * 6, 0, sourceBuildingId, 0, 0, -1);
+          this.fire.spawnDustPlume(x, y, z, isTowerTopple ? 22 : 10, isTowerTopple ? 4.5 : 2.2);
+          this.npcs.onBlastOrCollapse(x, y, z, isTowerTopple ? 11.0 : 5.5, isTowerTopple ? 18 : 11);
         }
         this.run.recordChunkCollapse(sourceBuildingId, cellCount);
         this.score = this.run.score;
         if (isTowerTopple) {
           this.events.push({
             type: 'topple',
+            buildingId: sourceBuildingId,
             buildingName: 'Tower',
             x,
             z,
@@ -408,6 +444,7 @@ export class CitySim {
       this.run.recordDestruction(glassScore, 1);
       this.score = this.run.score;
     });
+    this.npcs.step(dt, this.buildings, this.activeBuildingCount, this.props, this.collapse, this.fire);
     this.processSolveQueue();
     this.recountTotals();
     this.autoEquipUnlockedTool();
@@ -516,6 +553,8 @@ export class CitySim {
       this.lastBlastY = wy;
       this.lastBlastZ = wz;
       this.lastBlastStrength = 1.0;
+      this.fire.spawnDustPlume(wx, wy, wz, 14, radius * 1.1);
+      this.npcs.onBlastOrCollapse(wx, wy, wz, radius * 1.4, 16.0);
       this.events.push({ type: 'explosion', x: wx, y: wy, z: wz, radius });
     } else if (totalDestroyed > 0 || propRes.knockedCount > 0) {
       this.hasBlast = true;
@@ -523,7 +562,15 @@ export class CitySim {
       this.lastBlastY = wy;
       this.lastBlastZ = wz;
       this.lastBlastStrength = 0.45;
-      this.events.push({ type: 'hit', x: wx, y: wy, z: wz, destroyed: totalDestroyed });
+      this.npcs.onBlastOrCollapse(wx, wy, wz, radius * 1.2, 10.0);
+      this.events.push({
+        type: 'hit',
+        x: wx,
+        y: wy,
+        z: wz,
+        destroyed: totalDestroyed,
+        heavy: damage >= 10 || knockbackMult >= 1.8,
+      });
     } else if (anyClink) {
       this.throwables.spawnClinkSpark(wx, wy, wz);
       this.events.push({ type: 'clink', x: wx, y: wy, z: wz });

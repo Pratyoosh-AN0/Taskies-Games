@@ -6,6 +6,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@shell/headless': fileURLToPath(new URL('../shared/shell/src/headless.ts', import.meta.url)),
+      '@shell/platform': fileURLToPath(new URL('../shared/shell/src/platform.ts', import.meta.url)),
       '@shell/three': fileURLToPath(new URL('../shared/shell/src/three.ts', import.meta.url)),
       three: fileURLToPath(new URL('./node_modules/three', import.meta.url)),
     },

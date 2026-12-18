@@ -1,11 +1,11 @@
 /// <reference types="vite/client" />
-
-import type { ToolId } from './data/tools';
+import type { ToolId } from '../data/tools';
 
 declare global {
   interface CityDiagnostics {
     frame: number;
     paused: boolean;
+    portraitPaused: boolean;
     pointerLocked: boolean;
     isMobile: boolean;
     seed: number;
@@ -20,7 +20,13 @@ declare global {
     unlockedTools: string[];
     activeThrowables: number;
     activeBurningCells: number;
+    maxBurningCells: number;
     activeRockets: number;
+    activeNpcs: number;
+    activeRagdolls: number;
+    viewmodelActive: boolean;
+    slowMoActive: boolean;
+    hitStopActive: boolean;
     sledgeCharge: number;
     timeLeftSec: number;
     score: number;
@@ -58,7 +64,9 @@ declare global {
   interface CityTestHooks {
     reset(): void;
     rebuildCity(seed: number, isMobile?: boolean): number;
+    loadSeed(seed: number): number;
     startDaily(): number;
+    getNpcSpawnHash(): number;
     cutTallestTower(): number;
     setPlayerPose(x: number, y: number, z: number, yaw: number, pitch: number): void;
     selectTool(id: ToolId): boolean;

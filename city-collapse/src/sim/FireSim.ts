@@ -1,3 +1,4 @@
+import { SeededRng } from '@shell/headless';
 import { FIRE } from '../data/fire';
 import { MaterialId } from '../data/materials';
 import type { PropSim } from './PropSim';
@@ -13,13 +14,17 @@ const DY6 = [0, 0, 1, -1, 0, 0];
 const DZ6 = [0, 0, 0, 0, 1, -1];
 
 export class FireSim {
-  // Burning cell pool (strictly capped at FIRE.maxBurningCells = 400)
-  readonly burnB = new Uint8Array(FIRE.maxBurningCells);
-  readonly burnC = new Int32Array(FIRE.maxBurningCells);
-  readonly burnTimer = new Float32Array(FIRE.maxBurningCells);
-  readonly burnWx = new Float32Array(FIRE.maxBurningCells);
-  readonly burnWy = new Float32Array(FIRE.maxBurningCells);
-  readonly burnWz = new Float32Array(FIRE.maxBurningCells);
+  readonly maxBurningCells: number;
+  private rng = new SeededRng((1 ^ FIRE.seedSalt) >>> 0);
+  private spreadAccum = 0;
+
+  // Burning cell pool (capped at 64 mobile / 128 desktop)
+  readonly burnB: Uint8Array;
+  readonly burnC: Int32Array;
+  readonly burnTimer: Float32Array;
+  readonly burnWx: Float32Array;
+  readonly burnWy: Float32Array;
+  readonly burnWz: Float32Array;
   activeBurningCount = 0;
 
   // Sparse heated non-burning cell pool (1024 slots, O(1) swap-remove)
@@ -27,7 +32,7 @@ export class FireSim {
   readonly heatC = new Int32Array(FIRE.maxHeatedCells);
   activeHeatedCount = 0;
 
-  // Visual flame stream puffs ring buffer (48 slots)
+  // Visual flame jet puffs ring buffer (48 slots)
   readonly puffX = new Float32Array(FIRE.maxFlamePuffs);
   readonly puffY = new Float32Array(FIRE.maxFlamePuffs);
   readonly puffZ = new Float32Array(FIRE.maxFlamePuffs);
@@ -35,20 +40,49 @@ export class FireSim {
   readonly puffVy = new Float32Array(FIRE.maxFlamePuffs);
   readonly puffVz = new Float32Array(FIRE.maxFlamePuffs);
   readonly puffTtl = new Float32Array(FIRE.maxFlamePuffs);
+  readonly puffMaxTtl = new Float32Array(FIRE.maxFlamePuffs);
   readonly puffScale = new Float32Array(FIRE.maxFlamePuffs);
   private puffCursor = 0;
   private puffPhase = 0;
+
+  // Warm-tan dust plume ring buffer (64 slots)
+  readonly dustX = new Float32Array(FIRE.maxDustPuffs);
+  readonly dustY = new Float32Array(FIRE.maxDustPuffs);
+  readonly dustZ = new Float32Array(FIRE.maxDustPuffs);
+  readonly dustVx = new Float32Array(FIRE.maxDustPuffs);
+  readonly dustVy = new Float32Array(FIRE.maxDustPuffs);
+  readonly dustVz = new Float32Array(FIRE.maxDustPuffs);
+  readonly dustTtl = new Float32Array(FIRE.maxDustPuffs);
+  readonly dustMaxTtl = new Float32Array(FIRE.maxDustPuffs);
+  readonly dustScale = new Float32Array(FIRE.maxDustPuffs);
+  private dustCursor = 0;
 
   // Preallocated scratch for cone rays (center + 6 perimeter)
   private readonly rayDx = new Float32Array(7);
   private readonly rayDy = new Float32Array(7);
   private readonly rayDz = new Float32Array(7);
 
-  reset(buildings?: readonly VoxelGrid[], activeBuildingCount = 0): void {
+  constructor(isMobile = false) {
+    this.maxBurningCells = isMobile ? FIRE.maxBurningMobile : FIRE.maxBurningDesktop;
+    this.burnB = new Uint8Array(this.maxBurningCells);
+    this.burnC = new Int32Array(this.maxBurningCells);
+    this.burnTimer = new Float32Array(this.maxBurningCells);
+    this.burnWx = new Float32Array(this.maxBurningCells);
+    this.burnWy = new Float32Array(this.maxBurningCells);
+    this.burnWz = new Float32Array(this.maxBurningCells);
+  }
+
+  reset(seed = 1, buildings?: readonly VoxelGrid[], activeBuildingCount = 0): void {
+    this.rng = new SeededRng(((seed >>> 0) ^ FIRE.seedSalt) >>> 0 || 1);
+    this.spreadAccum = 0;
     this.activeBurningCount = 0;
     this.activeHeatedCount = 0;
     this.puffTtl.fill(0);
+    this.puffMaxTtl.fill(FIRE.puffLifetimeSec);
     this.puffCursor = 0;
+    this.dustTtl.fill(0);
+    this.dustMaxTtl.fill(FIRE.dustLifetimeSec);
+    this.dustCursor = 0;
     if (buildings) {
       for (let i = 0; i < activeBuildingCount; i += 1) {
         const g = buildings[i];
@@ -60,7 +94,32 @@ export class FireSim {
     }
   }
 
-  addHeat(g: VoxelGrid, bIdx: number, cIdx: number, amount: number): void {
+  spawnDustPlume(x: number, y: number, z: number, count = 12, radius = 2.0): void {
+    for (let i = 0; i < count; i += 1) {
+      const idx = this.dustCursor;
+      this.dustCursor = (this.dustCursor + 1) % FIRE.maxDustPuffs;
+      const ang = this.rng.range(0, Math.PI * 2);
+      const r = this.rng.range(0.15, radius);
+      const spd = this.rng.range(1.6, 5.2);
+      this.dustX[idx] = x + Math.cos(ang) * r * 0.6;
+      this.dustY[idx] = Math.max(0.2, y + this.rng.range(0, 0.8));
+      this.dustZ[idx] = z + Math.sin(ang) * r * 0.6;
+      this.dustVx[idx] = Math.cos(ang) * spd;
+      this.dustVy[idx] = this.rng.range(1.8, 4.8);
+      this.dustVz[idx] = Math.sin(ang) * spd;
+      this.dustTtl[idx] = FIRE.dustLifetimeSec;
+      this.dustMaxTtl[idx] = FIRE.dustLifetimeSec;
+      this.dustScale[idx] = this.rng.range(0.45, 0.95);
+    }
+  }
+
+  addHeat(
+    g: VoxelGrid,
+    bIdx: number,
+    cIdx: number,
+    amount: number,
+    buildings?: readonly VoxelGrid[],
+  ): void {
     const mat = g.material[cIdx] as MaterialId;
     if (mat === MaterialId.AIR || mat === MaterialId.STEEL || amount <= 0) return;
 
@@ -71,8 +130,22 @@ export class FireSim {
     const igniteThreshold =
       mat === MaterialId.WOOD ? FIRE.woodIgniteHeat : FIRE.structureIgniteHeat;
 
-    if (g.heat[cIdx] >= igniteThreshold && this.activeBurningCount < FIRE.maxBurningCells) {
-      this.igniteCell(g, bIdx, cIdx, mat);
+    if (g.heat[cIdx] >= igniteThreshold) {
+      if (this.activeBurningCount >= this.maxBurningCells && buildings) {
+        // Evict coolest / lowest-remaining-timer cell so new ignitions stay responsive
+        let oldestSlot = 0;
+        let minTimer = this.burnTimer[0];
+        for (let s = 1; s < this.activeBurningCount; s += 1) {
+          if (this.burnTimer[s] < minTimer) {
+            minTimer = this.burnTimer[s];
+            oldestSlot = s;
+          }
+        }
+        this.swapRemoveBurning(oldestSlot, buildings);
+      }
+      if (this.activeBurningCount < this.maxBurningCells) {
+        this.igniteCell(g, bIdx, cIdx, mat);
+      }
       return;
     }
 
@@ -86,7 +159,7 @@ export class FireSim {
   }
 
   private igniteCell(g: VoxelGrid, bIdx: number, cIdx: number, mat: MaterialId): void {
-    if (g.burningFlag[cIdx] === 1 || this.activeBurningCount >= FIRE.maxBurningCells) return;
+    if (g.burningFlag[cIdx] === 1 || this.activeBurningCount >= this.maxBurningCells) return;
     const slot = this.activeBurningCount;
     this.activeBurningCount += 1;
 
@@ -155,7 +228,6 @@ export class FireSim {
       ux = 1;
       uy = 0;
     }
-    // right = normalize(dir x up)
     let rx = dy * uz - dz * uy;
     let ry = dz * ux - dx * uz;
     let rz = dx * uy - dy * ux;
@@ -163,7 +235,6 @@ export class FireSim {
     rx /= rLen;
     ry /= rLen;
     rz /= rLen;
-    // trueUp = right x dir
     const tx = ry * dz - rz * dy;
     const ty = rz * dx - rx * dz;
     const tz = rx * dy - ry * dx;
@@ -185,19 +256,21 @@ export class FireSim {
       this.rayDz[k + 1] = vz * inv;
     }
 
-    // Spawn 2 stream puffs per step into 48-slot ring buffer
+    // Emit cohesive stream puffs slightly down-right from nozzle (never blocking crosshair)
     for (let p = 0; p < 2; p += 1) {
       this.puffPhase = (this.puffPhase + 1) % 7;
       const sIdx = this.puffCursor;
       this.puffCursor = (this.puffCursor + 1) % FIRE.maxFlamePuffs;
-      this.puffX[sIdx] = ox + dx * 0.7;
-      this.puffY[sIdx] = oy + dy * 0.7 - 0.12;
-      this.puffZ[sIdx] = oz + dz * 0.7;
-      this.puffVx[sIdx] = this.rayDx[this.puffPhase] * 14;
-      this.puffVy[sIdx] = this.rayDy[this.puffPhase] * 14 + 0.8;
-      this.puffVz[sIdx] = this.rayDz[this.puffPhase] * 14;
-      this.puffTtl[sIdx] = 0.42;
-      this.puffScale[sIdx] = 0.34;
+      this.puffX[sIdx] = ox + dx * 0.85 + rx * 0.22 - tx * 0.16;
+      this.puffY[sIdx] = oy + dy * 0.85 + ry * 0.22 - ty * 0.16;
+      this.puffZ[sIdx] = oz + dz * 0.85 + rz * 0.22 - tz * 0.16;
+      const jetSpeed = 15.5;
+      this.puffVx[sIdx] = this.rayDx[this.puffPhase] * jetSpeed;
+      this.puffVy[sIdx] = this.rayDy[this.puffPhase] * jetSpeed + 0.5;
+      this.puffVz[sIdx] = this.rayDz[this.puffPhase] * jetSpeed;
+      this.puffTtl[sIdx] = FIRE.puffLifetimeSec;
+      this.puffMaxTtl[sIdx] = FIRE.puffLifetimeSec;
+      this.puffScale[sIdx] = 0.1;
     }
 
     // Cast 7 LoS-occluded cone rays at 0.5 u steps (stop 1.5 u past first solid hit)
@@ -232,7 +305,7 @@ export class FireSim {
 
           if (hitDist < 0) hitDist = dist;
           if (g.exposed[cIdx] === 1) {
-            this.addHeat(g, b, cIdx, FIRE.coneHeatPerSec * dt);
+            this.addHeat(g, b, cIdx, FIRE.coneHeatPerSec * dt, buildings);
             const res = g.applyHeatDamage(cIdx, FIRE.coneDps * dt);
             if (res.destroyed) {
               cb.onCellDestroyed(b, res.score, res.loadBearing);
@@ -283,7 +356,12 @@ export class FireSim {
       }
     }
 
-    // 2. Step burning cells (strictly <= 400)
+    // 2. Fixed-rate 4 Hz cellular spread & continuous DOT on burning pool
+    this.spreadAccum += dt;
+    const doSpread = this.spreadAccum >= FIRE.spreadTickSec;
+    const spreadStepDt = doSpread ? this.spreadAccum : 0;
+    if (doSpread) this.spreadAccum = 0;
+
     for (let i = this.activeBurningCount - 1; i >= 0; i -= 1) {
       const bIdx = this.burnB[i];
       const cIdx = this.burnC[i];
@@ -296,12 +374,37 @@ export class FireSim {
       const mat = g.material[cIdx] as MaterialId;
       this.burnTimer[i] -= dt;
 
-      // Spread heat & 0.5 HP/s damage to 6-connected neighbors
       const y = Math.floor(cIdx / g.strideY);
       const rem = cIdx - y * g.strideY;
       const z = Math.floor(rem / g.nx);
       const x = rem - z * g.nx;
 
+      if (doSpread) {
+        // 4 Hz O(1) 6-neighbor lookup with 2x upward (+y) spread bias
+        for (let d = 0; d < 6; d += 1) {
+          const nx = x + DX6[d];
+          const ny = y + DY6[d];
+          const nz = z + DZ6[d];
+          if (!g.inBounds(nx, ny, nz)) continue;
+          const nIdx = g.cellIndex(nx, ny, nz);
+          const nMat = g.material[nIdx] as MaterialId;
+          if (nMat === MaterialId.AIR) continue;
+
+          const upBias = DY6[d] === 1 ? FIRE.upwardSpreadBias : 1.0;
+          const flamFactor =
+            nMat === MaterialId.WOOD ? 1.35 : nMat === MaterialId.GLASS ? 1.1 : 0.85;
+          const jitter = 0.85 + this.rng.next() * 0.3;
+          this.addHeat(
+            g,
+            bIdx,
+            nIdx,
+            FIRE.spreadHeatPerSec * spreadStepDt * upBias * flamFactor * jitter,
+            buildings,
+          );
+        }
+      }
+
+      // Continuous DOT on 6-connected adjacent Brick/Concrete + Glass thermal shatter
       for (let d = 0; d < 6; d += 1) {
         const nx = x + DX6[d];
         const ny = y + DY6[d];
@@ -309,10 +412,7 @@ export class FireSim {
         if (!g.inBounds(nx, ny, nz)) continue;
         const nIdx = g.cellIndex(nx, ny, nz);
         const nMat = g.material[nIdx] as MaterialId;
-        if (nMat === MaterialId.AIR) continue;
-
-        this.addHeat(g, bIdx, nIdx, FIRE.spreadHeatPerSec * dt);
-        if (nMat === MaterialId.BRICK || nMat === MaterialId.CONCRETE) {
+        if (nMat === MaterialId.BRICK || nMat === MaterialId.CONCRETE || nMat === MaterialId.GLASS) {
           const adjRes = g.applyHeatDamage(nIdx, FIRE.adjacentStructureDps * dt);
           if (adjRes.destroyed) {
             cb.onCellDestroyed(bIdx, adjRes.score, adjRes.loadBearing);
@@ -320,8 +420,8 @@ export class FireSim {
         }
       }
 
-      // Self heat damage on ignited Brick/Concrete columns
-      if (mat === MaterialId.BRICK || mat === MaterialId.CONCRETE) {
+      // Self heat damage on ignited Brick/Concrete/Glass columns
+      if (mat === MaterialId.BRICK || mat === MaterialId.CONCRETE || mat === MaterialId.GLASS) {
         const selfRes = g.applyHeatDamage(cIdx, FIRE.selfStructureDps * dt);
         if (selfRes.destroyed) {
           cb.onCellDestroyed(bIdx, selfRes.score, selfRes.loadBearing);
@@ -332,9 +432,8 @@ export class FireSim {
 
       if (this.burnTimer[i] <= 0) {
         if (mat === MaterialId.WOOD) {
-          const specScore = 15;
           g.destroyCellByIndex(cIdx);
-          cb.onCellDestroyed(bIdx, specScore, false);
+          cb.onCellDestroyed(bIdx, 15, false);
         } else {
           g.heat[cIdx] = 1.0;
         }
@@ -342,7 +441,7 @@ export class FireSim {
       }
     }
 
-    // 3. Step visual stream puffs
+    // 3. Step buoyant flame jet puffs (0.10 -> 0.26 -> shrink to 0)
     for (let i = 0; i < FIRE.maxFlamePuffs; i += 1) {
       if (this.puffTtl[i] <= 0) continue;
       this.puffTtl[i] -= dt;
@@ -350,11 +449,34 @@ export class FireSim {
         this.puffTtl[i] = 0;
         continue;
       }
+      this.puffVy[i] += 4.5 * dt;
+      this.puffVx[i] *= 0.96;
+      this.puffVz[i] *= 0.96;
       this.puffX[i] += this.puffVx[i] * dt;
       this.puffY[i] += this.puffVy[i] * dt;
       this.puffZ[i] += this.puffVz[i] * dt;
-      this.puffScale[i] += dt * 0.9;
+      const ageNorm = 1 - this.puffTtl[i] / this.puffMaxTtl[i];
+      if (ageNorm < 0.45) {
+        this.puffScale[i] = 0.1 + (ageNorm / 0.45) * 0.16;
+      } else {
+        this.puffScale[i] = 0.26 * Math.max(0, 1 - (ageNorm - 0.45) / 0.55);
+      }
+    }
+
+    // 4. Step warm-tan dust plumes
+    for (let i = 0; i < FIRE.maxDustPuffs; i += 1) {
+      if (this.dustTtl[i] <= 0) continue;
+      this.dustTtl[i] -= dt;
+      if (this.dustTtl[i] <= 0) {
+        this.dustTtl[i] = 0;
+        continue;
+      }
+      this.dustVx[i] *= 0.94;
+      this.dustVy[i] = Math.max(-0.5, this.dustVy[i] - 2.2 * dt);
+      this.dustVz[i] *= 0.94;
+      this.dustX[i] += this.dustVx[i] * dt;
+      this.dustY[i] += this.dustVy[i] * dt;
+      this.dustZ[i] += this.dustVz[i] * dt;
     }
   }
 }
-

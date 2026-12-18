@@ -1,10 +1,18 @@
 /**
- * Phase 5 Fire & Heat constants (zero magic numbers in sim logic).
+ * Phase 5 & 6 Fire, Heat, 4 Hz Cellular Spread & Dust Plume constants.
  */
 export const FIRE = {
-  maxBurningCells: 400,
+  maxBurningCells: 128,
+  maxBurningDesktop: 128,
+  maxBurningMobile: 64,
   maxHeatedCells: 1024,
   maxFlamePuffs: 48,
+  maxDustPuffs: 64,
+  puffLifetimeSec: 0.45,
+  dustLifetimeSec: 0.85,
+  spreadTickSec: 0.25,
+  upwardSpreadBias: 2.0,
+  seedSalt: 0x46495245,
   woodIgniteHeat: 2.0,
   structureIgniteHeat: 4.0,
   woodBurnSec: 8.0,
@@ -20,4 +28,3 @@ export const FIRE = {
   propIgniteRadius: 2.0,
   propDps: 2.0,
 } as const;
-

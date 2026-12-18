@@ -1,4 +1,5 @@
 import { FixedLoop, SafeStorage } from '@shell/headless';
+import { GestureGuards, Haptics, OrientationGate } from '@shell/platform';
 import { createRenderer, resizeRenderer } from '@shell/three';
 import * as THREE from 'three';
 import { SoundFx } from '../audio/SoundFx';
@@ -6,8 +7,10 @@ import { REBUILD_BUDGET } from '../data/city';
 import { PALETTE, PLAYER, SOLVER } from '../data/physics';
 import { RUN, STARS, dailyDateKey, dailySeedFromDate } from '../data/run';
 import { PHASE5_TOOLS, getToolSpec, type ToolId } from '../data/tools';
+import { TouchControls } from '../input/TouchControls';
 import { CitySim, type SimEvent } from '../sim/CitySim';
 import { CityView } from '../view/CityView';
+import { ViewmodelView } from '../view/ViewmodelView';
 
 interface SeedRecord {
   bestScore: number;
@@ -16,6 +19,11 @@ interface SeedRecord {
 }
 
 type SeedRecordMap = Record<string, SeedRecord>;
+
+interface GameSettings {
+  sensitivity: number;
+  aimAssist: boolean;
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -27,6 +35,10 @@ function isNumber(v: unknown): v is number {
 
 function isBoolean(v: unknown): v is boolean {
   return typeof v === 'boolean';
+}
+
+function isSettings(v: unknown): v is GameSettings {
+  return isRecord(v) && isNumber(v.sensitivity) && isBoolean(v.aimAssist);
 }
 
 function isSeedRecordMap(v: unknown): v is SeedRecordMap {
@@ -42,6 +54,17 @@ function isDailyRecord(v: unknown): v is { bestScore: number; bestStars: number 
   return isRecord(v) && isNumber(v.bestScore) && isNumber(v.bestStars);
 }
 
+function generateRandomSixDigitSeed(): number {
+  return 100000 + Math.floor(Math.random() * 900000);
+}
+
+function syncUrlSeed(seed: number): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('daily');
+  url.searchParams.set('seed', String(seed));
+  window.history.replaceState(null, '', url.toString());
+}
+
 function readUrlParams(): { seed: number; isDaily: boolean; mobile: boolean; slice: boolean } {
   const params = new URLSearchParams(window.location.search);
   const isDaily = params.get('daily') === '1';
@@ -50,7 +73,10 @@ function readUrlParams(): { seed: number; isDaily: boolean; mobile: boolean; sli
     seed = dailySeedFromDate(dailyDateKey());
   } else {
     const raw = params.get('seed');
-    if (raw) {
+    if (raw === 'random') {
+      seed = generateRandomSixDigitSeed();
+      syncUrlSeed(seed);
+    } else if (raw) {
       const n = Math.floor(Math.abs(Number(raw))) >>> 0;
       if (Number.isFinite(n) && n > 0) seed = n;
     }
@@ -67,12 +93,19 @@ export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly sim: CitySim;
   private readonly view: CityView;
+  private readonly viewmodel: ViewmodelView;
   private readonly loop: FixedLoop;
   private readonly sfx = new SoundFx();
   private readonly storage = new SafeStorage();
+  private readonly haptics: Haptics;
+  private readonly orientationGate: OrientationGate;
+  private readonly gestureGuards: GestureGuards;
+  private readonly touchControls: TouchControls;
   private readonly mobileProfile: boolean;
+  private readonly reducedMotion: boolean;
   private isDaily: boolean;
 
+  private readonly crosshairEl: HTMLElement;
   private readonly timerValueEl: HTMLElement;
   private readonly timerPillEl: HTMLElement;
   private readonly scoreValueEl: HTMLElement;
@@ -92,8 +125,19 @@ export class Game {
   private readonly cueBannerEl: HTMLElement;
   private readonly chargeRingEl: HTMLElement;
   private readonly lockOverlayEl: HTMLElement;
+  private readonly rotateOverlayEl: HTMLElement;
+  private readonly touchControlsEl: HTMLElement;
   private readonly wipeOverlayEl: HTMLElement;
   private readonly resumeBtn: HTMLButtonElement;
+
+  private readonly seedInputEl: HTMLInputElement;
+  private readonly loadSeedBtn: HTMLButtonElement;
+  private readonly randomSeedBtn: HTMLButtonElement;
+  private readonly copySeedBtn: HTMLButtonElement;
+  private readonly sensSliderEl: HTMLInputElement;
+  private readonly aimAssistBtn: HTMLButtonElement;
+  private readonly vibrateBtn: HTMLButtonElement;
+  private readonly overlayMuteBtn: HTMLButtonElement;
 
   private readonly resultsOverlayEl: HTMLElement;
   private readonly resultsTitleEl: HTMLElement;
@@ -105,14 +149,19 @@ export class Game {
   private readonly resToppledEl: HTMLElement;
   private readonly resSurgicalEl: HTMLElement;
   private readonly resTotalStarsEl: HTMLElement;
+  private readonly resSeedLabelEl: HTMLElement;
+  private readonly resCopySeedBtn: HTMLButtonElement;
   private readonly retryBtn: HTMLButtonElement;
   private readonly newCityBtn: HTMLButtonElement;
   private readonly dailyBtn: HTMLButtonElement;
 
   private readonly keys = new Set<string>();
   private readonly simEvents: SimEvent[] = [];
+  private readonly slowMoToppledIds = new Set<number>();
+
   private pointerLocked = false;
   private paused = false;
+  private portraitPaused = false;
   private resultsShown = false;
   private resultsOpenedAtMs = 0;
   private frameCount = 0;
@@ -122,11 +171,24 @@ export class Game {
   private bestScore = 0;
   private totalStars = 0;
   private lastUnlockedCount = 1;
+  private settings: GameSettings = { sensitivity: 1.0, aimAssist: true };
+
+  // Hit-stop & slow-mo wall-clock timers + cooldowns
+  private lastFrameTimeMs = 0;
+  private hitStopTimer = 0;
+  private lastHitStopMs = -1000;
+  private slowMoTimer = 0;
+  private lastSlowMoMs = -10_000;
+  private crosshairRecoilTimer = 0;
+  private crosshairFlashTimer = 0;
+  private lastMoveSpeed = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const cfg = readUrlParams();
     this.mobileProfile = cfg.mobile;
     this.isDaily = cfg.isDaily;
+    this.reducedMotion =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
     this.renderer = createRenderer(canvas, {
       antialias: !this.mobileProfile,
@@ -141,6 +203,7 @@ export class Game {
       sliceMode: cfg.slice,
     });
     this.view = new CityView(this.mobileProfile);
+    this.viewmodel = new ViewmodelView();
     this.view.rebuildStaticCity(this.sim);
     this.towerBInitialCells = this.sim.buildings[1]?.solidCount ?? 0;
     this.lastUnlockedCount = this.sim.run.unlockedTools.size;
@@ -149,7 +212,17 @@ export class Game {
     this.sfx.setMuted(muted);
     this.bestScore = this.storage.getJson(`${RUN.storagePrefix}best`, 0, isNumber);
     this.totalStars = this.storage.getJson(`${RUN.storagePrefix}totalStars`, 0, isNumber);
+    this.settings = this.storage.getJson(
+      `${RUN.storagePrefix}settings`,
+      { sensitivity: 1.0, aimAssist: true },
+      isSettings,
+    );
+    this.haptics = new Haptics({
+      storage: this.storage,
+      storageKey: `${RUN.storagePrefix}haptics`,
+    });
 
+    this.crosshairEl = document.getElementById('crosshair')!;
     this.timerValueEl = document.getElementById('timer-value')!;
     this.timerPillEl = this.timerValueEl.closest('.hud-timer') as HTMLElement;
     this.scoreValueEl = document.getElementById('score-value')!;
@@ -169,8 +242,19 @@ export class Game {
     this.cueBannerEl = document.getElementById('cue-banner')!;
     this.chargeRingEl = document.getElementById('charge-ring')!;
     this.lockOverlayEl = document.getElementById('lock-overlay')!;
+    this.rotateOverlayEl = document.getElementById('rotate-overlay')!;
+    this.touchControlsEl = document.getElementById('touch-controls')!;
     this.wipeOverlayEl = document.getElementById('wipe-overlay')!;
     this.resumeBtn = document.getElementById('resume-btn') as HTMLButtonElement;
+
+    this.seedInputEl = document.getElementById('seed-input') as HTMLInputElement;
+    this.loadSeedBtn = document.getElementById('load-seed-btn') as HTMLButtonElement;
+    this.randomSeedBtn = document.getElementById('random-seed-btn') as HTMLButtonElement;
+    this.copySeedBtn = document.getElementById('copy-seed-btn') as HTMLButtonElement;
+    this.sensSliderEl = document.getElementById('sens-slider') as HTMLInputElement;
+    this.aimAssistBtn = document.getElementById('aim-assist-btn') as HTMLButtonElement;
+    this.vibrateBtn = document.getElementById('vibrate-btn') as HTMLButtonElement;
+    this.overlayMuteBtn = document.getElementById('overlay-mute-btn') as HTMLButtonElement;
 
     this.resultsOverlayEl = document.getElementById('results-overlay')!;
     this.resultsTitleEl = document.getElementById('results-title')!;
@@ -182,9 +266,45 @@ export class Game {
     this.resToppledEl = document.getElementById('res-toppled')!;
     this.resSurgicalEl = document.getElementById('res-surgical')!;
     this.resTotalStarsEl = document.getElementById('res-total-stars')!;
+    this.resSeedLabelEl = document.getElementById('res-seed-label')!;
+    this.resCopySeedBtn = document.getElementById('res-copy-seed-btn') as HTMLButtonElement;
     this.retryBtn = document.getElementById('retry-btn') as HTMLButtonElement;
     this.newCityBtn = document.getElementById('new-city-btn') as HTMLButtonElement;
     this.dailyBtn = document.getElementById('daily-btn') as HTMLButtonElement;
+
+    this.touchControlsEl.classList.toggle('hidden', !this.mobileProfile);
+
+    const appEl = document.getElementById('app')!;
+    this.gestureGuards = new GestureGuards(appEl);
+    this.touchControls = new TouchControls(appEl, {
+      onFireDown: () => {
+        this.sfx.unlock();
+        if (this.paused || this.portraitPaused || this.resultsShown) return;
+        const spec = getToolSpec(this.sim.player.toolId);
+        if (spec.isContinuous) {
+          this.sim.player.streamingFlame = true;
+        } else if (spec.chargeMaxSec > 0) {
+          this.sim.player.beginCharge();
+        } else {
+          this.fireWithAimAssist(0);
+        }
+      },
+      onFireUp: () => {
+        this.sim.player.streamingFlame = false;
+        if (!this.sim.player.charging) return;
+        const norm = this.sim.player.releaseCharge();
+        if (!this.paused && !this.portraitPaused && !this.resultsShown) {
+          this.fireWithAimAssist(norm);
+        }
+      },
+    });
+
+    this.orientationGate = new OrientationGate({
+      onPortraitChange: (isPortrait) => {
+        this.handleOrientationChange(isPortrait);
+      },
+    });
+    this.handleOrientationChange(this.orientationGate.isPortrait());
 
     this.loop = new FixedLoop(
       (dt) => this.fixedStep(dt),
@@ -193,6 +313,7 @@ export class Game {
     );
 
     this.bindEvents();
+    this.syncSettingsUi();
     this.fitViewport(true);
     this.syncHud();
     this.exposeTestHooks();
@@ -200,11 +321,15 @@ export class Game {
   }
 
   start(): void {
+    this.lastFrameTimeMs = performance.now();
     this.loop.start();
   }
 
   dispose(): void {
     this.loop.stop();
+    this.orientationGate.dispose();
+    this.gestureGuards.dispose();
+    this.touchControls.dispose();
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
@@ -222,15 +347,114 @@ export class Game {
     this.resumeBtn.removeEventListener('click', this.onResumeClick);
     this.toolPillEl.removeEventListener('click', this.onToolPillClick);
     this.muteBtnEl.removeEventListener('click', this.onMuteClick);
+    this.overlayMuteBtn.removeEventListener('click', this.onMuteClick);
     this.retryBtn.removeEventListener('click', this.onRetryClick);
     this.newCityBtn.removeEventListener('click', this.onNewCityClick);
     this.dailyBtn.removeEventListener('click', this.onDailyClick);
+    this.loadSeedBtn.removeEventListener('click', this.onLoadSeedClick);
+    this.copySeedBtn.removeEventListener('click', this.onCopySeedClick);
+    this.resCopySeedBtn.removeEventListener('click', this.onCopySeedClick);
+    this.sensSliderEl.removeEventListener('input', this.onSensInput);
+    this.aimAssistBtn.removeEventListener('click', this.onAimAssistClick);
+    this.vibrateBtn.removeEventListener('click', this.onVibrateClick);
+    this.viewmodel.dispose();
     this.view.dispose();
     this.renderer.dispose();
   }
 
+  private handleOrientationChange(isPortrait: boolean): void {
+    const gateActive = this.mobileProfile && isPortrait;
+    this.portraitPaused = gateActive;
+    this.rotateOverlayEl.classList.toggle('hidden', !gateActive);
+    if (gateActive) {
+      this.sim.run.paused = true;
+      this.sim.player.cancelActiveActions();
+      this.touchControls.releaseAll();
+      this.resetTimeEffects();
+    } else if (!this.paused && !this.resultsShown) {
+      this.sim.run.paused = false;
+    }
+    this.publishDiagnostics();
+  }
+
+  private resetTimeEffects(): void {
+    this.hitStopTimer = 0;
+    this.slowMoTimer = 0;
+    this.loop.setTimeScale(1);
+    this.view.setFovPunch(0);
+  }
+
+  private triggerHitStop(durationSec = 0.035): void {
+    const now = performance.now();
+    if (now - this.lastHitStopMs < 200) return;
+    this.lastHitStopMs = now;
+    this.hitStopTimer = Math.max(this.hitStopTimer, durationSec);
+    this.loop.setTimeScale(0);
+  }
+
+  private triggerSlowMo(buildingId: number): void {
+    if (this.reducedMotion) return;
+    if (this.slowMoToppledIds.has(buildingId)) return;
+    const now = performance.now();
+    if (now - this.lastSlowMoMs < 4500) return;
+    this.slowMoToppledIds.add(buildingId);
+    this.lastSlowMoMs = now;
+    this.slowMoTimer = 1.1;
+    if (this.hitStopTimer <= 0) {
+      this.loop.setTimeScale(0.5);
+    }
+    this.view.setFovPunch(6);
+  }
+
+  private fireWithAimAssist(chargeNorm: number): boolean {
+    if (this.settings.aimAssist && this.mobileProfile) {
+      // Soft-snap within ~6 deg toward nearest solid building or active prop
+      const eyeY = this.sim.player.eyeY;
+      const cosP = Math.cos(this.sim.player.pitch);
+      const fwdX = -Math.sin(this.sim.player.yaw) * cosP;
+      const fwdY = Math.sin(this.sim.player.pitch);
+      const fwdZ = -Math.cos(this.sim.player.yaw) * cosP;
+      let bestDot = Math.cos(0.11); // ~6.3 deg
+      let bestYaw = this.sim.player.yaw;
+      let bestPitch = this.sim.player.pitch;
+
+      for (let i = 0; i < this.sim.props.activeCount; i += 1) {
+        const p = this.sim.props.props[i];
+        if (!p.active) continue;
+        const dx = p.x - this.sim.player.x;
+        const dy = p.y - eyeY;
+        const dz = p.z - this.sim.player.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < 0.8 || dist > 26) continue;
+        const dot = (dx * fwdX + dy * fwdY + dz * fwdZ) / dist;
+        if (dot > bestDot) {
+          bestDot = dot;
+          const horiz = Math.max(0.001, Math.hypot(dx, dz));
+          bestYaw = Math.atan2(-dx, -dz);
+          bestPitch = Math.atan2(dy, horiz);
+        }
+      }
+      this.sim.player.yaw = bestYaw;
+      this.sim.player.pitch = Math.max(-PLAYER.maxPitchRad, Math.min(PLAYER.maxPitchRad, bestPitch));
+    }
+
+    const spec = getToolSpec(this.sim.player.toolId);
+    this.sfx.playSwing(spec.tier >= 3);
+    const ok = this.sim.usePrimaryTool(chargeNorm);
+    if (ok) {
+      this.crosshairRecoilTimer = 0.08;
+      if (spec.isProjectile || spec.isThrowable) {
+        this.viewmodel.triggerRecoil();
+      } else {
+        this.viewmodel.triggerSwing();
+      }
+    }
+    this.processSimEvents();
+    return ok;
+  }
+
   private requestPlayStart(): void {
-    if (this.resultsShown) return;
+    if (this.resultsShown || this.portraitPaused) return;
     this.sfx.unlock();
     this.paused = false;
     this.sim.run.paused = false;
@@ -243,7 +467,7 @@ export class Game {
         maybePromise.catch(() => {});
       }
     } catch {
-      // Ignore Pointer Lock denial in headless/sandboxed environments
+      // Ignore Pointer Lock denial
     }
   }
 
@@ -251,8 +475,13 @@ export class Game {
     this.paused = true;
     this.sim.run.paused = true;
     this.sim.player.cancelActiveActions();
+    this.touchControls.releaseAll();
+    this.resetTimeEffects();
     this.keys.clear();
-    if (showOverlay && !this.resultsShown) {
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    if (showOverlay && !this.resultsShown && !this.portraitPaused) {
       this.lockOverlayEl.classList.remove('hidden');
     }
     this.syncHud();
@@ -270,25 +499,39 @@ export class Game {
       }
     }
 
-    const effectivePaused = this.paused || this.wipeTimer > 0;
+    const effectivePaused = this.paused || this.portraitPaused || this.wipeTimer > 0;
     this.sim.run.paused = effectivePaused;
     if (effectivePaused) return;
 
     if (!this.resultsShown) {
-      const fwd =
+      // Combine keyboard + touch controls
+      const look = this.touchControls.consumeLookDelta();
+      if (look.dx !== 0 || look.dy !== 0) {
+        const sens = PLAYER.lookSensitivity * 1.65 * this.settings.sensitivity;
+        this.sim.player.yaw -= look.dx * sens;
+        this.sim.player.pitch = Math.max(
+          -PLAYER.maxPitchRad,
+          Math.min(PLAYER.maxPitchRad, this.sim.player.pitch - look.dy * sens),
+        );
+      }
+
+      const keyFwd =
         (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
         (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-      const right =
+      const keyRight =
         (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
         (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
-      const jump = this.keys.has('Space');
+      const fwd = Math.max(-1, Math.min(1, keyFwd + this.touchControls.moveForward));
+      const right = Math.max(-1, Math.min(1, keyRight + this.touchControls.moveRight));
+      const jump = this.keys.has('Space') || this.touchControls.jumpPressed;
+      this.lastMoveSpeed = Math.hypot(fwd, right) * PLAYER.moveSpeed;
 
       this.sim.step(dt, fwd, right, jump);
       this.processSimEvents();
 
       if (this.sim.run.unlockedTools.size > this.lastUnlockedCount) {
         this.lastUnlockedCount = this.sim.run.unlockedTools.size;
-        this.sfx.playUnlock();
+        this.sfx.playUnlock(this.sim.run.comboMult);
       }
 
       if (this.sim.run.ended && !this.resultsShown) {
@@ -308,6 +551,8 @@ export class Game {
     this.resultsShown = true;
     this.resultsOpenedAtMs = performance.now();
     this.sim.player.cancelActiveActions();
+    this.touchControls.releaseAll();
+    this.resetTimeEffects();
     this.keys.clear();
 
     try {
@@ -321,7 +566,6 @@ export class Game {
     this.sfx.playFinish();
     const summary = this.sim.run.getSummary();
 
-    // Update global & per-seed/daily bests + anti-farming totalStars
     if (summary.score > this.bestScore) {
       this.bestScore = summary.score;
       this.storage.setJson(`${RUN.storagePrefix}best`, this.bestScore);
@@ -367,19 +611,22 @@ export class Game {
       displayBest = seeds[key].bestScore;
     }
 
-    this.resultsTitleEl.textContent = this.isDaily ? "Daily Run Complete!" : "Time's Up!";
+    this.resultsTitleEl.textContent = this.isDaily
+      ? 'Daily Run Complete! — Block Buster'
+      : "Time's Up! — Block Buster";
     this.resultsStarsEl.textContent = '★'.repeat(summary.stars) + '☆'.repeat(3 - summary.stars);
     if (summary.stars >= 3) {
-      this.resultsNextStarEl.textContent = `Maximum 3 Stars! (${STARS.threeStarPct}%+ cleared)`;
+      this.resultsNextStarEl.textContent = `Maximum 3 Stars! (${STARS.threeStarPct}%+ wrecked)`;
     } else {
       this.resultsNextStarEl.textContent = `${summary.nextStarPctRemaining}% more demolition to next star`;
     }
-    this.resScoreEl.textContent = summary.score.toLocaleString();
-    this.resBestEl.textContent = displayBest.toLocaleString();
+    this.resScoreEl.textContent = `$${summary.score.toLocaleString()}`;
+    this.resBestEl.textContent = `$${displayBest.toLocaleString()}`;
     this.resDemoEl.textContent = `${summary.demolitionPct}%`;
     this.resToppledEl.textContent = String(summary.buildingsToppled);
     this.resSurgicalEl.textContent = String(summary.surgicalCount);
     this.resTotalStarsEl.textContent = String(this.totalStars);
+    this.resSeedLabelEl.textContent = String(this.sim.seed);
 
     this.lockOverlayEl.classList.add('hidden');
     this.resultsOverlayEl.classList.remove('hidden');
@@ -403,6 +650,11 @@ export class Game {
       if (ev.type === 'hit') {
         this.view.triggerCameraShake(0.06, 0.14);
         this.sfx.playHit(Math.min(2, ev.destroyed * 0.15));
+        this.crosshairFlashTimer = 0.1;
+        if (ev.heavy) {
+          this.triggerHitStop(0.035);
+          this.haptics.vibrate(28);
+        }
       } else if (ev.type === 'clink') {
         this.sfx.playClink();
         if (this.sim.sliceMode) {
@@ -419,6 +671,9 @@ export class Game {
         this.view.triggerFlash(ev.x, ev.y, ev.z, ev.radius);
         this.view.triggerCameraShake(0.18, 0.28);
         this.sfx.playExplosion();
+        this.crosshairFlashTimer = 0.14;
+        this.triggerHitStop(0.035);
+        this.haptics.vibrate(40);
       } else if (ev.type === 'pop') {
         this.view.triggerFlash(ev.x, ev.y, ev.z, 1.1);
         this.view.triggerCameraShake(0.05, 0.1);
@@ -433,6 +688,8 @@ export class Game {
         this.view.triggerCameraShake(0.24, 0.42);
         this.sfx.playTimeBonus();
         this.showCue('+10s TOPPLED!');
+        this.triggerSlowMo(ev.buildingId);
+        this.haptics.vibrate(60);
       }
     }
 
@@ -450,10 +707,47 @@ export class Game {
   }
 
   private renderFrame(): void {
+    const nowMs = performance.now();
+    const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameTimeMs) * 0.001));
+    this.lastFrameTimeMs = nowMs;
+
+    // Unscaled wall-clock hit-stop & slow-mo countdown
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
+      if (this.hitStopTimer === 0) {
+        this.loop.setTimeScale(this.slowMoTimer > 0 ? 0.5 : 1);
+      }
+    }
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
+      if (this.slowMoTimer === 0) {
+        if (this.hitStopTimer <= 0) this.loop.setTimeScale(1);
+        this.view.setFovPunch(0);
+      }
+    }
+
+    if (this.crosshairRecoilTimer > 0) {
+      this.crosshairRecoilTimer = Math.max(0, this.crosshairRecoilTimer - rawDt);
+    }
+    if (this.crosshairFlashTimer > 0) {
+      this.crosshairFlashTimer = Math.max(0, this.crosshairFlashTimer - rawDt);
+    }
+    this.crosshairEl.classList.toggle('recoil', this.crosshairRecoilTimer > 0);
+    this.crosshairEl.classList.toggle('hit-flash', this.crosshairFlashTimer > 0);
+
     this.fitViewport(false);
     this.frameCount += 1;
     this.view.sync(this.sim, 1 / SOLVER.fixedHz);
+    this.viewmodel.sync(this.sim, rawDt, this.lastMoveSpeed);
+
+    // Render world scene, then clear depth and render self-occluding 3D viewmodel
+    this.renderer.autoClear = false;
+    this.renderer.clear();
     this.renderer.render(this.view.scene, this.view.camera);
+    this.renderer.clearDepth();
+    this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+    this.renderer.autoClear = true;
+
     this.syncHud();
     this.publishDiagnostics();
   }
@@ -462,11 +756,13 @@ export class Game {
     const maxDpr = this.mobileProfile ? 1.5 : 2;
     const resized = resizeRenderer(this.renderer, maxDpr, (w, h) => {
       this.view.resize(w, h);
+      this.viewmodel.resize(w, h);
     });
     if (!resized && force) {
       const w = Math.max(1, Math.floor(this.canvas.clientWidth));
       const h = Math.max(1, Math.floor(this.canvas.clientHeight));
       this.view.resize(w, h);
+      this.viewmodel.resize(w, h);
     }
   }
 
@@ -482,7 +778,7 @@ export class Game {
     const secs = Math.ceil(this.sim.run.timeLeftSec);
     this.timerValueEl.textContent = `${secs}s`;
     this.timerPillEl.classList.toggle('low', secs <= 15);
-    this.scoreValueEl.textContent = this.sim.run.score.toLocaleString();
+    this.scoreValueEl.textContent = `$${this.sim.run.score.toLocaleString()}`;
     this.comboValueEl.textContent = `x${this.sim.run.comboMult.toFixed(1)}`;
     this.demoPctEl.textContent = `${this.sim.run.getDemolitionPct()}%`;
     this.muteLabelEl.textContent = this.sfx.muted ? 'OFF' : 'ON';
@@ -497,12 +793,20 @@ export class Game {
     }
 
     const chargeNorm = this.sim.player.getChargeNorm();
-    if (chargeNorm > 0 && !this.paused && !this.resultsShown) {
+    if (chargeNorm > 0 && !this.paused && !this.portraitPaused && !this.resultsShown) {
       this.chargeRingEl.classList.remove('hidden');
       this.chargeRingEl.style.transform = `translate(-50%, -50%) scale(${(0.75 + chargeNorm * 0.75).toFixed(2)})`;
     } else {
       this.chargeRingEl.classList.add('hidden');
     }
+  }
+
+  private syncSettingsUi(): void {
+    this.seedInputEl.value = String(this.sim.seed);
+    this.sensSliderEl.value = String(this.settings.sensitivity);
+    this.aimAssistBtn.textContent = `Aim Assist: ${this.settings.aimAssist ? 'ON' : 'OFF'}`;
+    this.vibrateBtn.textContent = `Vibrate: ${this.haptics.isEnabled() ? 'ON' : 'OFF'}`;
+    this.overlayMuteBtn.textContent = `Audio: ${this.sfx.muted ? 'OFF' : 'ON'}`;
   }
 
   private triggerWipe(): void {
@@ -516,8 +820,17 @@ export class Game {
     this.resultsShown = false;
     this.resultsOverlayEl.classList.add('hidden');
     this.paused = false;
+    this.slowMoToppledIds.clear();
+    this.resetTimeEffects();
+    this.touchControls.releaseAll();
 
-    if (withWipe) this.triggerWipe();
+    if (withWipe) {
+      this.triggerWipe();
+    } else {
+      this.wipeTimer = 0;
+      this.wipeOverlayEl.classList.remove('active');
+      this.wipeOverlayEl.classList.add('hidden');
+    }
     const t0 = performance.now();
     if (newSeed !== undefined) {
       this.sim.rebuildCity(newSeed, this.mobileProfile);
@@ -531,6 +844,7 @@ export class Game {
     this.lastUnlockedCount = this.sim.run.unlockedTools.size;
     this.cueTimer = 0;
     this.cueBannerEl.classList.add('hidden');
+    this.syncSettingsUi();
     this.syncHud();
     this.publishDiagnostics();
     return totalMs;
@@ -564,9 +878,17 @@ export class Game {
     this.resumeBtn.addEventListener('click', this.onResumeClick);
     this.toolPillEl.addEventListener('click', this.onToolPillClick);
     this.muteBtnEl.addEventListener('click', this.onMuteClick);
+    this.overlayMuteBtn.addEventListener('click', this.onMuteClick);
     this.retryBtn.addEventListener('click', this.onRetryClick);
     this.newCityBtn.addEventListener('click', this.onNewCityClick);
     this.dailyBtn.addEventListener('click', this.onDailyClick);
+    this.loadSeedBtn.addEventListener('click', this.onLoadSeedClick);
+    this.randomSeedBtn.addEventListener('click', this.onRandomSeedClick);
+    this.copySeedBtn.addEventListener('click', this.onCopySeedClick);
+    this.resCopySeedBtn.addEventListener('click', this.onCopySeedClick);
+    this.sensSliderEl.addEventListener('input', this.onSensInput);
+    this.aimAssistBtn.addEventListener('click', this.onAimAssistClick);
+    this.vibrateBtn.addEventListener('click', this.onVibrateClick);
   }
 
   private readonly onFirstGesture = (): void => {
@@ -593,8 +915,54 @@ export class Game {
     this.sfx.setMuted(nextMuted);
     if (!nextMuted) this.sfx.unlock();
     this.storage.setJson(`${RUN.storagePrefix}muted`, nextMuted);
+    this.syncSettingsUi();
     this.syncHud();
     this.publishDiagnostics();
+  };
+
+  private readonly onLoadSeedClick = (): void => {
+    const parsed = Math.floor(Math.abs(Number(this.seedInputEl.value))) >>> 0;
+    const nextSeed = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+    syncUrlSeed(nextSeed);
+    this.resetLot(nextSeed, true, false);
+    this.showCue(`SEED #${nextSeed}`);
+    this.requestPlayStart();
+  };
+
+  private readonly onRandomSeedClick = (): void => {
+    this.sfx.unlock();
+    const nextSeed = generateRandomSixDigitSeed();
+    syncUrlSeed(nextSeed);
+    this.resetLot(nextSeed, true, false);
+    this.showCue(`SEED #${nextSeed}`);
+    this.requestPlayStart();
+  };
+
+  private readonly onCopySeedClick = (): void => {
+    const url = `${window.location.origin}${window.location.pathname}?seed=${this.sim.seed}`;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(url).catch(() => {});
+    }
+    this.showCue(`Seed #${this.sim.seed} copied!`);
+  };
+
+  private readonly onSensInput = (): void => {
+    const val = Number(this.sensSliderEl.value);
+    if (Number.isFinite(val)) {
+      this.settings.sensitivity = Math.max(0.5, Math.min(2.0, val));
+      this.storage.setJson(`${RUN.storagePrefix}settings`, this.settings);
+    }
+  };
+
+  private readonly onAimAssistClick = (): void => {
+    this.settings.aimAssist = !this.settings.aimAssist;
+    this.storage.setJson(`${RUN.storagePrefix}settings`, this.settings);
+    this.syncSettingsUi();
+  };
+
+  private readonly onVibrateClick = (): void => {
+    this.haptics.toggle();
+    this.syncSettingsUi();
   };
 
   private readonly onRetryClick = (): void => {
@@ -604,7 +972,10 @@ export class Game {
 
   private readonly onNewCityClick = (): void => {
     this.sfx.unlock();
-    this.resetLot(this.sim.seed + 1, true, false);
+    const nextSeed = generateRandomSixDigitSeed();
+    syncUrlSeed(nextSeed);
+    this.resetLot(nextSeed, true, false);
+    this.showCue(`SEED #${nextSeed}`);
   };
 
   private readonly onDailyClick = (): void => {
@@ -616,7 +987,7 @@ export class Game {
     this.pointerLocked = document.pointerLockElement === this.canvas;
     if (!this.pointerLocked) {
       this.keys.clear();
-      if (!this.resultsShown && !this.mobileProfile) {
+      if (!this.resultsShown && !this.mobileProfile && !this.portraitPaused) {
         this.lockOverlayEl.classList.remove('hidden');
       }
     } else {
@@ -638,10 +1009,10 @@ export class Game {
   };
 
   private readonly onCanvasPointerDown = (e: PointerEvent): void => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (this.resultsShown) return;
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    if (this.resultsShown || this.portraitPaused) return;
     this.sfx.unlock();
-    if (!this.mobileProfile && e.pointerType === 'mouse' && !this.pointerLocked) {
+    if (!this.mobileProfile && !this.pointerLocked) {
       this.requestPlayStart();
       return;
     }
@@ -652,38 +1023,36 @@ export class Game {
       } else if (spec.chargeMaxSec > 0) {
         this.sim.player.beginCharge();
       } else {
-        this.sfx.playSwing(spec.tier >= 3);
-        this.sim.usePrimaryTool();
-        this.processSimEvents();
+        this.fireWithAimAssist(0);
       }
     }
   };
 
   private readonly onWindowPointerUp = (e: PointerEvent): void => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType !== 'mouse') return;
+    if (e.type === 'pointerup' && e.button !== 0) return;
     if (this.sim.player.streamingFlame) {
       this.sim.player.streamingFlame = false;
     }
     if (!this.sim.player.charging) return;
     const chargeNorm = this.sim.player.releaseCharge();
-    if (!this.paused && !this.resultsShown) {
-      this.sfx.playSwing(true);
-      this.sim.usePrimaryTool(chargeNorm);
-      this.processSimEvents();
+    if (!this.paused && !this.portraitPaused && !this.resultsShown) {
+      this.fireWithAimAssist(chargeNorm);
     }
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.pointerLocked || this.paused || this.resultsShown) return;
-    this.sim.player.yaw -= e.movementX * PLAYER.lookSensitivity;
+    if (!this.pointerLocked || this.paused || this.portraitPaused || this.resultsShown) return;
+    const sens = PLAYER.lookSensitivity * this.settings.sensitivity;
+    this.sim.player.yaw -= e.movementX * sens;
     this.sim.player.pitch = Math.max(
       -PLAYER.maxPitchRad,
-      Math.min(PLAYER.maxPitchRad, this.sim.player.pitch - e.movementY * PLAYER.lookSensitivity),
+      Math.min(PLAYER.maxPitchRad, this.sim.player.pitch - e.movementY * sens),
     );
   };
 
   private readonly onWheel = (e: WheelEvent): void => {
-    if (this.paused || this.resultsShown) return;
+    if (this.paused || this.portraitPaused || this.resultsShown) return;
     if (e.deltaY !== 0) {
       this.cycleUnlockedTool();
     }
@@ -691,6 +1060,12 @@ export class Game {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     this.sfx.unlock();
+
+    // Ignore all gameplay hotkeys while typing inside Seed <input>
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+      return;
+    }
 
     if (this.resultsShown) {
       const elapsedSinceResults = performance.now() - this.resultsOpenedAtMs;
@@ -766,7 +1141,10 @@ export class Game {
     }
     if (e.code === 'KeyN') {
       e.preventDefault();
-      this.resetLot(this.sim.seed + 1, true, false);
+      const nextSeed = generateRandomSixDigitSeed();
+      syncUrlSeed(nextSeed);
+      this.resetLot(nextSeed, true, false);
+      this.showCue(`SEED #${nextSeed}`);
       return;
     }
     if (e.code === 'Escape') {
@@ -786,7 +1164,8 @@ export class Game {
     const towerB = this.sim.buildings[1];
     window.__CITY_DIAGNOSTICS__ = {
       frame: this.frameCount,
-      paused: this.paused,
+      paused: this.paused || this.portraitPaused,
+      portraitPaused: this.portraitPaused,
       pointerLocked: this.pointerLocked,
       isMobile: this.mobileProfile,
       seed: this.sim.seed,
@@ -801,7 +1180,13 @@ export class Game {
       unlockedTools: Array.from(this.sim.run.unlockedTools),
       activeThrowables: this.sim.throwables.activeCount,
       activeBurningCells: this.sim.fire.activeBurningCount,
+      maxBurningCells: this.sim.fire.maxBurningCells,
       activeRockets: this.sim.player.activeRocketCount,
+      activeNpcs: this.sim.npcs.activeNpcCount,
+      activeRagdolls: this.sim.npcs.activeRagdollCount,
+      viewmodelActive: this.viewmodel.scene.children.length > 0,
+      slowMoActive: this.slowMoTimer > 0,
+      hitStopActive: this.hitStopTimer > 0,
       sledgeCharge: this.sim.player.getChargeNorm(),
       timeLeftSec: Math.round(this.sim.run.timeLeftSec * 100) / 100,
       score: this.sim.run.score,
@@ -854,7 +1239,9 @@ export class Game {
         this.publishDiagnostics();
         return ms;
       },
+      loadSeed: (seed: number) => this.resetLot(seed, false, false),
       startDaily: () => this.resetLot(dailySeedFromDate(dailyDateKey()), false, true),
+      getNpcSpawnHash: () => this.sim.npcs.spawnHash,
       cutTallestTower: () => {
         const idx = this.sim.tallestBuildingIndex;
         const g = this.sim.buildings[idx];
@@ -863,6 +1250,7 @@ export class Game {
         this.sim.step(1 / SOLVER.fixedHz, 0, 0, false);
         this.processSimEvents();
         this.view.sync(this.sim, 1 / SOLVER.fixedHz);
+        this.viewmodel.sync(this.sim, 1 / SOLVER.fixedHz, 0);
         this.renderer.render(this.view.scene, this.view.camera);
         this.syncHud();
         this.publishDiagnostics();
@@ -927,6 +1315,7 @@ export class Game {
           }
         }
         this.view.sync(this.sim, dt);
+        this.viewmodel.sync(this.sim, dt, 0);
         this.renderer.render(this.view.scene, this.view.camera);
         this.syncHud();
         this.publishDiagnostics();

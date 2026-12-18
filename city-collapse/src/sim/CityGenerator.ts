@@ -26,6 +26,13 @@ interface LotSlot {
   variantIdx: number;
 }
 
+export const enum LotGroundKind {
+  STANDARD = 0,
+  PARK = 1,
+  PLAZA = 2,
+  INDUSTRIAL = 3,
+}
+
 export interface GeneratedCityResult {
   activeBuildingCount: number;
   totalSolidCells: number;
@@ -36,6 +43,7 @@ export interface GeneratedCityResult {
   spawnZ: number;
   spawnYaw: number;
   spawnPitch: number;
+  lotGroundKinds: Uint8Array;
 }
 
 export function generateSeededCity(
@@ -223,6 +231,39 @@ export function generateSeededCity(
     }
   }
 
+  // Assign seed-driven ground archetypes for each of the 16 lots
+  const lotGroundKinds = new Uint8Array(CITY_GRID.maxLots);
+  let parkCount = 0;
+  let industrialAssigned = false;
+  for (let i = 0; i < lots.length; i += 1) {
+    const slot = lots[i];
+    if (slot.col === CITY_GRID.spawnCol && slot.row === CITY_GRID.spawnRow) {
+      lotGroundKinds[i] = LotGroundKind.PLAZA;
+    } else if (slot.kind === 'empty' && parkCount < 2) {
+      lotGroundKinds[i] = LotGroundKind.PARK;
+      parkCount += 1;
+    } else if (slot.kind === 'shop' && !industrialAssigned && rng.next() < 0.65) {
+      lotGroundKinds[i] = LotGroundKind.INDUSTRIAL;
+      industrialAssigned = true;
+    } else if (parkCount === 0 && slot.kind === 'shop') {
+      lotGroundKinds[i] = LotGroundKind.PARK;
+      parkCount += 1;
+    }
+  }
+  // Guarantee at least 1 park & 1 industrial lot on every seed
+  if (parkCount === 0) {
+    const fallbackPark = (rng.int(0, 15) === CITY_GRID.spawnRow * 4 + CITY_GRID.spawnCol) ? 0 : rng.int(0, 15);
+    lotGroundKinds[fallbackPark] = LotGroundKind.PARK;
+  }
+  if (!industrialAssigned) {
+    for (let i = 0; i < lots.length; i += 1) {
+      if (lotGroundKinds[i] === LotGroundKind.STANDARD) {
+        lotGroundKinds[i] = LotGroundKind.INDUSTRIAL;
+        break;
+      }
+    }
+  }
+
   const hash = hashCity(buildings, activeCount, props);
   return {
     activeBuildingCount: activeCount,
@@ -234,6 +275,7 @@ export function generateSeededCity(
     spawnZ: plazaZ - 9.0,
     spawnYaw: 0,
     spawnPitch: 0.04,
+    lotGroundKinds,
   };
 }
 

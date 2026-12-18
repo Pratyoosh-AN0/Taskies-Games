@@ -1,0 +1,33 @@
+/**
+ * Phase 6 Walking & Verlet Ragdoll NPC constants (zero magic numbers in sim logic).
+ */
+export const NPC = Object.freeze({
+  maxDesktop: 64,
+  maxMobile: 32,
+  maxRagdollsDesktop: 24,
+  maxRagdollsMobile: 12,
+  walkSpeed: 2.3,
+  fleeSpeed: 5.6,
+  firePanicSpeedMult: 1.45,
+  gaspSec: 0.35,
+  fleeRadius: 14.0,
+  firePanicRadius: 6.0,
+  fireBystanderFleeRadius: 10.0,
+  meleeHitRange: 3.9,
+  meleeHitHalfAngleCos: Math.cos((38 * Math.PI) / 180),
+  meleeFleeRadius: 8.0,
+  flameNpcRange: 8.5,
+  flameNpcHalfAngleCos: Math.cos((20 * Math.PI) / 180),
+  flameCollapseSec: 0.55,
+  ragdollSleepSec: 2.5,
+  ragdollHardTtlSec: 6.0,
+  maxNodeSpeed: 35.0,
+  verletIterations: 5,
+  gravity: 22.0,
+  groundBounce: 0.25,
+  groundFriction: 0.78,
+  seedSalt: 0x4e504353,
+  shirtColors: Object.freeze([0x3b82f6, 0xef4444, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899, 0xf97316]),
+  pantsColors: Object.freeze([0x1e293b, 0x334155, 0x475569, 0x1e3a5f, 0x3f3f46]),
+  skinColors: Object.freeze([0xf3c6a5, 0xe0ac82, 0xc68652, 0x8d5524]),
+});
