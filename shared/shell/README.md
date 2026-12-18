@@ -27,14 +27,45 @@ Consumers resolve `three` through their own installation (Vite alias + TS
 | Renderer helpers | `core/Renderer.ts` | WebGL renderer factory (sRGB, optional tone mapping/shadows) and DPR-capped resize. |
 | `disposeObject3D` | `util/dispose.ts` | Fresh traversal disposing geometries, materials and material textures. |
 
+## Modules built in Desktop Dash Phase 2 (`@shell/headless`, no `three`/DOM)
+
+| Module | File | Purpose |
+|---|---|---|
+| `GameFlow` | `core/GameFlow.ts` | `playing` / `paused` / `dead` state machine with a death-input guard (`canRestart(nowMs)`); the caller supplies the clock. |
+| `SeededRng` | `math/SeededRng.ts` | Mulberry32 with `getState()` / `setState()` for exact replay, plus `range`, `int`, `pick`, `fork`. |
+| `ObjectPool` | `util/ObjectPool.ts` | Fixed-capacity pool, everything preallocated; `acquire` / `release` / `releaseAll`. |
+
+## Modules built in Desktop Dash Phase 3
+
+| Module | File | Purpose |
+|---|---|---|
+| `SafeStorage` | `storage/SafeStorage.ts` (`@shell/headless`) | `try/catch` `localStorage` wrapper with in-memory fallback and JSON shape validator. |
+| `BlobShadow` | `three/BlobShadow.ts` (`@shell/three`) | Ground-projected circular shadow scaling/fading with height, hiding over pits. |
+| `InstancedBatchManager` | `three/InstancedBatchManager.ts` (`@shell/three`) | Zero-allocation dynamic `InstancedMesh` batch manager. |
+
+## Modules built in Desktop Dash Phase 4
+
+| Module | File | Purpose |
+|---|---|---|
+| `AudioManager` | `audio/AudioManager.ts` (`@shell/audio`) | Web Audio unlock on `suspended`/`interrupted`, persisted mute via injected `SafeStorage`. |
+| `LifecyclePause` | `platform/LifecyclePause.ts` (`@shell/platform`) | `visibilitychange`, `pagehide`, and iframe-safe `blur` pause callbacks. |
+| `OrientationGate` | `platform/OrientationGate.ts` (`@shell/platform`) | Portrait vs landscape detection across resize/orientation events. |
+| `GestureGuards` | `platform/GestureGuards.ts` (`@shell/platform`) | Pinch/double-tap/contextmenu/selection guards without breaking multi-touch `InputLayer`. |
+| `AdaptiveDpr` | `platform/AdaptiveDpr.ts` (`@shell/platform`) | Hysteresis + cooldown DPR scaler capped at 2. |
+| `Haptics` | `platform/Haptics.ts` (`@shell/platform`) | Feature-detected `navigator.vibrate` wrapper with persisted toggle. |
+
+## Modules built in Desktop Dash Phase 6 (`@shell/debug`, dev-only)
+
+| Module | File | Purpose |
+|---|---|---|
+| `DebugGui` | `debug/DebugGui.ts` (`@shell/debug`) | Dynamic `lil-gui` wrapper tagged with `data-ui-control` so sliders never trigger game input. |
+
 ## Deferred modules
 
 | Module | First needed |
 |---|---|
-| GameFlow (menu/play/pause/game over/restart) | Phase 2 / Phase 4 |
-| SafeStorage, SeededRng, ObjectPool, BlobShadow | Phase 3 |
+| Menu / title screens on top of GameFlow | Phase 4 |
 | AudioManager, LifecyclePause, OrientationGate, PWA config, LoadingScreen/AssetLoader, ShellUI, AdaptiveDpr, Haptics, full GestureGuards/Viewport | Phase 4 |
-| InstancedBatchManager | Phase 3 / first reuse by Cursor Clash |
 | DebugGui (lil-gui, dev-only) | Phase 6 |
 | InputLayer pointer position/drag extension beyond slam | Desk Golf / Cursor Clash |
 

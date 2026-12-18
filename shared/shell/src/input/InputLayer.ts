@@ -53,6 +53,7 @@ export class InputLayer<K extends string> {
   private readonly maxPointers: number;
   private readonly pointerBindings: ActionRuntime[] = [];
   private readonly swipeBindings: ActionRuntime[] = [];
+  private enabled = true;
   private disposed = false;
 
   constructor(
@@ -126,6 +127,13 @@ export class InputLayer<K extends string> {
     return this.frame;
   }
 
+  /** Enables or disables new input capture (e.g., while paused, loading, or portrait). */
+  setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    if (!enabled) this.clear();
+  }
+
   /** Releases all sources and discards latches (reset/pause). */
   clear(): void {
     for (const runtime of this.runtimeList) {
@@ -156,8 +164,15 @@ export class InputLayer<K extends string> {
   }
 
   private readonly onPointerDown = (event: PointerEvent) => {
-    if (this.disposed) return;
+    if (this.disposed || !this.enabled) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (
+      typeof HTMLElement !== 'undefined' &&
+      event.target instanceof HTMLElement &&
+      event.target.closest('[data-ui-control]')
+    ) {
+      return;
+    }
     if (this.pointerBindings.length === 0 && this.swipeBindings.length === 0) return;
 
     let tracked = false;
@@ -222,7 +237,7 @@ export class InputLayer<K extends string> {
   };
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
-    if (this.disposed || event.repeat) return;
+    if (this.disposed || !this.enabled || event.repeat) return;
     if (isEditableTarget(event.target)) return;
     const runtimes = this.keyActions.get(event.code);
     if (!runtimes) return;
