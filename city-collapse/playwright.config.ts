@@ -33,5 +33,18 @@ export default defineConfig({
         },
       },
     },
+    {
+      name: 'mobile-landscape',
+      testMatch: /tests\/ui\/phase3\.spec\.ts/,
+      use: {
+        ...devices['Pixel 7 landscape'],
+        viewport: { width: 844, height: 390 },
+        hasTouch: true,
+        isMobile: true,
+        launchOptions: {
+          args: ['--use-gl=angle', '--use-angle=swiftshader'],
+        },
+      },
+    },
   ],
 });

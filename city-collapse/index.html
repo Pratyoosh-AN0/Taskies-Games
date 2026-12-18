@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>City Collapse — Phase 2</title>
+    <title>City Collapse</title>
   </head>
   <body>
     <div id="app">
@@ -15,40 +15,97 @@
       <div id="crosshair" aria-hidden="true"></div>
       <div id="wipe-overlay" class="wipe-overlay hidden" aria-hidden="true"></div>
 
-      <aside id="hud" aria-label="Phase 2 HUD">
-        <div class="hud-pill">
-          <span class="hud-label">Tool</span>
-          <strong id="tool-name">Sledgehammer (Tier 3)</strong>
+      <aside id="hud" aria-label="Game HUD">
+        <div class="hud-pill hud-timer">
+          <span class="hud-label">Time</span>
+          <strong id="timer-value">90s</strong>
         </div>
         <div class="hud-pill">
-          <span class="hud-label">Seed</span>
+          <span class="hud-label">Score</span>
+          <strong id="score-value">0</strong>
+        </div>
+        <div class="hud-pill hud-combo">
+          <span class="hud-label">Combo</span>
+          <strong id="combo-value">x1.0</strong>
+        </div>
+        <div class="hud-pill hud-meter-pill">
+          <div class="hud-meter-head">
+            <span class="hud-label">Meter</span>
+            <span id="meter-next" class="hud-meter-next">Next: Sledgehammer (200)</span>
+          </div>
+          <div class="meter-track"><div id="meter-fill" class="meter-fill"></div></div>
+        </div>
+        <div class="hud-pill">
+          <span class="hud-label">Demo</span>
+          <strong id="demo-pct">0%</strong>
+        </div>
+        <button id="tool-pill" class="hud-pill hud-btn" type="button" data-ui-control="true" aria-label="Switch unlocked tool">
+          <span class="hud-label">Tool</span>
+          <strong id="tool-name">Fists (T1)</strong>
+        </button>
+        <div class="hud-pill hud-meta">
+          <span class="hud-label" id="mode-badge">Seed</span>
           <strong id="seed-value">1</strong>
         </div>
-        <div class="hud-pill">
+        <div class="hud-pill hud-meta hud-compact-hide">
           <span class="hud-label">Cells</span>
           <strong id="cells-count">0</strong>
         </div>
-        <div class="hud-pill">
+        <div class="hud-pill hud-meta hud-compact-hide">
           <span class="hud-label">Chunks</span>
           <strong id="chunks-count">0</strong>
         </div>
-        <div class="hud-pill">
+        <div class="hud-pill hud-meta hud-compact-hide">
           <span class="hud-label">Topples</span>
           <strong id="topples-count">0</strong>
         </div>
+        <button id="mute-btn" class="hud-pill hud-btn hud-icon-btn" type="button" data-ui-control="true" aria-label="Toggle audio">
+          <span class="hud-label">Audio</span>
+          <strong id="mute-label">ON</strong>
+        </button>
       </aside>
 
       <div id="cue-banner" class="cue-banner hidden" aria-live="polite"></div>
 
-      <section id="lock-overlay" class="overlay" aria-label="Click to play">
+      <section id="lock-overlay" class="overlay" aria-label="Click or tap to play">
         <div class="overlay-card">
-          <h1>City Collapse — Phase 2</h1>
+          <h1>City Collapse</h1>
           <p class="overlay-sub">
-            Click to lock mouse · <strong>WASD</strong> move · <strong>Left Click</strong> smash/fire ·
-            <strong>1 / 2</strong> or <strong>Wheel</strong> switch Sledgehammer / RPG ·
-            <strong>R</strong> retry city · <strong>N</strong> new seed · <strong>Esc</strong> pause
+            Smash street props with Fists to unlock the Sledgehammer &amp; RPG!
+            <span class="kbd-hint">
+              <br />Click to lock mouse · <strong>WASD</strong> move · <strong>Left Click</strong> smash/fire ·
+              <strong>1 / 2 / 3</strong> or <strong>Wheel</strong> switch tools ·
+              <strong>R</strong> retry · <strong>N</strong> new seed · <strong>Esc</strong> pause
+            </span>
           </p>
-          <button id="resume-btn" class="btn-primary" type="button">Click to Play</button>
+          <button id="resume-btn" class="btn-primary" type="button" data-ui-control="true">Tap / Click to Play</button>
+        </div>
+      </section>
+
+      <section id="results-overlay" class="overlay hidden" aria-label="Run results">
+        <div class="overlay-card results-card">
+          <h1 id="results-title">Time's Up!</h1>
+          <div id="results-stars" class="results-stars" aria-label="Stars earned">☆☆☆</div>
+          <p id="results-next-star" class="results-next-star">35% more demolition to next star</p>
+          <div class="results-grid">
+            <div class="res-stat"><span>Score</span><strong id="res-score">0</strong></div>
+            <div class="res-stat"><span>Best</span><strong id="res-best">0</strong></div>
+            <div class="res-stat"><span>Demolition</span><strong id="res-demo">0%</strong></div>
+            <div class="res-stat"><span>Toppled</span><strong id="res-toppled">0</strong></div>
+            <div class="res-stat"><span>Surgical</span><strong id="res-surgical">0</strong></div>
+            <div class="res-stat"><span>Total ★</span><strong id="res-total-stars">0</strong></div>
+          </div>
+          <div class="results-actions">
+            <button id="retry-btn" class="btn-primary" type="button" data-ui-control="true">
+              Retry <span class="kbd-hint">[R]</span>
+            </button>
+            <button id="new-city-btn" class="btn-secondary" type="button" data-ui-control="true">
+              New City <span class="kbd-hint">[N]</span>
+            </button>
+            <button id="daily-btn" class="btn-accent" type="button" data-ui-control="true">
+              Daily <span class="kbd-hint">[D]</span>
+            </button>
+          </div>
         </div>
       </section>
     </div>

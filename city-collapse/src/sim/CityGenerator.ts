@@ -195,10 +195,19 @@ export function generateSeededCity(
   const plazaX = CITY_GRID.originX + CITY_GRID.spawnCol * CITY_GRID.lotPitch + 5;
   const plazaZ = CITY_GRID.originZ + CITY_GRID.spawnRow * CITY_GRID.lotPitch + 5;
 
-  // Guaranteed props near spawn facing the front shop
-  props.spawn('trash_can', plazaX - 2.2, plazaZ - 4.5, 0);
-  props.spawn('crate', plazaX + 1.8, plazaZ - 5.2, 0.3);
-  props.spawn('car', plazaX + 4.8, plazaZ - 6.0, Math.PI * 0.5);
+  // Guaranteed Tier-1 props & cars near spawn facing the front glass shopfront
+  props.spawn('crate', plazaX, plazaZ - 9.6, 0.2);
+  props.spawn('trash_can', plazaX - 1.4, plazaZ - 9.4, 0);
+  props.spawn('crate', plazaX + 1.4, plazaZ - 9.4, 0.3);
+  props.spawn('cafe_chair', plazaX - 0.8, plazaZ - 10.2, 0.6);
+  props.spawn('cafe_chair', plazaX + 0.7, plazaZ - 10.2, -0.4);
+  props.spawn('crate', plazaX - 2.6, plazaZ - 9.8, 0.15);
+  props.spawn('trash_can', plazaX + 2.6, plazaZ - 9.6, 1.1);
+  props.spawn('mailbox', plazaX - 3.6, plazaZ - 8.8, 0);
+  props.spawn('cafe_chair', plazaX + 3.2, plazaZ - 8.8, 0.9);
+  props.spawn('trash_can', plazaX + 0.2, plazaZ - 8.6, 2.0);
+  props.spawn('car', plazaX + 5.2, plazaZ - 9.5, Math.PI * 0.5);
+  props.spawn('car', plazaX - 5.4, plazaZ - 9.5, Math.PI * 0.5);
 
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
@@ -222,9 +231,9 @@ export function generateSeededCity(
     tallestBuildingIndex: tallestIdx,
     spawnX: plazaX,
     spawnY: 0,
-    spawnZ: plazaZ + 2.5,
+    spawnZ: plazaZ - 9.0,
     spawnYaw: 0,
-    spawnPitch: 0.08,
+    spawnPitch: 0.04,
   };
 }
 

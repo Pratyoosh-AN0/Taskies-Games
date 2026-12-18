@@ -84,7 +84,14 @@ export interface DebrisParticle {
 
 export interface CollapseCallbacks {
   onBuildingImpacted: (building: VoxelGrid, scoreGained: number, impactGeneration: number) => void;
-  onChunkGroundCrash: (x: number, y: number, z: number, cellCount: number, isTowerTopple: boolean) => void;
+  onChunkGroundCrash: (
+    sourceBuildingId: number,
+    x: number,
+    y: number,
+    z: number,
+    cellCount: number,
+    isTowerTopple: boolean,
+  ) => void;
 }
 
 export class CollapseSim {
@@ -739,7 +746,7 @@ export class CollapseSim {
       }
       const cx = c.exposedCount > 0 ? sumX / c.exposedCount : c.posX;
       const cz = c.exposedCount > 0 ? sumZ / c.exposedCount : c.posZ;
-      cb.onChunkGroundCrash(cx, 0.5, cz, c.cellCount, isTopple);
+      cb.onChunkGroundCrash(c.sourceBuildingId, cx, 0.5, cz, c.cellCount, isTopple);
     }
   }
 

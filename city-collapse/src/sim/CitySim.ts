@@ -7,6 +7,7 @@ import { generateSeededCity, hashCity } from './CityGenerator';
 import { CollapseSim } from './CollapseSim';
 import { PlayerSim } from './PlayerSim';
 import { PropSim } from './PropSim';
+import { RunSim } from './RunSim';
 import { StructureSim } from './StructureSim';
 import { VoxelGrid } from './VoxelGrid';
 
@@ -22,6 +23,7 @@ export class CitySim {
   readonly collapse: CollapseSim;
   readonly props = new PropSim();
   readonly player = new PlayerSim();
+  readonly run = new RunSim();
 
   // Preallocated ring queue for structure solves (zero GC allocations)
   private readonly solveRing = new Int32Array(32);
@@ -89,6 +91,8 @@ export class CitySim {
       PHASE1_SPAWN.pitch,
     );
     this.recountTotals();
+    this.run.reset(this.totalSolidCells, true);
+    this.player.toolId = 'sledgehammer';
     this.cityHash = hashCity(this.buildings, this.activeBuildingCount, this.props);
     this.lastRebuildMs = performance.now() - t0;
     return this.lastRebuildMs;
@@ -108,6 +112,12 @@ export class CitySim {
     this.totalSolidCells = gen.totalSolidCells;
     this.player.reset(gen.spawnX, gen.spawnY, gen.spawnZ, gen.spawnYaw, gen.spawnPitch);
     this.recountTotals();
+    this.run.reset(this.totalSolidCells, false);
+    for (let i = 0; i < this.activeBuildingCount; i += 1) {
+      const g = this.buildings[i];
+      this.run.registerBuilding(g.id, g.solidCount, g.ny);
+    }
+    this.player.toolId = 'fists';
     this.lastRebuildMs = performance.now() - t0;
     return this.lastRebuildMs;
   }
@@ -142,11 +152,14 @@ export class CitySim {
     return out;
   }
 
-  selectTool(id: ToolId): void {
+  selectTool(id: ToolId): boolean {
+    if (!this.run.unlockedTools.has(id)) return false;
     this.player.toolId = id;
+    return true;
   }
 
   usePrimaryTool(): boolean {
+    if (this.run.ended || this.run.paused) return false;
     if (!this.player.canFire()) return false;
     const spec = getToolSpec(this.player.toolId);
     if (spec.isProjectile) {
@@ -155,10 +168,46 @@ export class CitySim {
 
     const hit = this.player.raycastBuildings(spec.range, this.buildings, this.activeBuildingCount);
     this.player.cooldown = spec.cooldownSec;
-    if (!hit.hit) return false;
 
-    this.applyImpact(hit.x, hit.y, hit.z, spec.radius, spec.damage, spec.tier, false);
-    return true;
+    // Check props along look ray; if a prop is closer than the building hit, strike the prop
+    const eyeY = this.player.y + 1.6;
+    const cp = Math.cos(this.player.pitch);
+    const dx = -Math.sin(this.player.yaw) * cp;
+    const dy = Math.sin(this.player.pitch);
+    const dz = -Math.cos(this.player.yaw) * cp;
+    let bestDist = hit.hit ? hit.dist : spec.range;
+    let bestX = 0;
+    let bestY = 0;
+    let bestZ = 0;
+    let foundCloserProp = false;
+    for (let i = 0; i < this.props.activeCount; i += 1) {
+      const p = this.props.props[i];
+      if (!p.active) continue;
+      const vx = p.x - this.player.x;
+      const vy = p.y - eyeY;
+      const vz = p.z - this.player.z;
+      const proj = vx * dx + vy * dy + vz * dz;
+      if (proj < 0 || proj > bestDist) continue;
+      const perpSq = vx * vx + vy * vy + vz * vz - proj * proj;
+      const hitRad = 0.5 * Math.max(p.sx, p.sy, p.sz) + 0.65;
+      if (perpSq <= hitRad * hitRad) {
+        bestDist = proj;
+        bestX = p.x;
+        bestY = p.y;
+        bestZ = p.z;
+        foundCloserProp = true;
+      }
+    }
+
+    if (foundCloserProp) {
+      this.applyImpact(bestX, bestY, bestZ, spec.radius, spec.damage, spec.tier, false);
+      return true;
+    }
+    if (hit.hit) {
+      this.applyImpact(hit.x, hit.y, hit.z, spec.radius, spec.damage, spec.tier, false);
+      return true;
+    }
+    return false;
   }
 
   cutBuildingBase(
@@ -194,6 +243,11 @@ export class CitySim {
     moveRight = 0,
     jumpPressed = false,
   ): void {
+    this.run.step(dt);
+    if (this.run.paused || this.run.ended) {
+      return;
+    }
+
     this.player.stepMove(
       dt,
       moveForward,
@@ -206,11 +260,17 @@ export class CitySim {
     this.processSolveQueue();
     this.collapse.step(dt, this.buildings, this.activeBuildingCount, {
       onBuildingImpacted: (b, scoreGained, impactGen) => {
-        this.score += scoreGained;
+        this.run.recordDestruction(scoreGained, 0, b.id, 0, impactGen, b.solidCount);
+        this.score = this.run.score;
         b.pendingGeneration = Math.max(b.pendingGeneration, impactGen + 1);
         this.enqueueSolve(b.id);
       },
-      onChunkGroundCrash: (x, _y, z, cellCount, isTowerTopple) => {
+      onChunkGroundCrash: (sourceBuildingId, x, _y, z, cellCount, isTowerTopple) => {
+        if (cellCount > 0) {
+          this.run.recordDestruction(cellCount * 6, 0, sourceBuildingId, 0, 0, -1);
+        }
+        this.run.recordChunkCollapse(sourceBuildingId, cellCount);
+        this.score = this.run.score;
         if (isTowerTopple) {
           this.events.push({
             type: 'topple',
@@ -223,10 +283,19 @@ export class CitySim {
       },
     });
     this.props.step(dt, this.buildings, this.activeBuildingCount, (glassScore) => {
-      this.score += glassScore;
+      this.run.recordDestruction(glassScore, 1);
+      this.score = this.run.score;
     });
     this.processSolveQueue();
     this.recountTotals();
+    this.autoEquipUnlockedTool();
+  }
+
+  private autoEquipUnlockedTool(): void {
+    while (this.run.newlyUnlockedQueue.length > 0) {
+      const nextId = this.run.newlyUnlockedQueue.shift()!;
+      this.player.toolId = nextId;
+    }
   }
 
   private stepRocket(dt: number): void {
@@ -293,7 +362,14 @@ export class CitySim {
       const res = g.applyRadialDamage(wx, wy, wz, radius, damage, tier);
       totalDestroyed += res.destroyedCount;
       if (res.clinked) anyClink = true;
-      this.score += res.scoreGained;
+      this.run.recordDestruction(
+        res.scoreGained,
+        res.destroyedCount,
+        g.id,
+        res.loadBearingDestroyed,
+        0,
+        g.solidCount,
+      );
       if (g.dirtyStructure) {
         this.enqueueSolve(b);
       }
@@ -302,7 +378,9 @@ export class CitySim {
     const propRes = this.props.applyRadialImpact(wx, wy, wz, radius, damage, tier);
     totalDestroyed += propRes.destroyedCount;
     if (propRes.clinked) anyClink = true;
-    this.score += propRes.scoreGained;
+    this.run.recordDestruction(propRes.scoreGained, propRes.destroyedCount);
+    this.score = this.run.score;
+    this.autoEquipUnlockedTool();
 
     if (isExplosion) {
       this.hasBlast = true;
@@ -390,5 +468,8 @@ export class CitySim {
     }
     this.totalSolidCells = solid;
     this.totalExposedCells = exposed;
+    if (!this.sliceMode && this.run.initialCityCells > 0) {
+      this.run.destroyedCityCells = Math.max(0, this.run.initialCityCells - solid);
+    }
   }
 }

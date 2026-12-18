@@ -7,12 +7,25 @@ declare global {
     pointerLocked: boolean;
     isMobile: boolean;
     seed: number;
+    isDaily: boolean;
     cityHash: number;
     activeBuildings: number;
     propCount: number;
     rebuildMs: number;
     toolId: string;
     toolName: string;
+    unlockedTools: string[];
+    timeLeftSec: number;
+    score: number;
+    meterScore: number;
+    comboMult: number;
+    demolitionPct: number;
+    stars: number;
+    nextStarPctRemaining: number;
+    bestScore: number;
+    totalStars: number;
+    resultsVisible: boolean;
+    muted: boolean;
     solidCells: number;
     exposedCells: number;
     exposedCellCount: number;
@@ -38,12 +51,14 @@ declare global {
   interface CityTestHooks {
     reset(): void;
     rebuildCity(seed: number, isMobile?: boolean): number;
+    startDaily(): number;
     cutTallestTower(): number;
     setPlayerPose(x: number, y: number, z: number, yaw: number, pitch: number): void;
-    selectTool(id: 'sledgehammer' | 'rpg'): void;
+    selectTool(id: 'fists' | 'sledgehammer' | 'rpg'): boolean;
     fire(): boolean;
     cutTowerBase(buildingIndex: number, minLocalX: number, maxLocalX: number, maxLocalY: number): number;
     simulate(seconds: number): void;
+    setTimeLeft(seconds: number): void;
   }
 
   interface Window {
