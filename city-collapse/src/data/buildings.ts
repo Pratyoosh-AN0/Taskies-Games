@@ -100,3 +100,64 @@ export function skyscraperCellMaterial(
 
   return MaterialId.GLASS;
 }
+
+/**
+ * 6x6x15 Brick Mid-rise:
+ * Strictly <= 12 load-bearing (Brick) cells per slice (4 corners + 4 mid-edge + 2x2 core)
+ * so Surgical bonus (<= 12 LB cuts) and Tier-3 Sledgehammer both work cleanly.
+ */
+export function midriseCellMaterial(
+  x: number,
+  y: number,
+  z: number,
+  nx: number,
+  ny: number,
+  nz: number,
+): MaterialId {
+  const cx0 = Math.floor((nx - 2) * 0.5);
+  const cz0 = Math.floor((nz - 2) * 0.5);
+  const isCore = x >= cx0 && x <= cx0 + 1 && z >= cz0 && z <= cz0 + 1;
+  if (isCore) return MaterialId.BRICK;
+
+  const isCorner = (x === 0 || x === nx - 1) && (z === 0 || z === nz - 1);
+  const isMidPier =
+    ((x === 0 || x === nx - 1) && z === cx0) ||
+    ((z === 0 || z === nz - 1) && x === cz0);
+  if (isCorner || isMidPier) return MaterialId.BRICK;
+
+  const onPerimeter = x === 0 || x === nx - 1 || z === 0 || z === nz - 1;
+  const isFloorSlab = y % 3 === 0 || y === ny - 1;
+  if (isFloorSlab) {
+    return MaterialId.WOOD;
+  }
+
+  if (!onPerimeter) return MaterialId.AIR;
+  return MaterialId.GLASS;
+}
+
+/**
+ * 5x5x6 Shopfront: Brick corner piers, Wood walls/roof, Glass shopfront windows.
+ */
+export function shopCellMaterial(
+  x: number,
+  y: number,
+  z: number,
+  nx: number,
+  ny: number,
+  nz: number,
+): MaterialId {
+  const isCorner = (x === 0 || x === nx - 1) && (z === 0 || z === nz - 1);
+  if (isCorner) return MaterialId.BRICK;
+
+  const onPerimeter = x === 0 || x === nx - 1 || z === 0 || z === nz - 1;
+  if (y === ny - 1) return MaterialId.WOOD;
+  if (y === 0 && onPerimeter) return MaterialId.WOOD;
+  if (!onPerimeter) return MaterialId.AIR;
+
+  // Front face (z === nz - 1) & side windows are Glass
+  if (z === nz - 1 && y >= 1 && y <= ny - 2) return MaterialId.GLASS;
+  if ((x === 0 || x === nx - 1) && y >= 2 && y <= ny - 2 && z >= 1 && z <= nz - 2) {
+    return MaterialId.GLASS;
+  }
+  return MaterialId.WOOD;
+}

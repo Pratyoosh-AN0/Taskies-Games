@@ -5,6 +5,12 @@ declare global {
     frame: number;
     paused: boolean;
     pointerLocked: boolean;
+    isMobile: boolean;
+    seed: number;
+    cityHash: number;
+    activeBuildings: number;
+    propCount: number;
+    rebuildMs: number;
     toolId: string;
     toolName: string;
     solidCells: number;
@@ -17,17 +23,22 @@ declare global {
     towerACells: number;
     towerBCells: number;
     towerBCellsDestroyed: number;
+    towerBLoadBearingDestroyed: number;
+    towerBChunksSpawned: number;
     lastSolveMs: number;
     playerX: number;
     playerY: number;
     playerZ: number;
     calls: number;
     geometries: number;
+    textures: number;
     dpr: number;
   }
 
   interface CityTestHooks {
     reset(): void;
+    rebuildCity(seed: number, isMobile?: boolean): number;
+    cutTallestTower(): number;
     setPlayerPose(x: number, y: number, z: number, yaw: number, pitch: number): void;
     selectTool(id: 'sledgehammer' | 'rpg'): void;
     fire(): boolean;

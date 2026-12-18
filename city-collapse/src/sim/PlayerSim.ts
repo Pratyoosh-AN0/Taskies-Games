@@ -76,6 +76,7 @@ export class PlayerSim {
     moveRight: number,
     jumpPressed: boolean,
     buildings: readonly VoxelGrid[],
+    activeBuildingCount: number = buildings.length,
   ): void {
     if (this.cooldown > 0) {
       this.cooldown = Math.max(0, this.cooldown - dt);
@@ -94,12 +95,12 @@ export class PlayerSim {
 
     // Horizontal move with per-axis voxel collision
     const nextX = Math.max(LOT_BOUNDS.minX, Math.min(LOT_BOUNDS.maxX, this.x + wishX * dt));
-    if (!this.collidesAt(nextX, this.y, this.z, buildings)) {
+    if (!this.collidesAt(nextX, this.y, this.z, buildings, activeBuildingCount)) {
       this.x = nextX;
     }
 
     const nextZ = Math.max(LOT_BOUNDS.minZ, Math.min(LOT_BOUNDS.maxZ, this.z + wishZ * dt));
-    if (!this.collidesAt(this.x, this.y, nextZ, buildings)) {
+    if (!this.collidesAt(this.x, this.y, nextZ, buildings, activeBuildingCount)) {
       this.z = nextZ;
     }
 
@@ -117,7 +118,11 @@ export class PlayerSim {
     }
   }
 
-  raycastBuildings(maxDist: number, buildings: readonly VoxelGrid[]): RaycastHit {
+  raycastBuildings(
+    maxDist: number,
+    buildings: readonly VoxelGrid[],
+    activeBuildingCount: number = buildings.length,
+  ): RaycastHit {
     const cosP = Math.cos(this.pitch);
     const dx = -Math.sin(this.yaw) * cosP;
     const dy = Math.sin(this.pitch);
@@ -149,7 +154,7 @@ export class PlayerSim {
         return this.rayHit;
       }
 
-      for (let b = 0; b < buildings.length; b += 1) {
+      for (let b = 0; b < activeBuildingCount; b += 1) {
         const g = buildings[b];
         if (wx < g.minX || wx >= g.maxX || wy < g.minY || wy >= g.maxY || wz < g.minZ || wz >= g.maxZ) {
           continue;
@@ -196,11 +201,17 @@ export class PlayerSim {
     return true;
   }
 
-  private collidesAt(wx: number, wy: number, wz: number, buildings: readonly VoxelGrid[]): boolean {
+  private collidesAt(
+    wx: number,
+    wy: number,
+    wz: number,
+    buildings: readonly VoxelGrid[],
+    activeBuildingCount: number,
+  ): boolean {
     const r = PLAYER.radius;
     const y0 = Math.floor(wy + 0.1);
     const y1 = Math.floor(wy + PLAYER.height);
-    for (let b = 0; b < buildings.length; b += 1) {
+    for (let b = 0; b < activeBuildingCount; b += 1) {
       const g = buildings[b];
       if (wx + r < g.minX || wx - r >= g.maxX || wz + r < g.minZ || wz - r >= g.maxZ) {
         continue;

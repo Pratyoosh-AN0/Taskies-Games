@@ -16,7 +16,7 @@ export const PHASE1_TOOLS: readonly ToolSpec[] = Object.freeze([
   Object.freeze({
     id: 'sledgehammer',
     name: 'Sledgehammer',
-    tier: 4, // Breaks Glass/Wood/Brick/Concrete, clinks off Tier 5 Steel core
+    tier: 3, // Tier 3: breaks Glass/Wood/Brick, shops, mid-rises, cars; clinks on Concrete/Steel
     damage: 6,
     radius: 1.5,
     range: 5.5,

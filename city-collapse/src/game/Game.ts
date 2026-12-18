@@ -1,24 +1,45 @@
 import { FixedLoop } from '@shell/headless';
 import { createRenderer, resizeRenderer } from '@shell/three';
 import * as THREE from 'three';
-import { PHASE1_BUILDINGS } from '../data/buildings';
-import { COLLAPSE, PALETTE, PLAYER, SOLVER } from '../data/physics';
+import { REBUILD_BUDGET } from '../data/city';
+import { PALETTE, PLAYER, SOLVER } from '../data/physics';
 import { getToolSpec, type ToolId } from '../data/tools';
 import { CitySim, type SimEvent } from '../sim/CitySim';
 import { CityView } from '../view/CityView';
+
+function readUrlSeed(): number {
+  const raw = new URLSearchParams(window.location.search).get('seed');
+  if (!raw) return 1;
+  const n = Math.floor(Math.abs(Number(raw))) >>> 0;
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+function isMobileMode(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('mobile') === '1') return true;
+  if (params.get('mobile') === '0') return false;
+  return window.matchMedia?.('(pointer: coarse)').matches ?? false;
+}
+
+function isSliceMode(): boolean {
+  return new URLSearchParams(window.location.search).get('mode') === 'slice';
+}
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly sim: CitySim;
   private readonly view: CityView;
   private readonly loop: FixedLoop;
+  private readonly mobileProfile: boolean;
 
   private readonly toolNameEl: HTMLElement;
+  private readonly seedValueEl: HTMLElement;
   private readonly cellsCountEl: HTMLElement;
   private readonly chunksCountEl: HTMLElement;
   private readonly topplesCountEl: HTMLElement;
   private readonly cueBannerEl: HTMLElement;
   private readonly lockOverlayEl: HTMLElement;
+  private readonly wipeOverlayEl: HTMLElement;
   private readonly resumeBtn: HTMLButtonElement;
 
   private readonly keys = new Set<string>();
@@ -27,27 +48,35 @@ export class Game {
   private paused = false;
   private frameCount = 0;
   private cueTimer = 0;
+  private wipeTimer = 0;
   private towerBInitialCells = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
+    this.mobileProfile = isMobileMode();
     this.renderer = createRenderer(canvas, {
-      antialias: true,
-      shadows: true,
+      antialias: !this.mobileProfile,
+      shadows: !this.mobileProfile,
       toneMapping: THREE.NoToneMapping,
     });
     this.renderer.setClearColor(PALETTE.skyHex, 1);
 
-    this.sim = new CitySim(COLLAPSE.debrisCapDesktop);
-    this.view = new CityView(false);
+    this.sim = new CitySim({
+      seed: readUrlSeed(),
+      isMobile: this.mobileProfile,
+      sliceMode: isSliceMode(),
+    });
+    this.view = new CityView(this.mobileProfile);
     this.view.rebuildStaticCity(this.sim);
     this.towerBInitialCells = this.sim.buildings[1]?.solidCount ?? 0;
 
     this.toolNameEl = document.getElementById('tool-name')!;
+    this.seedValueEl = document.getElementById('seed-value')!;
     this.cellsCountEl = document.getElementById('cells-count')!;
     this.chunksCountEl = document.getElementById('chunks-count')!;
     this.topplesCountEl = document.getElementById('topples-count')!;
     this.cueBannerEl = document.getElementById('cue-banner')!;
     this.lockOverlayEl = document.getElementById('lock-overlay')!;
+    this.wipeOverlayEl = document.getElementById('wipe-overlay')!;
     this.resumeBtn = document.getElementById('resume-btn') as HTMLButtonElement;
 
     this.loop = new FixedLoop(
@@ -96,6 +125,16 @@ export class Game {
   }
 
   private fixedStep(dt: number): void {
+    if (this.wipeTimer > 0) {
+      this.wipeTimer = Math.max(0, this.wipeTimer - dt);
+      if (this.wipeTimer <= REBUILD_BUDGET.wipeDurationSec * 0.5) {
+        this.wipeOverlayEl.classList.remove('active');
+      }
+      if (this.wipeTimer === 0) {
+        this.wipeOverlayEl.classList.add('hidden');
+      }
+    }
+
     if (this.paused) return;
 
     const fwd =
@@ -124,7 +163,7 @@ export class Game {
       if (ev.type === 'hit') {
         this.view.triggerCameraShake(0.06, 0.14);
       } else if (ev.type === 'clink') {
-        this.showCue('CLINK! Tier 5 Steel — switch to RPG (2)');
+        this.showCue('CLINK! Upgrade tool (press 2 for RPG)');
       } else if (ev.type === 'explosion') {
         this.view.triggerFlash(ev.x, ev.y, ev.z, ev.radius);
         this.view.triggerCameraShake(0.18, 0.28);
@@ -151,7 +190,8 @@ export class Game {
   }
 
   private fitViewport(force: boolean): void {
-    const resized = resizeRenderer(this.renderer, 2, (w, h) => {
+    const maxDpr = this.mobileProfile ? 1.5 : 2;
+    const resized = resizeRenderer(this.renderer, maxDpr, (w, h) => {
       this.view.resize(w, h);
     });
     if (!resized && force) {
@@ -164,18 +204,35 @@ export class Game {
   private syncHud(): void {
     const spec = getToolSpec(this.sim.player.toolId);
     this.toolNameEl.textContent = `${spec.name} (Tier ${spec.tier})`;
+    this.seedValueEl.textContent = this.sim.sliceMode ? 'Slice' : String(this.sim.seed);
     this.cellsCountEl.textContent = String(this.sim.totalSolidCells);
     this.chunksCountEl.textContent = String(this.sim.collapse.activeChunkCount);
     this.topplesCountEl.textContent = String(this.sim.collapse.toppleCount);
   }
 
-  private resetLot(): void {
-    this.sim.reset();
+  private triggerWipe(): void {
+    this.wipeTimer = REBUILD_BUDGET.wipeDurationSec;
+    this.wipeOverlayEl.classList.remove('hidden');
+    this.wipeOverlayEl.classList.add('active');
+  }
+
+  private resetLot(newSeed?: number, withWipe = false): number {
+    if (withWipe) this.triggerWipe();
+    const t0 = performance.now();
+    if (newSeed !== undefined) {
+      this.sim.rebuildCity(newSeed, this.mobileProfile);
+    } else {
+      this.sim.reset();
+    }
     this.view.rebuildStaticCity(this.sim);
+    const totalMs = performance.now() - t0;
+    this.sim.lastRebuildMs = totalMs;
+    this.towerBInitialCells = this.sim.buildings[1]?.solidCount ?? 0;
     this.cueTimer = 0;
     this.cueBannerEl.classList.add('hidden');
     this.syncHud();
     this.publishDiagnostics();
+    return totalMs;
   }
 
   private bindEvents(): void {
@@ -262,7 +319,12 @@ export class Game {
     }
     if (e.code === 'KeyR') {
       e.preventDefault();
-      this.resetLot();
+      this.resetLot(undefined, true);
+      return;
+    }
+    if (e.code === 'KeyN') {
+      e.preventDefault();
+      this.resetLot(this.sim.seed + 1, true);
       return;
     }
     if (e.code === 'Escape') {
@@ -286,6 +348,12 @@ export class Game {
       frame: this.frameCount,
       paused: this.paused,
       pointerLocked: this.pointerLocked,
+      isMobile: this.mobileProfile,
+      seed: this.sim.seed,
+      cityHash: this.sim.cityHash,
+      activeBuildings: this.sim.activeBuildingCount,
+      propCount: this.sim.props.activeCount,
+      rebuildMs: this.sim.lastRebuildMs,
       toolId: this.sim.player.toolId,
       toolName: getToolSpec(this.sim.player.toolId).name,
       solidCells: this.sim.totalSolidCells,
@@ -298,12 +366,15 @@ export class Game {
       towerACells: towerA?.solidCount ?? 0,
       towerBCells: towerB?.solidCount ?? 0,
       towerBCellsDestroyed: Math.max(0, this.towerBInitialCells - (towerB?.solidCount ?? 0)),
+      towerBLoadBearingDestroyed: towerB?.loadBearingDestroyedCount ?? 0,
+      towerBChunksSpawned: this.sim.chunksSpawnedByBuilding[1] ?? 0,
       lastSolveMs: this.sim.lastSolveMs,
       playerX: this.sim.player.x,
       playerY: this.sim.player.y,
       playerZ: this.sim.player.z,
       calls: info.render.calls,
       geometries: info.memory.geometries,
+      textures: info.memory.textures,
       dpr: this.renderer.getPixelRatio(),
     };
   }
@@ -311,7 +382,30 @@ export class Game {
   private exposeTestHooks(): void {
     if (!import.meta.env.DEV) return;
     window.__CITY_HOOKS__ = {
-      reset: () => this.resetLot(),
+      reset: () => this.resetLot(undefined, false),
+      rebuildCity: (seed: number, isMobile?: boolean) => {
+        const t0 = performance.now();
+        this.sim.rebuildCity(seed, isMobile ?? this.mobileProfile);
+        this.view.rebuildStaticCity(this.sim);
+        const ms = performance.now() - t0;
+        this.sim.lastRebuildMs = ms;
+        this.syncHud();
+        this.publishDiagnostics();
+        return ms;
+      },
+      cutTallestTower: () => {
+        const idx = this.sim.tallestBuildingIndex;
+        const g = this.sim.buildings[idx];
+        if (!g) return 0;
+        const count = this.sim.cutBuildingBase(idx, Math.floor(g.nx * 0.4), g.nx - 1, 2);
+        this.sim.step(1 / SOLVER.fixedHz, 0, 0, false);
+        this.processSimEvents();
+        this.view.sync(this.sim, 1 / SOLVER.fixedHz);
+        this.renderer.render(this.view.scene, this.view.camera);
+        this.syncHud();
+        this.publishDiagnostics();
+        return count;
+      },
       setPlayerPose: (x: number, y: number, z: number, yaw: number, pitch: number) => {
         this.sim.player.reset(x, y, z, yaw, pitch);
         this.view.sync(this.sim, 0);
@@ -354,5 +448,3 @@ export class Game {
     };
   }
 }
-
-void PHASE1_BUILDINGS;

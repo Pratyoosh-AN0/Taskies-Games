@@ -117,7 +117,7 @@ test('load-bearing slab overhang of 2 holds and overhang of 3 falls', () => {
 });
 
 test('cutting Tower A base (+X side) makes it lean toward +X, carve Tower B, hit ground in 1.5-4.0s, and clear chunks/mid-air debris within 6.5s', () => {
-  const sim = new CitySim();
+  const sim = new CitySim({ sliceMode: true });
   const initialTowerB = sim.buildings[1].solidCount;
 
   // Cut right (+X) half of Tower A base (x=3..7, y=0..2) so it leans toward +X (Tower B)
@@ -141,11 +141,15 @@ test('cutting Tower A base (+X side) makes it lean toward +X, carve Tower B, hit
   expect(leanedPlusX).toBe(true);
   expect(toppleTimeSec).toBeGreaterThanOrEqual(1.5);
   expect(toppleTimeSec).toBeLessThanOrEqual(4.0);
-  // Continuous domino contact carving removes substantial cells from Tower B
-  expect(initialTowerB - sim.buildings[1].solidCount).toBeGreaterThan(80);
-  // Zero stuck chunks within 6.5s
+  // Real Domino assertions:
+  // 1. Tower B loses >= 40 total cells AND >= 15 load-bearing cells (Concrete/Brick/Steel)
+  expect(initialTowerB - sim.buildings[1].solidCount).toBeGreaterThanOrEqual(40);
+  expect(sim.buildings[1].loadBearingDestroyedCount).toBeGreaterThanOrEqual(15);
+  // 2. Tower B actually detaches at least 1 falling chunk at generation 1
+  expect(sim.chunksSpawnedByBuilding[1]).toBeGreaterThanOrEqual(1);
+  expect(sim.maxGenerationByBuilding[1]).toBeGreaterThanOrEqual(1);
+  // 3. Zero stuck chunks within 8.0s and zero frozen mid-air debris
   expect(sim.collapse.activeChunkCount).toBe(0);
-  // Zero frozen mid-air debris
   let frozenMidAir = 0;
   for (let i = 0; i < sim.collapse.debrisCap; i += 1) {
     const d = sim.collapse.debris[i];
@@ -157,7 +161,7 @@ test('cutting Tower A base (+X side) makes it lean toward +X, carve Tower B, hit
 });
 
 test('blast impulse kicks fragments outward and debris tumbles in 3D before settling', () => {
-  const sim = new CitySim();
+  const sim = new CitySim({ sliceMode: true });
   // Fire RPG at Tower A mid-section to blow off fragments with outward impulse
   sim.player.reset(-9, 0, -4, 0, 0.35);
   sim.selectTool('rpg');
@@ -179,20 +183,18 @@ test('blast impulse kicks fragments outward and debris tumbles in 3D before sett
   expect(sim.collapse.activeChunkCount).toBe(0);
 });
 
-test('Sledgehammer breaks Concrete/Brick/Glass but clinks on Tier 5 Steel; RPG breaks Steel', () => {
-  const sim = new CitySim();
-  // Aim directly at Tower A's central Steel core (center x=-9, z=-16) from close range
+test('Sledgehammer (Tier 3) breaks Brick/Glass/Wood but clinks on Concrete/Steel; RPG breaks Steel', () => {
+  const sim = new CitySim({ sliceMode: true });
+  // Aim directly at Tower A's Brick base (z=-20, y=1) from close range
   sim.player.reset(-9, 0, -10.5, 0, 0);
   sim.selectTool('sledgehammer');
 
-  // Fire Sledgehammer at the front Glass/Brick face -> destroys outer cells
+  // Fire Sledgehammer at Brick/Glass outer wall -> destroys Brick/Glass, clinks on Concrete piers
   expect(sim.usePrimaryTool()).toBe(true);
   sim.drainEvents();
 
-  // Move inside breach to strike the central Steel core directly
-  sim.buildings[0].destroyCellByIndex(sim.buildings[0].cellIndex(3, 1, 0));
-  sim.buildings[0].destroyCellByIndex(sim.buildings[0].cellIndex(4, 1, 0));
-  sim.player.reset(-9, 0, -14.2, 0, 0);
+  // Strike Concrete corner column directly (tier 4 > tool tier 3 -> clink!)
+  sim.player.reset(-12.5, 0, -10.5, 0, 0);
   sim.player.cooldown = 0;
   sim.selectTool('sledgehammer');
   sim.usePrimaryTool();
@@ -200,7 +202,7 @@ test('Sledgehammer breaks Concrete/Brick/Glass but clinks on Tier 5 Steel; RPG b
   const clinked = sledgeEvents.some((e) => e.type === 'clink');
   expect(clinked).toBe(true);
 
-  // Switch to RPG and fire at the Steel core -> destroys Steel cells
+  // Switch to RPG (Tier 5) and fire at the Steel core -> destroys Steel cells
   const steelBefore = sim.buildings[0].material[sim.buildings[0].cellIndex(3, 1, 3)];
   expect(steelBefore).toBe(MaterialId.STEEL);
   sim.player.reset(-9, 0, -6, 0, 0);

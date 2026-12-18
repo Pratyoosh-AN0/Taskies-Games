@@ -13,7 +13,7 @@ test('Phase 1 UI: two-tower scene, WASD move, tool switch, base cut topple, draw
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
-  await page.goto('/');
+  await page.goto('/?mode=slice');
   await expect(page.locator('#game-canvas')).toBeVisible();
   await page.waitForFunction(() => (window.__CITY_DIAGNOSTICS__?.frame ?? 0) > 8);
 
@@ -40,26 +40,31 @@ test('Phase 1 UI: two-tower scene, WASD move, tool switch, base cut topple, draw
   await page.keyboard.press('Digit1');
   await expect(page.locator('#tool-name')).toContainText('Sledgehammer');
 
-  // Cut Tower A's +X base and simulate topple into Tower B
+  // Cut Tower A's +X base and simulate mid-domino impact into Tower B
   await page.evaluate(() => {
     window.__CITY_HOOKS__?.setPlayerPose(0, 0, 14, 0, 0.24);
     window.__CITY_HOOKS__?.cutTowerBase(0, 3, 7, 2);
-    window.__CITY_HOOKS__?.simulate(1.3);
+    window.__CITY_HOOKS__?.simulate(1.8);
   });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   mkdirSync(OUT_DIR, { recursive: true });
-  await page.screenshot({ path: `${OUT_DIR}/${testInfo.project.name}-phase1-leaning.png` });
+  await page.screenshot({ path: `${OUT_DIR}/${testInfo.project.name}-phase1-domino.png` });
 
-  // Finish topple + Tower B impact and settle within 6.5s total
+  const midDomino = await page.evaluate(() => window.__CITY_DIAGNOSTICS__!);
+  expect(midDomino.towerBCellsDestroyed).toBeGreaterThanOrEqual(40);
+  expect(midDomino.towerBLoadBearingDestroyed).toBeGreaterThanOrEqual(15);
+  expect(midDomino.towerBChunksSpawned).toBeGreaterThanOrEqual(1);
+
+  // Finish topple + Tower B collapse and settle within 8.0s total
   await page.evaluate(() => {
-    window.__CITY_HOOKS__?.simulate(5.2);
+    window.__CITY_HOOKS__?.simulate(6.2);
   });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await page.screenshot({ path: `${OUT_DIR}/${testInfo.project.name}-phase1-toppled.png` });
 
   const postTopple = await page.evaluate(() => window.__CITY_DIAGNOSTICS__!);
   expect(postTopple.toppleCount).toBeGreaterThanOrEqual(1);
-  expect(postTopple.towerBCellsDestroyed).toBeGreaterThan(0);
+  expect(postTopple.towerBCellsDestroyed).toBeGreaterThanOrEqual(40);
   expect(postTopple.activeChunks).toBe(0);
   expect(postTopple.staticInstanceCount).toBe(postTopple.exposedCellCount);
   expect(postTopple.calls).toBeLessThanOrEqual(35);

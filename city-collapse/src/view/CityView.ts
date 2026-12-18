@@ -1,29 +1,32 @@
 import * as THREE from 'three';
 import { disposeObject3D } from '@shell/three';
 import { LOT_BOUNDS } from '../data/buildings';
+import { CELL_BUDGET, CITY_GRID } from '../data/city';
 import { MATERIALS } from '../data/materials';
 import { COLLAPSE, PALETTE, SOLVER } from '../data/physics';
+import { MAX_PROPS } from '../data/props';
 import type { CitySim } from '../sim/CitySim';
-
-const MAX_STATIC_INSTANCES = 10_000;
 
 export class CityView {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
+  readonly isMobile: boolean;
 
+  private readonly maxStaticInstances: number;
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly cellMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   private readonly staticMesh: THREE.InstancedMesh;
   private readonly chunkMeshes: THREE.InstancedMesh[] = [];
+  private readonly propsMesh: THREE.InstancedMesh;
   private readonly debrisMesh: THREE.InstancedMesh;
   private readonly rocketMesh: THREE.Mesh;
   private readonly flashMesh: THREE.Mesh;
 
-  // O(1) swap-remove / append bookkeeping for static instances
+  // Preallocated O(1) swap-remove / append bookkeeping across all 16 lot slots (zero rebuild allocs)
   private staticCount = 0;
   private readonly cellToSlot: Int32Array[] = [];
-  private readonly slotToBuilding = new Uint8Array(MAX_STATIC_INSTANCES);
-  private readonly slotToCell = new Int32Array(MAX_STATIC_INSTANCES);
+  private readonly slotToBuilding: Uint8Array;
+  private readonly slotToCell: Int32Array;
 
   private readonly dummy = new THREE.Object3D();
   private readonly tmpMatrix = new THREE.Matrix4();
@@ -33,8 +36,17 @@ export class CityView {
   private shakeAmp = 0;
 
   constructor(isMobile = false) {
-    this.scene.background = new THREE.Color(PALETTE.skyHex);
+    this.isMobile = isMobile;
+    this.maxStaticInstances = isMobile ? CELL_BUDGET.mobile : CELL_BUDGET.desktop;
+    this.slotToBuilding = new Uint8Array(this.maxStaticInstances);
+    this.slotToCell = new Int32Array(this.maxStaticInstances);
+    for (let b = 0; b < CITY_GRID.maxLots; b += 1) {
+      const map = new Int32Array(SOLVER.maxCellsPerBuilding);
+      map.fill(-1);
+      this.cellToSlot.push(map);
+    }
 
+    this.scene.background = new THREE.Color(PALETTE.skyHex);
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, 220);
 
     // Lighting: desktop 1024 sun shadow map; mobile no shadow map
@@ -45,11 +57,11 @@ export class CityView {
       sun.castShadow = true;
       sun.shadow.mapSize.set(1024, 1024);
       sun.shadow.camera.near = 5;
-      sun.shadow.camera.far = 140;
-      sun.shadow.camera.left = -36;
-      sun.shadow.camera.right = 36;
-      sun.shadow.camera.top = 42;
-      sun.shadow.camera.bottom = -20;
+      sun.shadow.camera.far = 160;
+      sun.shadow.camera.left = -45;
+      sun.shadow.camera.right = 45;
+      sun.shadow.camera.top = 45;
+      sun.shadow.camera.bottom = -45;
     }
     this.scene.add(hemi, sun);
 
@@ -63,14 +75,18 @@ export class CityView {
     this.scene.add(ground);
 
     // 1. Static city InstancedMesh (exposed cells only)
-    this.staticMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, MAX_STATIC_INSTANCES);
+    this.staticMesh = new THREE.InstancedMesh(
+      this.unitBoxGeo,
+      this.cellMat,
+      this.maxStaticInstances,
+    );
     this.staticMesh.frustumCulled = false;
     this.staticMesh.castShadow = !isMobile;
     this.staticMesh.receiveShadow = !isMobile;
-    this.initInstanceColors(this.staticMesh, MAX_STATIC_INSTANCES);
+    this.initInstanceColors(this.staticMesh, this.maxStaticInstances);
     this.scene.add(this.staticMesh);
 
-    // 2. Pooled per-chunk InstancedMeshes (write local cells ONCE on detach, then transform mesh)
+    // 2. Pooled per-chunk InstancedMeshes (only first 4 cast shadows on desktop to stay <= 35 draw calls)
     for (let i = 0; i < SOLVER.chunkPoolCapacity; i += 1) {
       const mesh = new THREE.InstancedMesh(
         this.unitBoxGeo,
@@ -79,13 +95,22 @@ export class CityView {
       );
       mesh.visible = false;
       mesh.frustumCulled = false;
-      mesh.castShadow = !isMobile;
+      mesh.castShadow = !isMobile && i < 4;
       this.initInstanceColors(mesh, SOLVER.maxCellsPerBuilding);
       this.chunkMeshes.push(mesh);
       this.scene.add(mesh);
     }
 
-    // 3. Debris ring-buffer InstancedMesh
+    // 3. Street & plaza props InstancedMesh (cars use 2 boxes: body + cabin)
+    const propCap = MAX_PROPS * 2;
+    this.propsMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, propCap);
+    this.propsMesh.count = 0;
+    this.propsMesh.frustumCulled = false;
+    this.propsMesh.castShadow = !isMobile;
+    this.initInstanceColors(this.propsMesh, propCap);
+    this.scene.add(this.propsMesh);
+
+    // 4. Debris ring-buffer InstancedMesh
     const debrisCap = isMobile ? COLLAPSE.debrisCapMobile : COLLAPSE.debrisCapDesktop;
     this.debrisMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, debrisCap);
     this.debrisMesh.count = 0;
@@ -94,7 +119,7 @@ export class CityView {
     this.initInstanceColors(this.debrisMesh, debrisCap);
     this.scene.add(this.debrisMesh);
 
-    // 4. Prototype RPG rocket & explosion flash
+    // 5. Prototype RPG rocket & explosion flash
     this.rocketMesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.22, 0.22, 0.7),
       new THREE.MeshBasicMaterial({ color: PALETTE.rocketHex }),
@@ -127,13 +152,11 @@ export class CityView {
 
   rebuildStaticCity(sim: CitySim): void {
     this.staticCount = 0;
-    this.cellToSlot.length = 0;
 
-    for (let b = 0; b < sim.buildings.length; b += 1) {
+    for (let b = 0; b < sim.activeBuildingCount; b += 1) {
       const g = sim.buildings[b];
-      const map = new Int32Array(g.totalCells);
-      map.fill(-1);
-      this.cellToSlot.push(map);
+      const map = this.cellToSlot[b];
+      map.fill(-1, 0, g.totalCells);
 
       for (let y = 0; y < g.ny; y += 1) {
         for (let z = 0; z < g.nz; z += 1) {
@@ -142,7 +165,14 @@ export class CityView {
             if (g.exposed[idx] === 0) continue;
             const mat = g.material[idx];
             if (mat === 0) continue;
-            this.appendStaticCell(b, idx, g.ox + x + 0.5, g.oy + y + 0.5, g.oz + z + 0.5, MATERIALS[mat].colorHex);
+            this.appendStaticCell(
+              b,
+              idx,
+              g.ox + x + 0.5,
+              g.oy + y + 0.5,
+              g.oz + z + 0.5,
+              MATERIALS[mat].colorHex,
+            );
           }
         }
       }
@@ -154,6 +184,9 @@ export class CityView {
     if (this.staticMesh.instanceColor) {
       this.staticMesh.instanceColor.needsUpdate = true;
     }
+    if (this.staticCount > 0) {
+      this.staticMesh.computeBoundingSphere();
+    }
 
     for (const cm of this.chunkMeshes) {
       cm.visible = false;
@@ -164,6 +197,7 @@ export class CityView {
     this.flashMesh.visible = false;
     this.flashTimer = 0;
     this.shakeTimer = 0;
+    this.syncProps(sim);
   }
 
   private appendStaticCell(
@@ -174,18 +208,21 @@ export class CityView {
     wz: number,
     colorHex: number,
   ): void {
-    if (this.staticCount >= MAX_STATIC_INSTANCES) return;
+    if (this.staticCount >= this.maxStaticInstances) return;
     const slot = this.staticCount;
     this.staticCount += 1;
     this.cellToSlot[buildingIndex][cellIdx] = slot;
     this.slotToBuilding[slot] = buildingIndex;
     this.slotToCell[slot] = cellIdx;
 
-    this.dummy.position.set(wx, wy, wz);
-    this.dummy.rotation.set(0, 0, 0);
-    this.dummy.scale.set(0.98, 0.98, 0.98);
-    this.dummy.updateMatrix();
-    this.staticMesh.setMatrixAt(slot, this.dummy.matrix);
+    // Fast direct write into instanceMatrix (axis-aligned 0.98 scale + translation)
+    const arr = this.staticMesh.instanceMatrix.array as Float32Array;
+    const o = slot * 16;
+    arr[o] = 0.98; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0;
+    arr[o + 4] = 0; arr[o + 5] = 0.98; arr[o + 6] = 0; arr[o + 7] = 0;
+    arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = 0.98; arr[o + 11] = 0;
+    arr[o + 12] = wx; arr[o + 13] = wy; arr[o + 14] = wz; arr[o + 15] = 1;
+
     this.tmpColor.setHex(colorHex);
     this.staticMesh.setColorAt(slot, this.tmpColor);
   }
@@ -237,7 +274,7 @@ export class CityView {
   sync(sim: CitySim, dt: number): void {
     // 1. Apply incremental static cell deltas (O(1) swap-remove & append)
     let staticDirty = false;
-    for (let b = 0; b < sim.buildings.length; b += 1) {
+    for (let b = 0; b < sim.activeBuildingCount; b += 1) {
       const g = sim.buildings[b];
       if (g.removedCount > 0) {
         staticDirty = true;
@@ -276,7 +313,7 @@ export class CityView {
       }
     }
 
-    // 2. Sync pooled per-chunk InstancedMeshes (write cells ONCE on detach or chip/shatter)
+    // 2. Sync pooled per-chunk InstancedMeshes
     for (let i = 0; i < sim.collapse.chunks.length; i += 1) {
       const slot = sim.collapse.chunks[i];
       const mesh = this.chunkMeshes[i];
@@ -313,7 +350,10 @@ export class CityView {
       mesh.quaternion.set(slot.quatX, slot.quatY, slot.quatZ, slot.quatW);
     }
 
-    // 3. Sync debris ring buffer
+    // 3. Sync props
+    this.syncProps(sim);
+
+    // 4. Sync debris ring buffer
     let dCount = 0;
     for (let i = 0; i < sim.collapse.debris.length; i += 1) {
       const d = sim.collapse.debris[i];
@@ -335,7 +375,7 @@ export class CityView {
       }
     }
 
-    // 4. Sync rocket & flash
+    // 5. Sync rocket & flash
     const r = sim.player.rocket;
     this.rocketMesh.visible = r.active;
     if (r.active) {
@@ -350,7 +390,7 @@ export class CityView {
       }
     }
 
-    // 5. Sync camera to player pose + trauma shake
+    // 6. Sync camera to player pose + trauma shake
     let sx = 0;
     let sy = 0;
     if (this.shakeTimer > 0) {
@@ -365,6 +405,40 @@ export class CityView {
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = sim.player.yaw;
     this.camera.rotation.x = sim.player.pitch;
+  }
+
+  private syncProps(sim: CitySim): void {
+    let pCount = 0;
+    for (let i = 0; i < sim.props.activeCount; i += 1) {
+      const p = sim.props.props[i];
+      if (!p.active) continue;
+      this.dummy.position.set(p.x, p.y, p.z);
+      this.dummy.rotation.set(p.rx, p.rotY, p.rz);
+      this.dummy.scale.set(p.sx, p.sy, p.sz);
+      this.dummy.updateMatrix();
+      this.propsMesh.setMatrixAt(pCount, this.dummy.matrix);
+      this.tmpColor.setHex(p.colorHex);
+      this.propsMesh.setColorAt(pCount, this.tmpColor);
+      pCount += 1;
+
+      if (p.isCar) {
+        this.dummy.position.set(p.x, p.y + p.sy * 0.75, p.z);
+        this.dummy.rotation.set(p.rx, p.rotY, p.rz);
+        this.dummy.scale.set(p.sx * 0.85, p.sy * 0.72, p.sz * 0.52);
+        this.dummy.updateMatrix();
+        this.propsMesh.setMatrixAt(pCount, this.dummy.matrix);
+        this.tmpColor.setHex(p.accentHex);
+        this.propsMesh.setColorAt(pCount, this.tmpColor);
+        pCount += 1;
+      }
+    }
+    this.propsMesh.count = pCount;
+    if (pCount > 0) {
+      this.propsMesh.instanceMatrix.needsUpdate = true;
+      if (this.propsMesh.instanceColor) {
+        this.propsMesh.instanceColor.needsUpdate = true;
+      }
+    }
   }
 
   dispose(): void {

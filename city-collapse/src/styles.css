@@ -99,6 +99,24 @@ body {
   display: none;
 }
 
+.wipe-overlay {
+  position: fixed;
+  inset: 0;
+  background: #16222c;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+  z-index: 30;
+}
+
+.wipe-overlay.active {
+  opacity: 1;
+}
+
+.wipe-overlay.hidden {
+  display: none;
+}
+
 .overlay {
   position: fixed;
   inset: 0;

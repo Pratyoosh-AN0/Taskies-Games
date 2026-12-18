@@ -1,9 +1,12 @@
 import { PHASE1_BUILDINGS, PHASE1_SPAWN, skyscraperCellMaterial } from '../data/buildings';
+import { CITY_GRID } from '../data/city';
 import { MaterialId } from '../data/materials';
 import { COLLAPSE, SOLVER } from '../data/physics';
 import { getToolSpec, type ToolId } from '../data/tools';
+import { generateSeededCity, hashCity } from './CityGenerator';
 import { CollapseSim } from './CollapseSim';
 import { PlayerSim } from './PlayerSim';
+import { PropSim } from './PropSim';
 import { StructureSim } from './StructureSim';
 import { VoxelGrid } from './VoxelGrid';
 
@@ -17,11 +20,25 @@ export class CitySim {
   readonly buildings: VoxelGrid[] = [];
   readonly solver = new StructureSim();
   readonly collapse: CollapseSim;
+  readonly props = new PropSim();
   readonly player = new PlayerSim();
 
-  private readonly solveQueue: number[] = [];
+  // Preallocated ring queue for structure solves (zero GC allocations)
+  private readonly solveRing = new Int32Array(32);
+  private readonly inSolveQueue = new Uint8Array(CITY_GRID.maxLots);
+  readonly chunksSpawnedByBuilding = new Int32Array(CITY_GRID.maxLots);
+  readonly maxGenerationByBuilding = new Int32Array(CITY_GRID.maxLots);
+  private solveHead = 0;
+  private solveTail = 0;
   private readonly events: SimEvent[] = [];
 
+  seed = 1;
+  isMobile = false;
+  sliceMode = false;
+  activeBuildingCount = 0;
+  tallestBuildingIndex = 0;
+  cityHash = 0;
+  lastRebuildMs = 0;
   score = 0;
   lastSolveMs = 0;
   totalSolidCells = 0;
@@ -33,24 +50,37 @@ export class CitySim {
   private lastBlastZ = 0;
   private lastBlastStrength = 0;
 
-  constructor(debrisCap: number = COLLAPSE.debrisCapDesktop) {
+  constructor(options: { seed?: number; isMobile?: boolean; sliceMode?: boolean } = {}) {
+    this.isMobile = options.isMobile ?? false;
+    this.sliceMode = options.sliceMode ?? false;
+    this.seed = options.seed ?? 1;
+
+    const debrisCap = this.isMobile ? COLLAPSE.debrisCapMobile : COLLAPSE.debrisCapDesktop;
     this.collapse = new CollapseSim(debrisCap);
-    for (const b of PHASE1_BUILDINGS) {
-      this.buildings.push(new VoxelGrid(b.id, b.name, b.ox, b.oy, b.oz, b.nx, b.ny, b.nz));
+    for (let i = 0; i < CITY_GRID.maxLots; i += 1) {
+      this.buildings.push(new VoxelGrid(i, `Lot_${i}`, 0, 0, 0, 1, 1, 1));
     }
-    this.reset();
+
+    if (this.sliceMode) {
+      this.loadTwoTowerSlice();
+    } else {
+      this.rebuildCity(this.seed, this.isMobile);
+    }
   }
 
-  reset(): void {
-    this.score = 0;
-    this.lastSolveMs = 0;
-    this.solveQueue.length = 0;
-    this.events.length = 0;
-    this.collapse.reset();
-
-    for (const g of this.buildings) {
+  loadTwoTowerSlice(): number {
+    const t0 = performance.now();
+    this.sliceMode = true;
+    this.resetCommonState();
+    this.props.clear();
+    this.activeBuildingCount = PHASE1_BUILDINGS.length;
+    for (let i = 0; i < PHASE1_BUILDINGS.length; i += 1) {
+      const b = PHASE1_BUILDINGS[i];
+      const g = this.buildings[i];
+      g.reconfigure(b.name, b.ox, b.oy, b.oz, b.nx, b.ny, b.nz);
       g.populate(skyscraperCellMaterial);
     }
+    this.tallestBuildingIndex = 0;
     this.player.reset(
       PHASE1_SPAWN.x,
       PHASE1_SPAWN.y,
@@ -59,6 +89,48 @@ export class CitySim {
       PHASE1_SPAWN.pitch,
     );
     this.recountTotals();
+    this.cityHash = hashCity(this.buildings, this.activeBuildingCount, this.props);
+    this.lastRebuildMs = performance.now() - t0;
+    return this.lastRebuildMs;
+  }
+
+  rebuildCity(seed = this.seed, isMobile = this.isMobile): number {
+    const t0 = performance.now();
+    this.sliceMode = false;
+    this.seed = seed >>> 0 || 1;
+    this.isMobile = isMobile;
+    this.resetCommonState();
+
+    const gen = generateSeededCity(this.seed, this.isMobile, this.buildings, this.props);
+    this.activeBuildingCount = gen.activeBuildingCount;
+    this.tallestBuildingIndex = gen.tallestBuildingIndex;
+    this.cityHash = gen.hash;
+    this.totalSolidCells = gen.totalSolidCells;
+    this.player.reset(gen.spawnX, gen.spawnY, gen.spawnZ, gen.spawnYaw, gen.spawnPitch);
+    this.recountTotals();
+    this.lastRebuildMs = performance.now() - t0;
+    return this.lastRebuildMs;
+  }
+
+  reset(): void {
+    if (this.sliceMode) {
+      this.loadTwoTowerSlice();
+    } else {
+      this.rebuildCity(this.seed, this.isMobile);
+    }
+  }
+
+  private resetCommonState(): void {
+    this.score = 0;
+    this.lastSolveMs = 0;
+    this.solveHead = 0;
+    this.solveTail = 0;
+    this.inSolveQueue.fill(0);
+    this.chunksSpawnedByBuilding.fill(0);
+    this.maxGenerationByBuilding.fill(0);
+    this.events.length = 0;
+    this.hasBlast = false;
+    this.collapse.reset();
   }
 
   drainEvents(out: SimEvent[] = []): SimEvent[] {
@@ -81,23 +153,22 @@ export class CitySim {
       return this.player.launchRocket();
     }
 
-    const hit = this.player.raycastBuildings(spec.range, this.buildings);
+    const hit = this.player.raycastBuildings(spec.range, this.buildings, this.activeBuildingCount);
     this.player.cooldown = spec.cooldownSec;
-    if (!hit.hit || hit.buildingIndex < 0) return false;
+    if (!hit.hit) return false;
 
     this.applyImpact(hit.x, hit.y, hit.z, spec.radius, spec.damage, spec.tier, false);
     return true;
   }
 
-  /** Helper for deterministic Node/Playwright base-cut tests. */
   cutBuildingBase(
     buildingIndex: number,
     minLocalX: number,
     maxLocalX: number,
     maxLocalY: number,
   ): number {
+    if (buildingIndex < 0 || buildingIndex >= this.activeBuildingCount) return 0;
     const g = this.buildings[buildingIndex];
-    if (!g) return 0;
     let removed = 0;
     for (let y = 0; y <= maxLocalY && y < g.ny; y += 1) {
       for (let z = 0; z < g.nz; z += 1) {
@@ -123,10 +194,17 @@ export class CitySim {
     moveRight = 0,
     jumpPressed = false,
   ): void {
-    this.player.stepMove(dt, moveForward, moveRight, jumpPressed, this.buildings);
+    this.player.stepMove(
+      dt,
+      moveForward,
+      moveRight,
+      jumpPressed,
+      this.buildings,
+      this.activeBuildingCount,
+    );
     this.stepRocket(dt);
     this.processSolveQueue();
-    this.collapse.step(dt, this.buildings, {
+    this.collapse.step(dt, this.buildings, this.activeBuildingCount, {
       onBuildingImpacted: (b, scoreGained, impactGen) => {
         this.score += scoreGained;
         b.pendingGeneration = Math.max(b.pendingGeneration, impactGen + 1);
@@ -143,6 +221,9 @@ export class CitySim {
           });
         }
       },
+    });
+    this.props.step(dt, this.buildings, this.activeBuildingCount, (glassScore) => {
+      this.score += glassScore;
     });
     this.processSolveQueue();
     this.recountTotals();
@@ -168,7 +249,7 @@ export class CitySim {
         return;
       }
 
-      for (let b = 0; b < this.buildings.length; b += 1) {
+      for (let b = 0; b < this.activeBuildingCount; b += 1) {
         const g = this.buildings[b];
         if (r.x < g.minX || r.x >= g.maxX || r.y < g.minY || r.y >= g.maxY || r.z < g.minZ || r.z >= g.maxZ) {
           continue;
@@ -197,7 +278,7 @@ export class CitySim {
     let totalDestroyed = 0;
     let anyClink = false;
 
-    for (let b = 0; b < this.buildings.length; b += 1) {
+    for (let b = 0; b < this.activeBuildingCount; b += 1) {
       const g = this.buildings[b];
       if (
         wx + radius < g.minX ||
@@ -218,6 +299,11 @@ export class CitySim {
       }
     }
 
+    const propRes = this.props.applyRadialImpact(wx, wy, wz, radius, damage, tier);
+    totalDestroyed += propRes.destroyedCount;
+    if (propRes.clinked) anyClink = true;
+    this.score += propRes.scoreGained;
+
     if (isExplosion) {
       this.hasBlast = true;
       this.lastBlastX = wx;
@@ -225,7 +311,7 @@ export class CitySim {
       this.lastBlastZ = wz;
       this.lastBlastStrength = 1.0;
       this.events.push({ type: 'explosion', x: wx, y: wy, z: wz, radius });
-    } else if (totalDestroyed > 0) {
+    } else if (totalDestroyed > 0 || propRes.knockedCount > 0) {
       this.hasBlast = true;
       this.lastBlastX = wx;
       this.lastBlastY = wy;
@@ -238,17 +324,22 @@ export class CitySim {
   }
 
   private enqueueSolve(buildingIndex: number): void {
-    if (!this.solveQueue.includes(buildingIndex)) {
-      this.solveQueue.push(buildingIndex);
-    }
+    if (buildingIndex < 0 || buildingIndex >= this.activeBuildingCount) return;
+    if (this.inSolveQueue[buildingIndex] === 1) return;
+    this.inSolveQueue[buildingIndex] = 1;
+    this.solveRing[this.solveTail & 31] = buildingIndex;
+    this.solveTail += 1;
   }
 
   private processSolveQueue(): void {
     let spentMs = 0;
-    while (this.solveQueue.length > 0 && spentMs < SOLVER.maxSolveMsPerFrame) {
-      const bIdx = this.solveQueue.shift()!;
+    while (this.solveHead < this.solveTail && spentMs < SOLVER.maxSolveMsPerFrame) {
+      const bIdx = this.solveRing[this.solveHead & 31];
+      this.solveHead += 1;
+      this.inSolveQueue[bIdx] = 0;
+
       const g = this.buildings[bIdx];
-      if (!g) continue;
+      if (!g || g.solidCount === 0) continue;
       const gen = g.pendingGeneration;
       g.pendingGeneration = 0;
       const outcome = this.solver.solveBuilding(g);
@@ -258,6 +349,10 @@ export class CitySim {
       for (let c = 0; c < SOLVER.maxChunksPerSolve; c += 1) {
         const chunk = this.solver.getChunkResult(c);
         if (chunk.cellCount > 0) {
+          this.chunksSpawnedByBuilding[g.id] += 1;
+          if (gen > this.maxGenerationByBuilding[g.id]) {
+            this.maxGenerationByBuilding[g.id] = gen;
+          }
           this.collapse.spawnChunk(
             chunk,
             g.id,
@@ -289,7 +384,7 @@ export class CitySim {
   private recountTotals(): void {
     let solid = 0;
     let exposed = 0;
-    for (let i = 0; i < this.buildings.length; i += 1) {
+    for (let i = 0; i < this.activeBuildingCount; i += 1) {
       solid += this.buildings[i].solidCount;
       exposed += this.buildings[i].exposedCount;
     }

@@ -1,3 +1,4 @@
+import { MAX_CASCADE_GENERATION } from '../data/city';
 import { MATERIALS } from '../data/materials';
 import { COLLAPSE, SOLVER } from '../data/physics';
 import type { DetachedChunkData } from './StructureSim';
@@ -141,9 +142,9 @@ export class CollapseSim {
         localY: new Int16Array(SOLVER.maxCellsPerBuilding),
         localZ: new Int16Array(SOLVER.maxCellsPerBuilding),
         matId: new Uint8Array(SOLVER.maxCellsPerBuilding),
-        sampleX: new Float32Array(8),
-        sampleY: new Float32Array(8),
-        sampleZ: new Float32Array(8),
+        sampleX: new Float32Array(16),
+        sampleY: new Float32Array(16),
+        sampleZ: new Float32Array(16),
         sampleCount: 0,
       });
     }
@@ -323,23 +324,41 @@ export class CollapseSim {
       }
     }
 
-    // 8 extreme sample points (4 top corners + 4 mid-upper corners) for Stage B carving
-    const topY = maxLy + 0.5;
-    const midY = (minLy + maxLy * 2) / 3 + 0.5;
+    // 16 sample points across 4 height bands (35%, 55%, 75%, 95%) covering corners & mid-face centers
     const x0 = minLx + 0.5;
     const x1 = maxLx + 0.5;
     const z0 = minLz + 0.5;
     const z1 = maxLz + 0.5;
+    const xm = (x0 + x1) * 0.5;
+    const zm = (z0 + z1) * 0.5;
+    const y1 = minLy + spanY * 0.35;
+    const y2 = minLy + spanY * 0.55;
+    const y3 = minLy + spanY * 0.75;
+    const y4 = maxLy + 0.5;
 
-    slot.sampleX[0] = x0; slot.sampleY[0] = topY; slot.sampleZ[0] = z0;
-    slot.sampleX[1] = x1; slot.sampleY[1] = topY; slot.sampleZ[1] = z0;
-    slot.sampleX[2] = x0; slot.sampleY[2] = topY; slot.sampleZ[2] = z1;
-    slot.sampleX[3] = x1; slot.sampleY[3] = topY; slot.sampleZ[3] = z1;
-    slot.sampleX[4] = x0; slot.sampleY[4] = midY; slot.sampleZ[4] = z0;
-    slot.sampleX[5] = x1; slot.sampleY[5] = midY; slot.sampleZ[5] = z0;
-    slot.sampleX[6] = x0; slot.sampleY[6] = midY; slot.sampleZ[6] = z1;
-    slot.sampleX[7] = x1; slot.sampleY[7] = midY; slot.sampleZ[7] = z1;
-    slot.sampleCount = 8;
+    // Band 1 (35%) & Band 2 (55%): mid-face + leading corners
+    slot.sampleX[0] = x0; slot.sampleY[0] = y1; slot.sampleZ[0] = zm;
+    slot.sampleX[1] = x1; slot.sampleY[1] = y1; slot.sampleZ[1] = zm;
+    slot.sampleX[2] = xm; slot.sampleY[2] = y1; slot.sampleZ[2] = z0;
+    slot.sampleX[3] = xm; slot.sampleY[3] = y1; slot.sampleZ[3] = z1;
+
+    slot.sampleX[4] = x0; slot.sampleY[4] = y2; slot.sampleZ[4] = z0;
+    slot.sampleX[5] = x1; slot.sampleY[5] = y2; slot.sampleZ[5] = z1;
+    slot.sampleX[6] = x1; slot.sampleY[6] = y2; slot.sampleZ[6] = zm;
+    slot.sampleX[7] = x0; slot.sampleY[7] = y2; slot.sampleZ[7] = zm;
+
+    // Band 3 (75%): mid-face + corners
+    slot.sampleX[8] = x0; slot.sampleY[8] = y3; slot.sampleZ[8] = z1;
+    slot.sampleX[9] = x1; slot.sampleY[9] = y3; slot.sampleZ[9] = z0;
+    slot.sampleX[10] = x1; slot.sampleY[10] = y3; slot.sampleZ[10] = zm;
+    slot.sampleX[11] = xm; slot.sampleY[11] = y3; slot.sampleZ[11] = z1;
+
+    // Band 4 (95% top): 4 corners
+    slot.sampleX[12] = x0; slot.sampleY[12] = y4; slot.sampleZ[12] = z0;
+    slot.sampleX[13] = x1; slot.sampleY[13] = y4; slot.sampleZ[13] = z0;
+    slot.sampleX[14] = x0; slot.sampleY[14] = y4; slot.sampleZ[14] = z1;
+    slot.sampleX[15] = x1; slot.sampleY[15] = y4; slot.sampleZ[15] = z1;
+    slot.sampleCount = 16;
 
     this.activeChunkCount += 1;
     return true;
@@ -388,7 +407,12 @@ export class CollapseSim {
     d.colorHex = colorHex;
   }
 
-  step(dt: number, buildings: readonly VoxelGrid[], cb: CollapseCallbacks): void {
+  step(
+    dt: number,
+    buildings: readonly VoxelGrid[],
+    activeBuildingCount: number,
+    cb: CollapseCallbacks,
+  ): void {
     let activeCount = 0;
     for (let i = 0; i < this.chunks.length; i += 1) {
       const c = this.chunks[i];
@@ -461,11 +485,14 @@ export class CollapseSim {
         c.stallTimer = 0;
       }
 
-      // Stage B: continuous contact carving against neighboring buildings + ground detection
+      // Stage B (runs during both Stage A hinge and Stage B free-fall): continuous kinetic plow-through
       let hitGround = false;
+      let carvedThisStep = 0;
       const qx = c.quatX;
       const qz = c.quatZ;
       const qw = c.quatW;
+      const omegaX = (c.axisX / axLen) * c.angVel;
+      const omegaZ = (c.axisZ / axLen) * c.angVel;
 
       for (let sIdx = 0; sIdx < c.sampleCount; sIdx += 1) {
         const lx = c.sampleX[sIdx];
@@ -485,11 +512,19 @@ export class CollapseSim {
         const wy = c.posY + ry;
         const wz = c.posZ + rz;
 
-        const distFromPivot = Math.hypot(lx, ly, lz);
-        const speed = Math.hypot(c.velX, c.velY, c.velZ) + Math.abs(c.angVel) * distFromPivot;
+        // True world point velocity: vPoint = vLinear + cross(omega, r)
+        const vpx = c.velX - omegaZ * ry;
+        const vpy = c.velY + omegaZ * rx - omegaX * rz;
+        const vpz = c.velZ + omegaX * ry;
+        const speed = Math.hypot(vpx, vpy, vpz);
 
-        if (speed >= COLLAPSE.minImpactSpeed && c.impactEnergy > 0) {
-          for (let bIdx = 0; bIdx < buildings.length; bIdx += 1) {
+        if (
+          speed > COLLAPSE.minImpactSpeed &&
+          c.impactEnergy > 0 &&
+          c.generation < MAX_CASCADE_GENERATION &&
+          carvedThisStep < COLLAPSE.maxCarvedCellsPerStep
+        ) {
+          for (let bIdx = 0; bIdx < activeBuildingCount; bIdx += 1) {
             const b = buildings[bIdx];
             if (b.id === c.sourceBuildingId && c.ageSec < COLLAPSE.selfCollisionGraceSec) {
               continue;
@@ -506,23 +541,24 @@ export class CollapseSim {
               const gy = b.worldToLocalY(wy);
               const gz = b.worldToLocalZ(wz);
               if (b.inBounds(gx, gy, gz) && b.material[b.cellIndex(gx, gy, gz)] !== 0) {
-                const dmg = Math.min(
-                  c.impactEnergy,
-                  Math.max(10, Math.round(speed * 2.2 * Math.pow(COLLAPSE.impactDamageDecay, c.generation))),
+                const decay = Math.pow(COLLAPSE.impactDamageDecay, c.generation);
+                const dmg = Math.max(
+                  12,
+                  Math.round(Math.max(COLLAPSE.kineticCrushBaseDamage, speed * 3.8) * decay),
                 );
                 const res = b.applyRadialDamage(wx, wy, wz, COLLAPSE.carveRadius, dmg, 5);
                 if (res.destroyedCount > 0) {
-                  c.impactEnergy = Math.max(0, c.impactEnergy - res.destroyedCount * 0.6);
+                  carvedThisStep += res.destroyedCount;
+                  c.impactEnergy = Math.max(0, c.impactEnergy - res.destroyedCount * 0.45);
                   cb.onBuildingImpacted(b, res.scoreGained * 2, c.generation);
-                  // Release Stage A hinge on heavy impact so chunks never wedge against Tower B
                   if (c.hasPivot && res.destroyedCount >= COLLAPSE.heavyImpactReleaseCells) {
                     this.releaseHinge(c);
                   }
-                  // Chip off contacting outer cells of this chunk & apply horizontal/angular drag only
                   this.chipChunkNearPoint(c, wx, wy, wz, COLLAPSE.contactChipRadius);
                   c.angVel *= COLLAPSE.contactDragFactor;
                   c.velX *= COLLAPSE.contactDragFactor;
                   c.velZ *= COLLAPSE.contactDragFactor;
+                  if (carvedThisStep >= COLLAPSE.maxCarvedCellsPerStep) break;
                 }
               }
             }

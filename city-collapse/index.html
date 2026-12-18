@@ -6,18 +6,23 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>City Collapse — Phase 1</title>
+    <title>City Collapse — Phase 2</title>
   </head>
   <body>
     <div id="app">
       <canvas id="game-canvas" aria-label="City Collapse game canvas"></canvas>
 
       <div id="crosshair" aria-hidden="true"></div>
+      <div id="wipe-overlay" class="wipe-overlay hidden" aria-hidden="true"></div>
 
-      <aside id="hud" aria-label="Phase 1 HUD">
+      <aside id="hud" aria-label="Phase 2 HUD">
         <div class="hud-pill">
           <span class="hud-label">Tool</span>
-          <strong id="tool-name">Sledgehammer (Tier 4)</strong>
+          <strong id="tool-name">Sledgehammer (Tier 3)</strong>
+        </div>
+        <div class="hud-pill">
+          <span class="hud-label">Seed</span>
+          <strong id="seed-value">1</strong>
         </div>
         <div class="hud-pill">
           <span class="hud-label">Cells</span>
@@ -37,11 +42,11 @@
 
       <section id="lock-overlay" class="overlay" aria-label="Click to play">
         <div class="overlay-card">
-          <h1>City Collapse — Phase 1</h1>
+          <h1>City Collapse — Phase 2</h1>
           <p class="overlay-sub">
             Click to lock mouse · <strong>WASD</strong> move · <strong>Left Click</strong> smash/fire ·
             <strong>1 / 2</strong> or <strong>Wheel</strong> switch Sledgehammer / RPG ·
-            <strong>R</strong> reset · <strong>Esc</strong> pause
+            <strong>R</strong> retry city · <strong>N</strong> new seed · <strong>Esc</strong> pause
           </p>
           <button id="resume-btn" class="btn-primary" type="button">Click to Play</button>
         </div>

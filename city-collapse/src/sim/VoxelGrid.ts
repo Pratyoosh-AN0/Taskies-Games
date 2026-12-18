@@ -1,5 +1,5 @@
 import { MATERIALS, MaterialId } from '../data/materials';
-import { getSphereOffsets } from '../data/physics';
+import { getSphereOffsets, SOLVER } from '../data/physics';
 
 export interface DamageResult {
   destroyedCount: number;
@@ -10,37 +10,38 @@ export interface DamageResult {
 
 export class VoxelGrid {
   readonly id: number;
-  readonly name: string;
-  readonly ox: number;
-  readonly oy: number;
-  readonly oz: number;
-  readonly nx: number;
-  readonly ny: number;
-  readonly nz: number;
-  readonly strideY: number;
-  readonly totalCells: number;
+  name: string;
+  ox = 0;
+  oy = 0;
+  oz = 0;
+  nx = 0;
+  ny = 0;
+  nz = 0;
+  strideY = 0;
+  totalCells = 0;
 
-  readonly minX: number;
-  readonly minY: number;
-  readonly minZ: number;
-  readonly maxX: number;
-  readonly maxY: number;
-  readonly maxZ: number;
+  minX = 0;
+  minY = 0;
+  minZ = 0;
+  maxX = 0;
+  maxY = 0;
+  maxZ = 0;
 
-  readonly material: Uint8Array;
-  readonly hp: Int16Array;
-  readonly exposed: Uint8Array;
-  readonly origSliceLb: Int32Array;
+  readonly material = new Uint8Array(SOLVER.maxCellsPerBuilding);
+  readonly hp = new Int16Array(SOLVER.maxCellsPerBuilding);
+  readonly exposed = new Uint8Array(SOLVER.maxCellsPerBuilding);
+  readonly origSliceLb = new Int32Array(64);
 
   // Preallocated incremental render-delta buffers
-  readonly removedIndices: Int32Array;
+  readonly removedIndices = new Int32Array(SOLVER.maxCellsPerBuilding);
   removedCount = 0;
-  readonly addedExposedIndices: Int32Array;
+  readonly addedExposedIndices = new Int32Array(SOLVER.maxCellsPerBuilding);
   addedExposedCount = 0;
 
   solidCount = 0;
   exposedCount = 0;
   destroyedCount = 0;
+  loadBearingDestroyedCount = 0;
   dirtyStructure = false;
   toppled = false;
   pendingGeneration = 0;
@@ -57,6 +58,19 @@ export class VoxelGrid {
   ) {
     this.id = id;
     this.name = name;
+    this.reconfigure(name, ox, oy, oz, nx, ny, nz);
+  }
+
+  reconfigure(
+    name: string,
+    ox: number,
+    oy: number,
+    oz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+  ): void {
+    this.name = name;
     this.ox = ox;
     this.oy = oy;
     this.oz = oz;
@@ -72,13 +86,6 @@ export class VoxelGrid {
     this.maxX = ox + nx;
     this.maxY = oy + ny;
     this.maxZ = oz + nz;
-
-    this.material = new Uint8Array(this.totalCells);
-    this.hp = new Int16Array(this.totalCells);
-    this.exposed = new Uint8Array(this.totalCells);
-    this.origSliceLb = new Int32Array(ny);
-    this.removedIndices = new Int32Array(this.totalCells);
-    this.addedExposedIndices = new Int32Array(this.totalCells);
   }
 
   cellIndex(x: number, y: number, z: number): number {
@@ -102,13 +109,14 @@ export class VoxelGrid {
   }
 
   populate(fillFn: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => MaterialId): void {
-    this.material.fill(MaterialId.AIR);
-    this.hp.fill(0);
-    this.exposed.fill(0);
-    this.origSliceLb.fill(0);
+    this.material.fill(MaterialId.AIR, 0, this.totalCells);
+    this.hp.fill(0, 0, this.totalCells);
+    this.exposed.fill(0, 0, this.totalCells);
+    this.origSliceLb.fill(0, 0, this.ny);
     this.solidCount = 0;
     this.exposedCount = 0;
     this.destroyedCount = 0;
+    this.loadBearingDestroyedCount = 0;
     this.removedCount = 0;
     this.addedExposedCount = 0;
     this.dirtyStructure = false;
@@ -137,7 +145,7 @@ export class VoxelGrid {
   }
 
   recomputeAllExposed(): void {
-    this.exposed.fill(0);
+    this.exposed.fill(0, 0, this.totalCells);
     this.exposedCount = 0;
     for (let y = 0; y < this.ny; y += 1) {
       for (let z = 0; z < this.nz; z += 1) {
@@ -194,6 +202,7 @@ export class VoxelGrid {
     }
 
     if (MATERIALS[mat].loadBearing) {
+      this.loadBearingDestroyedCount += 1;
       this.dirtyStructure = true;
     }
 
