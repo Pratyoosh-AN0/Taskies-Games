@@ -122,4 +122,46 @@ test.describe('Phase 6 Block Buster Visuals, Viewmodel, Ragdolls & Mobile Shell'
     expect(playingDiag.calls).toBeLessThanOrEqual(25);
     expect(errors).toEqual([]);
   });
+
+  test('Pixel 8a cold-boot in portrait (412x915) does not crash, shows rotate overlay on top, and lets user play in portrait or landscape', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile-landscape', 'Pixel 8a portrait cold-boot runs on mobile-landscape project');
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    });
+
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.goto('/?seed=7&mobile=1');
+    await page.waitForFunction(() => Boolean(window.__CITY_DIAGNOSTICS__));
+
+    await expect(page.locator('#rotate-overlay')).toBeVisible();
+    const zCheck = await page.evaluate(() => {
+      const rotZ = Number(getComputedStyle(document.getElementById('rotate-overlay')!).zIndex);
+      const lockZ = Number(getComputedStyle(document.getElementById('lock-overlay')!).zIndex);
+      return { rotZ, lockZ };
+    });
+    expect(zCheck.rotZ).toBeGreaterThan(zCheck.lockZ);
+    const rotDiag = await page.evaluate(() => window.__CITY_DIAGNOSTICS__!);
+    expect(rotDiag.portraitPaused).toBe(true);
+
+    // Continue in portrait -> #lock-overlay visible -> tap Play -> active gameplay
+    await page.locator('#portrait-continue-btn').click();
+    await expect(page.locator('#rotate-overlay')).toBeHidden();
+    await expect(page.locator('#lock-overlay')).toBeVisible();
+    await page.locator('#resume-btn').click();
+    await expect(page.locator('#lock-overlay')).toBeHidden();
+    const portraitPlayDiag = await page.evaluate(() => window.__CITY_DIAGNOSTICS__!);
+    expect(portraitPlayDiag.paused).toBe(false);
+    expect(portraitPlayDiag.portraitPaused).toBe(false);
+
+    // Rotate back to Pixel 8a landscape -> still healthy within <= 25 draw calls
+    await page.setViewportSize({ width: 915, height: 412 });
+    await page.waitForTimeout(100);
+    const landDiag = await page.evaluate(() => window.__CITY_DIAGNOSTICS__!);
+    expect(landDiag.calls).toBeLessThanOrEqual(25);
+    expect(errors).toEqual([]);
+  });
 });

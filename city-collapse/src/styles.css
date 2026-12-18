@@ -304,6 +304,10 @@ body {
     max(12px, env(safe-area-inset-bottom, 12px)) max(16px, env(safe-area-inset-left, 16px));
 }
 
+#rotate-overlay {
+  z-index: 35;
+}
+
 .overlay-card {
   background: #ffffff;
   color: #16222c;
@@ -489,6 +493,12 @@ body {
 @media (pointer: coarse) {
   .kbd-hint {
     display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .overlay-two-col {
+    grid-template-columns: 1fr;
   }
 }
 

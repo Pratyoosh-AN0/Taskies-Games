@@ -64,6 +64,10 @@
           <span class="hud-label">Audio</span>
           <strong id="mute-label">ON</strong>
         </button>
+        <button id="pause-btn" class="hud-pill hud-btn hud-icon-btn" type="button" data-ui-control="true" aria-label="Open menu">
+          <span class="hud-label">Menu</span>
+          <strong>☰</strong>
+        </button>
       </aside>
 
       <div id="cue-banner" class="cue-banner hidden" aria-live="polite"></div>
@@ -83,7 +87,8 @@
       <section id="rotate-overlay" class="overlay hidden" aria-label="Rotate device to landscape">
         <div class="overlay-card">
           <h1>Rotate to Landscape</h1>
-          <p class="overlay-sub">Block Buster plays in landscape mode. Rotate your phone sideways to continue.</p>
+          <p class="overlay-sub">Block Buster plays best in landscape mode. Rotate your phone sideways, or continue in portrait.</p>
+          <button id="portrait-continue-btn" class="btn-secondary" type="button" data-ui-control="true">Play in Portrait</button>
         </div>
       </section>
 

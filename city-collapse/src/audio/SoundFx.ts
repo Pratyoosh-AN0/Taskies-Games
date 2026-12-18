@@ -12,33 +12,37 @@ export class SoundFx {
 
   unlock(): void {
     if (this.muted) return;
-    if (!this.ctx) {
-      const Ctor =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctor) return;
-      this.ctx = new Ctor();
-      const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.setValueAtTime(-14, this.ctx.currentTime);
-      comp.knee.setValueAtTime(18, this.ctx.currentTime);
-      comp.ratio.setValueAtTime(8, this.ctx.currentTime);
-      comp.attack.setValueAtTime(0.003, this.ctx.currentTime);
-      comp.release.setValueAtTime(0.15, this.ctx.currentTime);
-      comp.connect(this.ctx.destination);
-      this.masterBus = comp;
+    try {
+      if (!this.ctx) {
+        const Ctor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!Ctor) return;
+        this.ctx = new Ctor();
+        const comp = this.ctx.createDynamicsCompressor();
+        comp.threshold.setValueAtTime(-14, this.ctx.currentTime);
+        comp.knee.setValueAtTime(18, this.ctx.currentTime);
+        comp.ratio.setValueAtTime(8, this.ctx.currentTime);
+        comp.attack.setValueAtTime(0.003, this.ctx.currentTime);
+        comp.release.setValueAtTime(0.15, this.ctx.currentTime);
+        comp.connect(this.ctx.destination);
+        this.masterBus = comp;
 
-      // Pre-bake 1.0s white-noise buffer once (zero per-cue allocations)
-      const len = Math.floor(this.ctx.sampleRate * 1.0);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i += 1) {
-        data[i] = Math.random() * 2 - 1;
+        // Pre-bake 1.0s white-noise buffer once (zero per-cue allocations)
+        const len = Math.floor(this.ctx.sampleRate * 1.0);
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i += 1) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        this.noiseBuffer = buf;
       }
-      this.noiseBuffer = buf;
-    }
-    const state = this.ctx.state as string;
-    if (state === 'suspended' || state === 'interrupted') {
-      void this.ctx.resume().catch(() => {});
+      const state = this.ctx.state as string;
+      if (state === 'suspended' || state === 'interrupted') {
+        void this.ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore restricted mobile webviews
     }
   }
 

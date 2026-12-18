@@ -121,11 +121,13 @@ export class Game {
   private readonly chunksCountEl: HTMLElement;
   private readonly topplesCountEl: HTMLElement;
   private readonly muteBtnEl: HTMLButtonElement;
+  private readonly pauseBtnEl: HTMLButtonElement;
   private readonly muteLabelEl: HTMLElement;
   private readonly cueBannerEl: HTMLElement;
   private readonly chargeRingEl: HTMLElement;
   private readonly lockOverlayEl: HTMLElement;
   private readonly rotateOverlayEl: HTMLElement;
+  private readonly portraitContinueBtn: HTMLButtonElement;
   private readonly touchControlsEl: HTMLElement;
   private readonly wipeOverlayEl: HTMLElement;
   private readonly resumeBtn: HTMLButtonElement;
@@ -162,6 +164,7 @@ export class Game {
   private pointerLocked = false;
   private paused = true;
   private portraitPaused = false;
+  private allowPortrait = false;
   private resultsShown = false;
   private resultsOpenedAtMs = 0;
   private frameCount = 0;
@@ -239,11 +242,13 @@ export class Game {
     this.chunksCountEl = document.getElementById('chunks-count')!;
     this.topplesCountEl = document.getElementById('topples-count')!;
     this.muteBtnEl = document.getElementById('mute-btn') as HTMLButtonElement;
+    this.pauseBtnEl = document.getElementById('pause-btn') as HTMLButtonElement;
     this.muteLabelEl = document.getElementById('mute-label')!;
     this.cueBannerEl = document.getElementById('cue-banner')!;
     this.chargeRingEl = document.getElementById('charge-ring')!;
     this.lockOverlayEl = document.getElementById('lock-overlay')!;
     this.rotateOverlayEl = document.getElementById('rotate-overlay')!;
+    this.portraitContinueBtn = document.getElementById('portrait-continue-btn') as HTMLButtonElement;
     this.touchControlsEl = document.getElementById('touch-controls')!;
     this.wipeOverlayEl = document.getElementById('wipe-overlay')!;
     this.resumeBtn = document.getElementById('resume-btn') as HTMLButtonElement;
@@ -300,18 +305,18 @@ export class Game {
       },
     });
 
+    this.loop = new FixedLoop(
+      (dt) => this.fixedStep(dt),
+      () => this.renderFrame(),
+      { fixedHz: SOLVER.fixedHz },
+    );
+
     this.orientationGate = new OrientationGate({
       onPortraitChange: (isPortrait) => {
         this.handleOrientationChange(isPortrait);
       },
     });
     this.handleOrientationChange(this.orientationGate.isPortrait());
-
-    this.loop = new FixedLoop(
-      (dt) => this.fixedStep(dt),
-      () => this.renderFrame(),
-      { fixedHz: SOLVER.fixedHz },
-    );
 
     this.bindEvents();
     this.syncSettingsUi();
@@ -346,8 +351,10 @@ export class Game {
     window.removeEventListener('touchstart', this.onFirstGesture);
     window.removeEventListener('mousemove', this.onMouseMove);
     this.resumeBtn.removeEventListener('click', this.onResumeClick);
+    this.portraitContinueBtn.removeEventListener('click', this.onPortraitContinueClick);
     this.toolPillEl.removeEventListener('click', this.onToolPillClick);
     this.muteBtnEl.removeEventListener('click', this.onMuteClick);
+    this.pauseBtnEl.removeEventListener('click', this.onPauseClick);
     this.overlayMuteBtn.removeEventListener('click', this.onMuteClick);
     this.retryBtn.removeEventListener('click', this.onRetryClick);
     this.newCityBtn.removeEventListener('click', this.onNewCityClick);
@@ -364,7 +371,7 @@ export class Game {
   }
 
   private handleOrientationChange(isPortrait: boolean): void {
-    const gateActive = this.mobileProfile && isPortrait;
+    const gateActive = this.mobileProfile && isPortrait && !this.allowPortrait;
     this.portraitPaused = gateActive;
     this.rotateOverlayEl.classList.toggle('hidden', !gateActive);
     if (gateActive) {
@@ -381,7 +388,7 @@ export class Game {
   private resetTimeEffects(): void {
     this.hitStopTimer = 0;
     this.slowMoTimer = 0;
-    this.loop.setTimeScale(1);
+    this.loop?.setTimeScale(1);
     this.view.setFovPunch(0);
   }
 
@@ -877,8 +884,10 @@ export class Game {
     window.addEventListener('touchstart', this.onFirstGesture, { passive: true });
     window.addEventListener('mousemove', this.onMouseMove);
     this.resumeBtn.addEventListener('click', this.onResumeClick);
+    this.portraitContinueBtn.addEventListener('click', this.onPortraitContinueClick);
     this.toolPillEl.addEventListener('click', this.onToolPillClick);
     this.muteBtnEl.addEventListener('click', this.onMuteClick);
+    this.pauseBtnEl.addEventListener('click', this.onPauseClick);
     this.overlayMuteBtn.addEventListener('click', this.onMuteClick);
     this.retryBtn.addEventListener('click', this.onRetryClick);
     this.newCityBtn.addEventListener('click', this.onNewCityClick);
@@ -902,6 +911,18 @@ export class Game {
 
   private readonly onResumeClick = (): void => {
     this.requestPlayStart();
+  };
+
+  private readonly onPortraitContinueClick = (): void => {
+    this.sfx.unlock();
+    this.allowPortrait = true;
+    this.handleOrientationChange(this.orientationGate.isPortrait());
+    this.fitViewport(true);
+  };
+
+  private readonly onPauseClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.pauseGame(true);
   };
 
   private readonly onToolPillClick = (e: MouseEvent): void => {

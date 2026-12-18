@@ -102,7 +102,7 @@ export class TouchControls {
   private readonly onSurfaceDown = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse') return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('[data-ui-control="true"]')) return;
+    if (target?.closest('[data-ui-control="true"], .overlay')) return;
 
     const halfW = window.innerWidth * 0.5;
     if (e.clientX < halfW && this.stickPointerId === null) {
