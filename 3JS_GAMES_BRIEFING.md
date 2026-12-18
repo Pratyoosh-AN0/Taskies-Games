@@ -4,13 +4,13 @@ For any model or agent picking this project up. Read the whole file before actin
 
 ## 1. The task
 
-The developer is an intern at BHAI AI. The assignment: produce **singleplayer, addictive browser games in Three.js** for the games section of **taskies.tech/games**. Every game must be playable on phones.
+The developer is an intern at BHAI AI. The assignment: produce **singleplayer, addictive browser games in Three.js** for the games section of **taskies.tech/games**. Every game must be playable on phones and on Windows.
 
 ## 2. Hard requirements
 
 - Three.js for rendering, in every game.
-- Singleplayer only. Short runs (30 to 90 seconds), instant restart, "one more try" feel.
-- Works on phones: touch controls, full screen, small download.
+- Singleplayer only. Short runs, instant restart, "one more try" feel.
+- Works on phones and on Windows: touch and mouse controls, full screen, small download.
 - Target: **5 games**. One is already published and the tower defense game is already built. The other three are specced below. The developer stated the deadline as 16 December 2026.
 - **Zero spend.** No paid plans or tools.
 
@@ -18,7 +18,7 @@ The developer is an intern at BHAI AI. The assignment: produce **singleplayer, a
 
 - Taskies is a product of tiny AI companions, **Josh and Hope**, that live on a PC taskbar. Brand colour `#2fae7a`.
 - The games page describes browser games shown one at a time, full screen.
-- Not known: how the games page loads a game (iframe or route), and what Josh and Hope look like. The platformer uses a placeholder blob character until their model exists.
+- Not known: how the games page loads a game (iframe or route), and what Josh and Hope look like.
 
 ## 4. Game roster and status
 
@@ -26,17 +26,17 @@ The developer is an intern at BHAI AI. The assignment: produce **singleplayer, a
 |---|---|---|---|---|
 | 1 | Already published | none here | n/a | Live |
 | 2 | Tabletop Siege (tower defense) | none, already built | `tabletop-siege` | Built |
-| 3 | Desktop Dash (platformer) | Part A | `desktop-dash` | Spec done. Build status unknown: ask the developer |
+| 3 | Jelly Drop (physics merge game) | Part A | `jelly-drop` | Spec done. Not started. Replaces the platformer, which did not work out |
 | 4 | Desk Golf (mini golf) | Part B | `desk-golf` | Spec done. Not started |
 | 5 | Cursor Clash (six-way rock paper scissors chase) | Part C | `cursor-clash` | Spec done. Not started |
 
 ## 5. What makes a game addictive here
 
 - Understood in 3 seconds. One input where possible.
-- Runs of 30 to 90 seconds. Restart in under a second, with no menu.
-- Deaths feel like the player's own mistake.
-- A visible personal best, and a "this close to your best" marker.
-- Optional daily seed so everyone gets the same run, plus small daily goals.
+- Short rounds, and restart in under a second with no menu.
+- Failures feel like the player's own mistake.
+- A visible personal best, and a "this close" marker.
+- Optional daily seed so everyone gets the same game, plus small daily goals.
 - Juice: squash and stretch, particles, screen shake only for big moments, sounds that rise in pitch with combos.
 - Cheap unlockables such as colours or trails.
 
@@ -44,143 +44,154 @@ The developer is an intern at BHAI AI. The assignment: produce **singleplayer, a
 
 - Menu, play, game over state machine.
 - Fixed-timestep updates with frame-rate-independent movement, and interpolated rendering.
-- Touch and keyboard input.
+- Touch, mouse and keyboard input.
 - Saved best score (browser storage, wrapped in try/catch).
 - Audio that starts after the first tap, with a mute button.
 - Object pooling and InstancedMesh for repeated objects.
-- Pause when the tab is hidden or the phone rotates.
+- Pause when the tab is hidden or the device rotates.
 
-The phone rules in Part A, "Platform rules", apply to every game on the site.
+## 7. Platform rules (every game on the site)
 
-## 7. Tools and constraints (as of 16 December 2026)
+- Three.js for rendering, with TypeScript and Vite. Pin exact versions.
+- Runs full screen, one game at a time, with no scrolling or zooming.
+- Layout uses `100dvh` and safe-area insets, with `viewport-fit=cover`.
+- Block double-tap zoom, pinch, text selection and the long-press menu on the canvas.
+- Each game declares its orientation. If it needs landscape, show a "rotate your phone" screen in portrait and pause the game.
+- Works in Chrome and Edge on Windows, and in Chrome and Safari on phones.
+- Pause when the tab is hidden. Audio starts only after the first tap, with a mute button.
+- Initial download under 3 MB, with a loading bar. Many players are on slow mobile data.
+- 60 fps on a mid-range Android phone. Cap pixel ratio at 2 and lower it if the frame rate drops.
+- Build as a standalone page that also works inside an iframe. Open question: how does the games page load a game? Check before the phone and Windows shell phase.
+
+## 8. Tools and constraints (as of 17 December 2026)
 
 - **Antigravity** (Google's agentic IDE) is the main builder. In its Orchestrator mode, Gemini 4 Neon plans and reviews and Gemini 4 Hydrogen writes the code. Use one agent, not swarm mode, because swarm uses more quota.
-- The developer's weekly Antigravity quota refreshes Thursday 17 December at 12:00.
 - Helpful third-party skills (review before installing): `majidmanzarpour/threejs-game-skills` on GitHub, which supports Antigravity.
-- Libraries and assets: three, vite, typescript, GSAP, Howler, lil-gui. Kenney's CC0 model and audio packs are free for commercial use.
+- Libraries and assets: three, vite, typescript, GSAP, Howler, lil-gui, and planck.js for 2D physics. Kenney's CC0 model and audio packs are free for commercial use.
 - Dev machine: HP Victus laptop, Ryzen 7 8845HS, RTX 4060 8GB, 16GB RAM. Browser testing of 3D games and local models compete for VRAM.
 
-## 8. Rules for any model working on this project
+## 9. Rules for any model working on this project
 
 1. Read the relevant spec fully. Work **one phase at a time**, run it, check every acceptance item, report, and stop. Do not start the next phase until told.
-2. Put numbers (physics, balance, levels, chunks) in data files, never inside game logic.
+2. Put numbers (physics, balance, levels) in data files, never inside game logic.
 3. Add nothing the spec doesn't list. Put ideas in `IDEAS.md`.
 4. Borrow mechanics, never names, art, levels or logos. No real operating-system logos or screenshots.
-5. Test on a real phone or phone emulation before calling a phase done.
-6. When writing a new game spec, copy the structure of the Parts below: how to work, look, rules, numbers, feel, performance, phases with acceptance checks.
-7. Ask before widening scope.
+5. Test on a real phone or phone emulation, and in a Windows browser, before calling a phase done.
+6. If a phase isn't fun with plain shapes, stop and report before adding art or features.
+7. When writing a new game spec, copy the structure of the Parts below: how to work, look, rules, numbers, feel, performance, phases with acceptance checks.
+8. Ask before widening scope.
 
-## 9. Open questions for the developer
+## 10. Open questions for the developer
 
 - Which game is already published, and how is it embedded on the games page? That answers the integration question for the rest.
-- Current build status of the platformer.
+- Does "Windows" mean a browser on Windows, or inside the Taskies Windows app (a web view)? The specs assume both must work.
 - What do Josh and Hope look like, and can their models be used?
 
 ---
 
-# Part A: Platformer spec (Desktop Dash)
+# Part A: Physics merge game spec (Jelly Drop)
 
 
-A singleplayer 3D side-scrolling platformer in Three.js for the Taskies games page. A little companion runs across a messy computer desktop, hops over windows, dodges error pop-ups and collects checkmarks. One thumb, one button, phone first.
+A singleplayer physics merge game in Three.js. Drop jelly blobs into a glass jar. Two blobs of the same size that touch merge into the next size up. Set off chain reactions, and don't let the jar overflow. It plays the same on phones and on Windows.
 
 ### How to work (read first)
 
 - The planner plans and reviews. The executor implements one phase at a time.
-- Finish a phase, run it on a phone (or phone emulation), check every acceptance item, then stop and report. Do not start the next phase until told.
-- Keep physics numbers, chunks and difficulty curves in data files, never inside game logic.
+- Finish a phase, run it, check every acceptance item, then stop and report. Do not start the next phase until told.
+- This is a small game: the playable core (phase 1) should be quick to reach. If phase 1 is not fun with plain coloured circles, stop and report before adding anything.
+- Keep every number (sizes, gravity, weights, scoring, timings) in data files, never inside game logic.
 - Do not add features that are not in this file. List ideas in `IDEAS.md`.
 
-### Platform rules (every game on the site)
+### Phone and Windows rules
 
-- Three.js only for rendering. TypeScript and Vite. Pin exact versions.
-- Runs full screen, one game at a time, with no scrolling or zooming.
-- Layout uses `100dvh` and safe-area insets, with `viewport-fit=cover`.
-- Block double-tap zoom, pinch, text selection and the long-press menu on the canvas.
-- Landscape is the main layout. In portrait, show a "rotate your phone" screen and pause the game.
-- Pause automatically when the tab is hidden or the phone is rotated.
-- Audio starts only after the first tap. Include a mute button.
-- Initial download under 3 MB, with a loading bar. Many players are on slow mobile data.
-- Build as a standalone page that also works inside an iframe. Open question: how does the games page load a game? Check before phase 4.
+- Rendering in Three.js with TypeScript and Vite. Pin exact versions.
+- Physics: a 2D rigid-body engine, with planck.js (a Box2D port) preferred for stable stacking of circles. Blobs live in the x–y plane; Three.js draws them in 3D.
+- Keep the initial download under 3 MB, with a loading bar.
+- Must run in Chrome and Edge on Windows, in Chrome and Safari on phones, and inside an embedded web view. Do not use any browser feature without a fallback.
+- Layout: a portrait play area with a fixed aspect ratio. On a phone it fills the screen. On a wide window it sits centred, with a side panel showing score, best score and the next blob.
+- Input: Pointer Events for mouse, touch and pen, plus keyboard (arrow keys or A and D to move, Space to drop).
+- Full screen with no scrolling or zooming. Use `100dvh` and safe-area insets. Block the long-press menu and double-tap zoom on the canvas.
+- Pause automatically when the tab is hidden. Audio starts after the first tap. Include a mute button.
+- 60 fps on a mid-range Android phone and on a laptop with integrated graphics. Use a fixed timestep so 120 and 144 Hz screens behave the same.
+- Cap pixel ratio at 2, and lower it automatically if the frame rate drops.
 
-### Controls
+### Rules
 
-- Tap anywhere: jump. Hold: jump higher. Tap in the air: one double jump.
-- No other buttons in play. Pause is a small icon in the top corner.
-- Keyboard (Space or Up arrow) and mouse click work too, for desktop.
-- Forgiveness: coyote time 0.1 s, jump buffer 0.12 s, hazard hitboxes 20% smaller than their visuals.
+- Jar: 6 units wide, 8 units tall. A danger line sits 7 units up.
+- Ten sizes. Radius is `0.2 × 1.22^level` for level 0 to 9 (about 0.20 up to 1.20). Compute this in the data file.
+- The player holds one blob at the top of the jar and sees the next one. Only the four smallest sizes are dropped, weighted 40%, 30%, 18% and 12%.
+- Two blobs of the same level that stay in contact for 0.05 s merge into one blob of the next level at their midpoint. The new blob gets a small upward pop. Merges can chain.
+- Two level-9 blobs that touch vanish in a "supernova": a big score bonus, and nearby blobs are pushed away.
+- Score for a merge into level L is `10 × L²`. Merges within 1 second of each other form a chain: the multiplier goes 1, 1.5, 2, 2.5 and so on.
+- Game over: a blob that is nearly still (under 0.5 units/s) with its top above the danger line for 2 seconds. A newly dropped blob gets 1 second of grace. The line pulses red as the timer fills.
+- Once per run, a "Shake" button nudges the jar for 0.4 s to loosen a jam.
 
-### Look
-
-- Camera: perspective (FOV about 45), side-on with a slight angle, leading the player so they see far ahead.
-- World: a desktop seen as toy blocks. Windows are platforms, folders are stepping stones, taskbar segments are the floor, keyboard keys bounce.
-- Hazards: error pop-ups with sharp corners, a spinning loading circle, a swinging mouse cursor, and the recycle bin pit.
-- Collectible: a golden checkmark. Collect them for score and to unlock colours.
-- Palette: brand green `#2fae7a`, mint sky `#CFF1E4`, window white `#FFFFFF`, ink `#17332B`, error red `#E5484D`, check gold `#FFC83D`.
-- Font: a rounded sans such as Fredoka.
-- Do not use real operating-system logos, icons or screenshots.
-- Player: a rounded blob in brand green as a placeholder. Swap in Josh or Hope when their model exists. Keep the collider the same.
-
-### Physics (fixed 60 Hz step, independent of frame rate)
+### Physics (fixed 60 Hz step)
 
 | Setting | Value |
 |---|---|
-| Gravity | -38 units/s² |
-| Jump velocity | 13 |
-| Release early | cut upward speed to 40% |
-| Double jump velocity | 11 |
-| Run speed | 7, rising to 12 over 90 s |
-| Player collider | box 0.8 × 0.8 |
+| Gravity | -20 units/s² |
+| Density | 1 |
+| Friction | 0.25 |
+| Restitution (bounce) | 0.1 |
+| Linear damping | 0.05 |
+| Drop cooldown | 0.45 s |
 
-Render with interpolation so motion stays smooth on 60 and 120 Hz screens.
+Let resting bodies sleep, and make sure a contact wakes them so merges still happen. Render with interpolation.
 
-### Level generation
+### Controls
 
-- The level is endless, built from hand-made chunks (12 to 20 units wide) in a data file.
-- Each chunk has a difficulty from 1 to 5. Difficulty is chosen by distance run, with a seeded random generator.
-- Every chunk must be beatable at the current speed. The maximum gap is 75% of the distance the player travels while airborne. A validator checks all chunks at startup and in the dev build.
-- Always place a safe, easy chunk after a hard one.
-- Daily seed: everyone gets the same run order on the same day.
-- Chunk names and checkmark layouts should draw simple shapes (arcs, zigzags) that guide the jump timing.
+- Touch and mouse: press and drag moves the held blob sideways, release drops it. A mouse click also drops.
+- Keyboard: left and right to move, Space to drop.
+- The held blob cannot go through the jar walls.
+
+### Look
+
+- 3D look, 2D play: translucent glossy spheres in a glass jar, seen front-on with a slight perspective (field of view about 35°).
+- Each level has its own colour: pink `#FF6B8B`, coral `#FF8A5B`, amber `#FFC83D`, lime `#A6E05A`, mint `#5FD4A6`, sky `#5DB7FF`, blue `#6E7CFF`, violet `#A66BFF`, magenta `#E05AD6`, gold `#FFF3B0`.
+- Background: a soft gradient from `#17332B` to `#1F6F57`. The jar glass is white at 25% opacity.
+- Every blob has two eyes and a small mouth. Eyes blink every few seconds. Optionally use Josh and Hope's faces for the faces later.
+- Font: Fredoka for the score and menus.
+- Do not use real operating-system logos or screenshots.
+
+### Feel (this is the game)
+
+- Squash and stretch: a blob's shape wobbles with the speed of each impact, and recovers in about 0.3 s.
+- Merge: a scale pop to 1.3× settling back to 1, a burst of particles in the new colour, and a soft "bloop" whose pitch rises with the level.
+- A chain raises the pitch one step per merge.
+- Drop: a small dust puff and a thud that is lower for bigger blobs.
+- Supernova: slow motion at 0.4× for 0.6 s, a camera punch and confetti.
+- Screen shake only on supernova and game over.
+- Vibration on big merges, where the browser supports it, with an off switch.
 
 ### Why people come back
 
-- Restart takes under one second with no menu.
-- Show the best distance as a line the player can see in the world.
-- Ghost of the best run: a faint copy of the player replays the previous best. Record only jump timestamps.
-- Three daily goals, such as "collect 40 checkmarks" or "double jump 10 times".
-- Unlock colour skins with checkmarks. Skins change looks only.
-- Each death shows what killed you and the gap to your best.
-
-### Feel
-
-- Squash on landing, stretch on jump, and a little dust puff.
-- Checkmarks pop with a rising pitch for each one in a row.
-- Brief slow-motion on a near miss.
-- Haptics through the vibration API where the browser supports it. Provide an off switch.
-- Screen shake only on death.
+- The next-blob preview lets players plan.
+- Restart in one tap, with no menu.
+- Best score and the highest level ever reached are always visible.
+- Near miss: a quick slow-motion flash when a merge pulls a blob back under the danger line.
+- Daily seed: the same blob sequence for everyone on the same day, with its own best score.
+- Cosmetic colour sets unlocked by reaching high levels.
 
 ### Performance
 
-- 60 fps on a mid-range Android phone. Target 30 fps minimum on low-end devices.
-- Cap pixel ratio at 2, and lower it automatically if the frame rate drops.
-- Use InstancedMesh for repeated blocks, simple materials, and no real-time shadows (use a blob shadow under the player).
-- Pool and reuse chunks, particles and checkmarks. Create nothing new inside the game loop.
-- Dispose of geometry and textures that leave the screen.
+- 60 fps with 100 blobs on screen.
+- One InstancedMesh for bodies with per-instance colour and scale, and a second one for eyes.
+- No transmission or refraction materials. Fake the glass with opacity and a rim highlight.
+- Create nothing new inside the game loop. Pool particles and sounds.
 
 ### Phases
 
-1. **Feel** (cubes only): flat ground, jump, hold jump, double jump, a camera that follows.
-   Accept: someone enjoys just jumping around for a minute.
-2. **Chunks:** the chunk format, generator, validator, gaps and moving platforms, death and instant restart.
-   Accept: ten minutes of runs with no unbeatable section.
-3. **Content:** all hazards, checkmarks, difficulty curve, best-distance line, ghost, daily seed.
-   Accept: a new player can reach 300 units, and a good player reaches 1000 or more.
-4. **Phone shell:** full screen, portrait prompt, pause rules, touch and keyboard input, audio unlock, loading bar.
-   Accept: works on a real Android phone and an iPhone, and survives rotating and switching apps.
-5. **Art and juice:** colour palette, models, effects, sound, skins.
+1. **Core** (plain coloured circles): the jar, drop, merge, score, game over.
+   Accept: ten runs of two minutes or more feel good with ugly circles, a stack of 60 blobs settles with no jitter, and no blob tunnels through a wall.
+2. **Rules and balance:** drop weights, chain scoring, supernova, danger line timing, Shake, all numbers in data files.
+   Accept: a bot dropping at random positions lasts at least 30 drops on average, and a bot that always drops into the lowest spot lasts clearly longer.
+3. **Jelly look and feel:** blob models, faces, squash and stretch, particles, sound.
+   Accept: every merge has a pop, particles and a sound, and the frame rate stays at 60 on the target phone.
+4. **Phone and Windows shell:** the responsive layout, all input methods, pause, audio unlock, loading bar.
+   Accept: works on a real Android phone, an iPhone if available, and Chrome and Edge on Windows, including a 120 Hz or 144 Hz screen.
+5. **Retention:** daily seed, colour sets, saved stats, final polish.
    Accept: stays smooth on the phone from phase 4.
-6. **Balance and polish:** tuning panel, daily goals, a performance pass.
-   Accept: first-time players die within a minute but say "one more try".
 
 ---
 
@@ -193,7 +204,7 @@ A singleplayer 3D mini golf game on a tiny office desk. Drag back, release, sink
 - The planner plans and reviews. The executor implements one phase at a time.
 - Finish a phase, run it on a phone (or phone emulation), check every acceptance item, then stop and report. Do not start the next phase until told.
 - Keep physics numbers and every hole in data files, never inside game logic.
-- Follow the **Platform rules** in Part A. All of them apply here.
+- Follow the **Platform rules** in section 7. All of them apply here.
 - Do not add features that are not in this file. List ideas in `IDEAS.md`.
 
 ### Controls
@@ -284,7 +295,7 @@ Rock, Paper, Scissors, with Gun, Glue and Foil joining in. Dozens of toy pieces 
 - The planner plans and reviews. The executor implements one phase at a time.
 - Finish a phase, run it on a phone (or phone emulation), check every acceptance item, then stop and report. Do not start the next phase until told.
 - Keep the relation table, speeds, radii and unlock schedule in data files, never inside game logic.
-- Follow the **Platform rules** in Part A. All of them apply here.
+- Follow the **Platform rules** in section 7. All of them apply here.
 - Do not add features that are not in this file. List ideas in `IDEAS.md`.
 
 ### Who beats whom
@@ -302,7 +313,7 @@ Every piece beats two others, loses to two others, and ties with one.
 
 ### Simulation (fixed 60 Hz step)
 
-- Arena: 16 × 9 units with bouncing walls. Up to 120 pieces on screen.
+- Arena: 16 × 9 units with bouncing walls. Up to 120 pieces on screen. This is a landscape game: in portrait, show the rotate prompt and pause.
 - Each piece moves at about 2.2 units/s (±10%) and turns smoothly.
 - Each tick it looks for the nearest piece it beats within 3.5 units and moves toward it. Otherwise it wanders.
 - If something that beats it is within 2.5 units, it flees. Fleeing wins over chasing.

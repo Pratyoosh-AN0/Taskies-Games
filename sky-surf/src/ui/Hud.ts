@@ -1,0 +1,158 @@
+import type { SurfSnapshot } from '../sim/SurfSim';
+import type { StageSplitResult } from '../sim/SplitTracker';
+import type { CameraMode } from '../view/CameraRig';
+
+export interface HudCallbacks {
+  onRestart: () => void;
+  onToggleCamera: () => void;
+  onToggleMute: () => void;
+  onToggleGhost: () => void;
+  onJumpStage: (stage: number) => void;
+}
+
+function formatTime(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  const cs = Math.floor((seconds * 100) % 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+export class Hud {
+  private readonly speedEl = document.getElementById('hud-speed')!;
+  private readonly timerEl = document.getElementById('hud-timer')!;
+  private readonly stageEl = document.getElementById('hud-stage')!;
+  private readonly splitToastEl = document.getElementById('split-toast')!;
+  private readonly camBtn = document.getElementById('cam-btn') as HTMLButtonElement;
+  private readonly muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
+  private readonly ghostBtn = document.getElementById('ghost-btn') as HTMLButtonElement;
+  private readonly restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
+  private readonly stageBtns = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[data-stage-jump]'),
+  );
+
+  private lastSpeed = -1;
+  private lastStage = -1;
+  private lastFinished = false;
+  private lastPractice = false;
+  private lastTimerCs = -1;
+  private splitToastTimeout: number | null = null;
+
+  constructor(private readonly callbacks: HudCallbacks) {
+    this.restartBtn.addEventListener('click', this.onRestartClick);
+    this.camBtn.addEventListener('click', this.onCamClick);
+    this.muteBtn.addEventListener('click', this.onMuteClick);
+    this.ghostBtn.addEventListener('click', this.onGhostClick);
+    for (const btn of this.stageBtns) {
+      btn.addEventListener('click', this.onStageClick);
+    }
+  }
+
+  setCameraMode(mode: CameraMode): void {
+    this.camBtn.textContent = mode === 'first-person' ? '1P' : '3P';
+  }
+
+  setMuted(muted: boolean): void {
+    this.muteBtn.textContent = muted ? '🔇' : '🔊';
+    this.muteBtn.classList.toggle('hud-btn-off', muted);
+  }
+
+  setGhostVisible(visible: boolean): void {
+    this.ghostBtn.classList.toggle('hud-btn-off', !visible);
+  }
+
+  showSplitDelta(split: StageSplitResult): void {
+    if (this.splitToastTimeout !== null) {
+      window.clearTimeout(this.splitToastTimeout);
+    }
+    if (split.delta === null) {
+      this.splitToastEl.textContent = `S${split.stage} ${formatTime(split.time)}`;
+      this.splitToastEl.className = 'split-toast';
+    } else {
+      const sign = split.delta <= 0 ? '-' : '+';
+      this.splitToastEl.textContent = `S${split.stage} ${sign}${Math.abs(split.delta).toFixed(2)}s`;
+      this.splitToastEl.className = `split-toast ${split.delta <= 0 ? 'ahead' : 'behind'}`;
+    }
+    this.splitToastEl.classList.remove('hidden');
+    this.splitToastTimeout = window.setTimeout(() => {
+      this.splitToastEl.classList.add('hidden');
+    }, 2200);
+  }
+
+  update(snap: SurfSnapshot): void {
+    if (snap.speedUnits !== this.lastSpeed) {
+      this.lastSpeed = snap.speedUnits;
+      this.speedEl.textContent = String(snap.speedUnits);
+      this.speedEl.classList.toggle('fast', snap.speedUnits >= 500 && snap.speedUnits < 900);
+      this.speedEl.classList.toggle('hyper', snap.speedUnits >= 900);
+    }
+
+    const cs = Math.floor(snap.timerSeconds * 100);
+    if (cs !== this.lastTimerCs) {
+      this.lastTimerCs = cs;
+      this.timerEl.textContent = formatTime(snap.timerSeconds);
+    }
+
+    if (
+      snap.stage !== this.lastStage ||
+      snap.finished !== this.lastFinished ||
+      snap.practiceMode !== this.lastPractice
+    ) {
+      this.lastStage = snap.stage;
+      this.lastFinished = snap.finished;
+      this.lastPractice = snap.practiceMode;
+      if (snap.finished) {
+        this.stageEl.textContent = 'FINISH!';
+      } else if (snap.practiceMode) {
+        this.stageEl.textContent = `PRAC ${snap.stage}/${snap.totalStages}`;
+      } else {
+        this.stageEl.textContent = `STAGE ${snap.stage}/${snap.totalStages}`;
+      }
+      for (const btn of this.stageBtns) {
+        const s = Number(btn.dataset.stageJump);
+        btn.classList.toggle('active', s === snap.stage);
+      }
+    }
+  }
+
+  dispose(): void {
+    this.restartBtn.removeEventListener('click', this.onRestartClick);
+    this.camBtn.removeEventListener('click', this.onCamClick);
+    this.muteBtn.removeEventListener('click', this.onMuteClick);
+    this.ghostBtn.removeEventListener('click', this.onGhostClick);
+    for (const btn of this.stageBtns) {
+      btn.removeEventListener('click', this.onStageClick);
+    }
+    if (this.splitToastTimeout !== null) {
+      window.clearTimeout(this.splitToastTimeout);
+    }
+  }
+
+  private readonly onRestartClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    this.callbacks.onRestart();
+  };
+
+  private readonly onCamClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    this.callbacks.onToggleCamera();
+  };
+
+  private readonly onMuteClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    this.callbacks.onToggleMute();
+  };
+
+  private readonly onGhostClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    this.callbacks.onToggleGhost();
+  };
+
+  private readonly onStageClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLButtonElement;
+    const stage = Number(target.dataset.stageJump);
+    if (Number.isFinite(stage)) {
+      this.callbacks.onJumpStage(stage);
+    }
+  };
+}
