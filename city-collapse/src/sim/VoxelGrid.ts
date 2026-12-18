@@ -30,6 +30,10 @@ export class VoxelGrid {
   readonly material = new Uint8Array(SOLVER.maxCellsPerBuilding);
   readonly hp = new Int16Array(SOLVER.maxCellsPerBuilding);
   readonly exposed = new Uint8Array(SOLVER.maxCellsPerBuilding);
+  readonly heat = new Float32Array(SOLVER.maxCellsPerBuilding);
+  readonly fracDmg = new Float32Array(SOLVER.maxCellsPerBuilding);
+  readonly burningFlag = new Uint8Array(SOLVER.maxCellsPerBuilding);
+  readonly heatedFlag = new Uint8Array(SOLVER.maxCellsPerBuilding);
   readonly origSliceLb = new Int32Array(64);
 
   // Preallocated incremental render-delta buffers
@@ -86,6 +90,11 @@ export class VoxelGrid {
     this.maxX = ox + nx;
     this.maxY = oy + ny;
     this.maxZ = oz + nz;
+
+    this.heat.fill(0, 0, this.totalCells);
+    this.fracDmg.fill(0, 0, this.totalCells);
+    this.burningFlag.fill(0, 0, this.totalCells);
+    this.heatedFlag.fill(0, 0, this.totalCells);
   }
 
   cellIndex(x: number, y: number, z: number): number {
@@ -112,6 +121,10 @@ export class VoxelGrid {
     this.material.fill(MaterialId.AIR, 0, this.totalCells);
     this.hp.fill(0, 0, this.totalCells);
     this.exposed.fill(0, 0, this.totalCells);
+    this.heat.fill(0, 0, this.totalCells);
+    this.fracDmg.fill(0, 0, this.totalCells);
+    this.burningFlag.fill(0, 0, this.totalCells);
+    this.heatedFlag.fill(0, 0, this.totalCells);
     this.origSliceLb.fill(0, 0, this.ny);
     this.solidCount = 0;
     this.exposedCount = 0;
@@ -192,6 +205,10 @@ export class VoxelGrid {
     this.material[idx] = MaterialId.AIR;
     this.hp[idx] = 0;
     this.exposed[idx] = 0;
+    this.heat[idx] = 0;
+    this.fracDmg[idx] = 0;
+    this.burningFlag[idx] = 0;
+    this.heatedFlag[idx] = 0;
     this.solidCount -= 1;
     this.destroyedCount += 1;
 
@@ -290,6 +307,30 @@ export class VoxelGrid {
     }
 
     return { destroyedCount, loadBearingDestroyed, clinked, scoreGained };
+  }
+
+  applyHeatDamage(
+    idx: number,
+    dmg: number,
+  ): { destroyed: boolean; loadBearing: boolean; score: number } {
+    const mat = this.material[idx] as MaterialId;
+    if (mat === MaterialId.AIR || mat === MaterialId.STEEL || dmg <= 0) {
+      return { destroyed: false, loadBearing: false, score: 0 };
+    }
+    this.fracDmg[idx] += dmg;
+    const whole = Math.floor(this.fracDmg[idx]);
+    if (whole < 1) {
+      return { destroyed: false, loadBearing: false, score: 0 };
+    }
+    this.fracDmg[idx] -= whole;
+    this.hp[idx] -= whole;
+    if (this.hp[idx] <= 0) {
+      const spec = MATERIALS[mat];
+      this.destroyCellByIndex(idx);
+      this.dirtyStructure = true;
+      return { destroyed: true, loadBearing: spec.loadBearing, score: spec.score };
+    }
+    return { destroyed: false, loadBearing: false, score: 0 };
   }
 
   clearRenderDeltas(): void {

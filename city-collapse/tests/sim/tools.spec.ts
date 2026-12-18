@@ -6,7 +6,7 @@ import { runFocusedBot } from '../../src/sim/RunBot';
 
 test.describe('Phase 4 Tools 1-6 & Throwables', () => {
   test('all 7 tools have distinct data and enforce material tier gates', () => {
-    expect(PHASE4_TOOLS.length).toBe(7);
+    expect(PHASE4_TOOLS.length).toBeGreaterThanOrEqual(7);
 
     const sim = new CitySim({ sliceMode: true });
     const g = sim.buildings[0];

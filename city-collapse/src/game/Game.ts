@@ -5,7 +5,7 @@ import { SoundFx } from '../audio/SoundFx';
 import { REBUILD_BUDGET } from '../data/city';
 import { PALETTE, PLAYER, SOLVER } from '../data/physics';
 import { RUN, STARS, dailyDateKey, dailySeedFromDate } from '../data/run';
-import { PHASE4_TOOLS, getToolSpec, type ToolId } from '../data/tools';
+import { PHASE5_TOOLS, getToolSpec, type ToolId } from '../data/tools';
 import { CitySim, type SimEvent } from '../sim/CitySim';
 import { CityView } from '../view/CityView';
 
@@ -213,8 +213,9 @@ export class Game {
     window.removeEventListener('blur', this.onLifecyclePause);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
-    this.canvas.removeEventListener('mousedown', this.onMouseDown);
-    window.removeEventListener('mouseup', this.onMouseUp);
+    this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
+    window.removeEventListener('pointerup', this.onWindowPointerUp);
+    window.removeEventListener('pointercancel', this.onWindowPointerUp);
     window.removeEventListener('pointerdown', this.onFirstGesture);
     window.removeEventListener('touchstart', this.onFirstGesture);
     window.removeEventListener('mousemove', this.onMouseMove);
@@ -249,7 +250,7 @@ export class Game {
   private pauseGame(showOverlay = true): void {
     this.paused = true;
     this.sim.run.paused = true;
-    this.sim.player.cancelCharge();
+    this.sim.player.cancelActiveActions();
     this.keys.clear();
     if (showOverlay && !this.resultsShown) {
       this.lockOverlayEl.classList.remove('hidden');
@@ -306,7 +307,7 @@ export class Game {
   private openResultsScreen(): void {
     this.resultsShown = true;
     this.resultsOpenedAtMs = performance.now();
-    this.sim.player.cancelCharge();
+    this.sim.player.cancelActiveActions();
     this.keys.clear();
 
     try {
@@ -424,6 +425,10 @@ export class Game {
         this.sfx.playPop();
       } else if (ev.type === 'beep') {
         this.sfx.playBeep(ev.urgency);
+      } else if (ev.type === 'flame') {
+        this.sfx.playFlameTick();
+      } else if (ev.type === 'salvo') {
+        this.sfx.playSalvoLaunch();
       } else if (ev.type === 'topple') {
         this.view.triggerCameraShake(0.24, 0.42);
         this.sfx.playTimeBonus();
@@ -532,7 +537,7 @@ export class Game {
   }
 
   private cycleUnlockedTool(dir = 1): void {
-    const unlocked = PHASE4_TOOLS.filter((t) => this.sim.run.unlockedTools.has(t.id));
+    const unlocked = PHASE5_TOOLS.filter((t) => this.sim.run.unlockedTools.has(t.id));
     if (unlocked.length <= 1) return;
     const idx = unlocked.findIndex((t) => t.id === this.sim.player.toolId);
     const next = unlocked[(idx + dir + unlocked.length) % unlocked.length];
@@ -550,8 +555,9 @@ export class Game {
     window.addEventListener('blur', this.onLifecyclePause);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
-    this.canvas.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('mouseup', this.onMouseUp);
+    this.canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
+    window.addEventListener('pointerup', this.onWindowPointerUp);
+    window.addEventListener('pointercancel', this.onWindowPointerUp);
     window.addEventListener('pointerdown', this.onFirstGesture, { passive: true });
     window.addEventListener('touchstart', this.onFirstGesture, { passive: true });
     window.addEventListener('mousemove', this.onMouseMove);
@@ -631,16 +637,19 @@ export class Game {
     this.pauseGame(true);
   };
 
-  private readonly onMouseDown = (e: MouseEvent): void => {
-    if (e.button !== 0 || this.resultsShown) return;
+  private readonly onCanvasPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this.resultsShown) return;
     this.sfx.unlock();
-    if (!this.mobileProfile && !this.pointerLocked) {
+    if (!this.mobileProfile && e.pointerType === 'mouse' && !this.pointerLocked) {
       this.requestPlayStart();
       return;
     }
     if (!this.paused) {
       const spec = getToolSpec(this.sim.player.toolId);
-      if (spec.chargeMaxSec > 0) {
+      if (spec.isContinuous) {
+        this.sim.player.streamingFlame = true;
+      } else if (spec.chargeMaxSec > 0) {
         this.sim.player.beginCharge();
       } else {
         this.sfx.playSwing(spec.tier >= 3);
@@ -650,8 +659,12 @@ export class Game {
     }
   };
 
-  private readonly onMouseUp = (e: MouseEvent): void => {
-    if (e.button !== 0 || !this.sim.player.charging) return;
+  private readonly onWindowPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this.sim.player.streamingFlame) {
+      this.sim.player.streamingFlame = false;
+    }
+    if (!this.sim.player.charging) return;
     const chargeNorm = this.sim.player.releaseCharge();
     if (!this.paused && !this.resultsShown) {
       this.sfx.playSwing(true);
@@ -728,7 +741,17 @@ export class Game {
       return;
     }
     if (e.code === 'Digit7') {
+      this.sim.selectTool('flamethrower');
+      this.syncHud();
+      return;
+    }
+    if (e.code === 'Digit8') {
       this.sim.selectTool('rpg');
+      this.syncHud();
+      return;
+    }
+    if (e.code === 'Digit9') {
+      this.sim.selectTool('missile_launcher');
       this.syncHud();
       return;
     }
@@ -774,9 +797,11 @@ export class Game {
       rebuildMs: this.sim.lastRebuildMs,
       toolId: this.sim.player.toolId,
       toolName: getToolSpec(this.sim.player.toolId).name,
-      toolCount: PHASE4_TOOLS.length,
+      toolCount: PHASE5_TOOLS.length,
       unlockedTools: Array.from(this.sim.run.unlockedTools),
       activeThrowables: this.sim.throwables.activeCount,
+      activeBurningCells: this.sim.fire.activeBurningCount,
+      activeRockets: this.sim.player.activeRocketCount,
       sledgeCharge: this.sim.player.getChargeNorm(),
       timeLeftSec: Math.round(this.sim.run.timeLeftSec * 100) / 100,
       score: this.sim.run.score,
@@ -874,6 +899,11 @@ export class Game {
         this.syncHud();
         this.publishDiagnostics();
         return ok;
+      },
+      setFlameStreaming: (active: boolean) => {
+        this.sim.player.streamingFlame = active;
+        this.syncHud();
+        this.publishDiagnostics();
       },
       cutTowerBase: (bIdx: number, minX: number, maxX: number, maxY: number) => {
         const count = this.sim.cutBuildingBase(bIdx, minX, maxX, maxY);

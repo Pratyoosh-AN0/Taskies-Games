@@ -1,5 +1,5 @@
 import { SeededRng } from '@shell/headless';
-import { PHASE4_TOOLS, getToolSpec, type ToolId } from '../data/tools';
+import { PHASE5_TOOLS, getToolSpec, type ToolId } from '../data/tools';
 import type { CitySim } from './CitySim';
 import type { RunSummary } from './RunSim';
 
@@ -7,12 +7,14 @@ export interface BotRunResult {
   summary: RunSummary;
   unlockedSledgehammer: boolean;
   unlockedDynamite: boolean;
+  unlockedFlamethrower: boolean;
   unlockedRpg: boolean;
+  unlockedMissileLauncher: boolean;
   unlockTimes: Partial<Record<ToolId, number>>;
 }
 
 function recordUnlocks(sim: CitySim, unlockTimes: Partial<Record<ToolId, number>>): void {
-  for (const t of PHASE4_TOOLS) {
+  for (const t of PHASE5_TOOLS) {
     if (unlockTimes[t.id] === undefined && sim.run.unlockedTools.has(t.id)) {
       unlockTimes[t.id] = Math.round(sim.run.elapsedSec * 10) / 10;
     }
@@ -44,7 +46,9 @@ export function runWandererBot(sim: CitySim, seed = 42, maxSteps = 90 * 60): Bot
     summary: sim.run.getSummary(),
     unlockedSledgehammer: sim.run.unlockedTools.has('sledgehammer'),
     unlockedDynamite: sim.run.unlockedTools.has('dynamite'),
+    unlockedFlamethrower: sim.run.unlockedTools.has('flamethrower'),
     unlockedRpg: sim.run.unlockedTools.has('rpg'),
+    unlockedMissileLauncher: sim.run.unlockedTools.has('missile_launcher'),
     unlockTimes,
   };
 }
@@ -143,13 +147,15 @@ export function runFocusedBot(sim: CitySim, maxSteps = 90 * 60): BotRunResult {
     sim.player.yaw = Math.atan2(-dx, -dz);
     sim.player.pitch = Math.max(-0.85, Math.min(0.85, Math.atan2(dy, horiz)));
 
-    const desiredRange = spec.isProjectile ? 16 : spec.isThrowable ? 9 : 1.8;
+    const desiredRange = spec.isProjectile ? 16 : spec.isThrowable ? 9 : spec.isContinuous ? 6.5 : 1.8;
     const isStuck = stuckSteps > 18;
     const moveFwd = isStuck ? 0 : horiz > desiredRange ? 1 : 0;
     const moveRight = missStreak > 4 || isStuck ? 1 : 0;
     const jump = stuckSteps > 24 && stuckSteps % 25 === 0;
 
-    if (horiz <= spec.range + 2.5 || spec.isProjectile || (spec.isThrowable && horiz <= 18)) {
+    if (spec.isContinuous) {
+      sim.player.streamingFlame = horiz <= spec.range + 1.5;
+    } else if (horiz <= spec.range + 2.5 || spec.isProjectile || (spec.isThrowable && horiz <= 18)) {
       if (sim.player.canFire()) {
         const hit = sim.usePrimaryTool(spec.chargeMaxSec > 0 ? 0.5 : 0);
         missStreak = hit ? 0 : missStreak + 1;
@@ -164,7 +170,9 @@ export function runFocusedBot(sim: CitySim, maxSteps = 90 * 60): BotRunResult {
     summary: sim.run.getSummary(),
     unlockedSledgehammer: sim.run.unlockedTools.has('sledgehammer'),
     unlockedDynamite: sim.run.unlockedTools.has('dynamite'),
+    unlockedFlamethrower: sim.run.unlockedTools.has('flamethrower'),
     unlockedRpg: sim.run.unlockedTools.has('rpg'),
+    unlockedMissileLauncher: sim.run.unlockedTools.has('missile_launcher'),
     unlockTimes,
   };
 }

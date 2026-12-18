@@ -5,6 +5,7 @@ import { COLLAPSE, SOLVER } from '../data/physics';
 import { getToolSpec, type ToolId } from '../data/tools';
 import { generateSeededCity, hashCity } from './CityGenerator';
 import { CollapseSim } from './CollapseSim';
+import { FireSim } from './FireSim';
 import { PlayerSim } from './PlayerSim';
 import { PropSim } from './PropSim';
 import { RunSim } from './RunSim';
@@ -18,6 +19,8 @@ export type SimEvent =
   | { type: 'explosion'; x: number; y: number; z: number; radius: number }
   | { type: 'pop'; x: number; y: number; z: number }
   | { type: 'beep'; x: number; y: number; z: number; urgency: number }
+  | { type: 'flame'; x: number; y: number; z: number }
+  | { type: 'salvo'; x: number; y: number; z: number }
   | { type: 'topple'; buildingName: string; x: number; z: number; cells: number };
 
 export class CitySim {
@@ -28,6 +31,7 @@ export class CitySim {
   readonly player = new PlayerSim();
   readonly run = new RunSim();
   readonly throwables = new ThrowableSim();
+  readonly fire = new FireSim();
 
   // Preallocated ring queue for structure solves (zero GC allocations)
   private readonly solveRing = new Int32Array(32);
@@ -146,6 +150,7 @@ export class CitySim {
     this.hasBlast = false;
     this.collapse.reset();
     this.throwables.reset();
+    this.fire.reset();
   }
 
   drainEvents(out: SimEvent[] = []): SimEvent[] {
@@ -159,7 +164,7 @@ export class CitySim {
 
   selectTool(id: ToolId): boolean {
     if (!this.run.unlockedTools.has(id)) return false;
-    this.player.cancelCharge();
+    this.player.cancelActiveActions();
     this.player.toolId = id;
     return true;
   }
@@ -168,8 +173,16 @@ export class CitySim {
     if (this.run.ended || this.run.paused) return false;
     if (!this.player.canFire()) return false;
     const spec = getToolSpec(this.player.toolId);
+    if (spec.isContinuous) {
+      this.player.streamingFlame = true;
+      return true;
+    }
     if (spec.isProjectile) {
-      return this.player.launchRocket();
+      const ok = this.player.launchRocket();
+      if (ok && spec.salvoCount > 1) {
+        this.events.push({ type: 'salvo', x: this.player.x, y: this.player.eyeY, z: this.player.z });
+      }
+      return ok;
     }
 
     const eyeY = this.player.eyeY;
@@ -302,6 +315,7 @@ export class CitySim {
     }
 
     this.player.stepCharge(dt);
+    this.player.stepSalvo(dt);
     this.player.stepMove(
       dt,
       moveForward,
@@ -310,7 +324,50 @@ export class CitySim {
       this.buildings,
       this.activeBuildingCount,
     );
-    this.stepRocket(dt);
+    this.stepRockets(dt);
+    if (this.player.streamingFlame && this.player.toolId === 'flamethrower') {
+      const cp = Math.cos(this.player.pitch);
+      const dx = -Math.sin(this.player.yaw) * cp;
+      const dy = Math.sin(this.player.pitch);
+      const dz = -Math.cos(this.player.yaw) * cp;
+      this.fire.applyFlameCone(
+        this.player.x,
+        this.player.eyeY,
+        this.player.z,
+        dx,
+        dy,
+        dz,
+        dt,
+        this.buildings,
+        this.activeBuildingCount,
+        this.props,
+        {
+          onCellDestroyed: (bIdx, score, lb) => {
+            const g = this.buildings[bIdx];
+            this.run.recordDestruction(score, 1, g.id, lb ? 1 : 0, 0, g.solidCount);
+            this.score = this.run.score;
+            if (g.dirtyStructure) this.enqueueSolve(bIdx);
+          },
+          onPropDestroyed: (score) => {
+            this.run.recordDestruction(score, 1);
+            this.score = this.run.score;
+          },
+        },
+      );
+      this.events.push({ type: 'flame', x: this.player.x, y: this.player.eyeY, z: this.player.z });
+    }
+    this.fire.step(dt, this.buildings, this.activeBuildingCount, {
+      onCellDestroyed: (bIdx, score, lb) => {
+        const g = this.buildings[bIdx];
+        this.run.recordDestruction(score, 1, g.id, lb ? 1 : 0, 0, g.solidCount);
+        this.score = this.run.score;
+        if (g.dirtyStructure) this.enqueueSolve(bIdx);
+      },
+      onPropDestroyed: (score) => {
+        this.run.recordDestruction(score, 1);
+        this.score = this.run.score;
+      },
+    });
     this.throwables.step(dt, this.buildings, this.activeBuildingCount, {
       onDetonate: (x, y, z, radius, damage, tier, isExplosion, kind) => {
         if (kind === 'firecracker') {
@@ -359,43 +416,48 @@ export class CitySim {
   private autoEquipUnlockedTool(): void {
     while (this.run.newlyUnlockedQueue.length > 0) {
       const nextId = this.run.newlyUnlockedQueue.shift()!;
+      this.player.cancelActiveActions();
       this.player.toolId = nextId;
     }
   }
 
-  private stepRocket(dt: number): void {
-    const r = this.player.rocket;
-    if (!r.active) return;
-
+  private stepRockets(dt: number): void {
     const subSteps = 3;
     const subDt = dt / subSteps;
-    const spec = getToolSpec('rpg');
 
-    for (let s = 0; s < subSteps; s += 1) {
-      r.x += r.vx * subDt;
-      r.y += r.vy * subDt;
-      r.z += r.vz * subDt;
-      r.ageSec += subDt;
+    for (let i = 0; i < this.player.rockets.length; i += 1) {
+      const r = this.player.rockets[i];
+      if (!r.active) continue;
 
-      if (r.y <= 0 || r.ageSec > 3.5) {
-        r.active = false;
-        this.applyImpact(r.x, Math.max(0.2, r.y), r.z, spec.radius, spec.damage, spec.tier, true);
-        return;
-      }
+      for (let s = 0; s < subSteps; s += 1) {
+        r.x += r.vx * subDt;
+        r.y += r.vy * subDt;
+        r.z += r.vz * subDt;
+        r.ageSec += subDt;
 
-      for (let b = 0; b < this.activeBuildingCount; b += 1) {
-        const g = this.buildings[b];
-        if (r.x < g.minX || r.x >= g.maxX || r.y < g.minY || r.y >= g.maxY || r.z < g.minZ || r.z >= g.maxZ) {
-          continue;
-        }
-        const lx = g.worldToLocalX(r.x);
-        const ly = g.worldToLocalY(r.y);
-        const lz = g.worldToLocalZ(r.z);
-        if (g.material[g.cellIndex(lx, ly, lz)] !== MaterialId.AIR) {
+        if (r.y <= 0 || r.ageSec > 3.5) {
           r.active = false;
-          this.applyImpact(r.x, r.y, r.z, spec.radius, spec.damage, spec.tier, true);
-          return;
+          this.applyImpact(r.x, Math.max(0.2, r.y), r.z, r.radius, r.damage, 5, true, 1.8);
+          break;
         }
+
+        let impacted = false;
+        for (let b = 0; b < this.activeBuildingCount; b += 1) {
+          const g = this.buildings[b];
+          if (r.x < g.minX || r.x >= g.maxX || r.y < g.minY || r.y >= g.maxY || r.z < g.minZ || r.z >= g.maxZ) {
+            continue;
+          }
+          const lx = g.worldToLocalX(r.x);
+          const ly = g.worldToLocalY(r.y);
+          const lz = g.worldToLocalZ(r.z);
+          if (g.material[g.cellIndex(lx, ly, lz)] !== MaterialId.AIR) {
+            r.active = false;
+            this.applyImpact(r.x, r.y, r.z, r.radius, r.damage, 5, true, 1.8);
+            impacted = true;
+            break;
+          }
+        }
+        if (impacted) break;
       }
     }
   }

@@ -19,6 +19,8 @@ declare global {
     toolCount: number;
     unlockedTools: string[];
     activeThrowables: number;
+    activeBurningCells: number;
+    activeRockets: number;
     sledgeCharge: number;
     timeLeftSec: number;
     score: number;
@@ -63,6 +65,7 @@ declare global {
     fire(chargeNorm?: number): boolean;
     beginCharge(): void;
     releaseCharge(): boolean;
+    setFlameStreaming(active: boolean): void;
     cutTowerBase(buildingIndex: number, minLocalX: number, maxLocalX: number, maxLocalY: number): number;
     simulate(seconds: number): void;
     setTimeLeft(seconds: number): void;

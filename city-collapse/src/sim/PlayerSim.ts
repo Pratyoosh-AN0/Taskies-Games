@@ -22,7 +22,11 @@ export interface RocketState {
   vy: number;
   vz: number;
   ageSec: number;
+  damage: number;
+  radius: number;
 }
+
+const MAX_ROCKETS = 16;
 
 export class PlayerSim {
   x = 0;
@@ -36,7 +40,16 @@ export class PlayerSim {
   cooldown = 0;
   charging = false;
   chargeSec = 0;
-  readonly rocket: RocketState = {
+  streamingFlame = false;
+
+  salvoRemaining = 0;
+  private salvoTimer = 0;
+  private salvoDamage = 40;
+  private salvoRadius = 2.0;
+  private salvoSpeed = 28;
+  private salvoSpreadIndex = 0;
+
+  readonly rockets: RocketState[] = Array.from({ length: MAX_ROCKETS }, () => ({
     active: false,
     x: 0,
     y: 0,
@@ -45,7 +58,21 @@ export class PlayerSim {
     vy: 0,
     vz: 0,
     ageSec: 0,
-  };
+    damage: 40,
+    radius: 2.5,
+  }));
+
+  get rocket(): RocketState {
+    return this.rockets[0];
+  }
+
+  get activeRocketCount(): number {
+    let n = 0;
+    for (let i = 0; i < MAX_ROCKETS; i += 1) {
+      if (this.rockets[i].active) n += 1;
+    }
+    return n;
+  }
 
   private readonly rayHit: RaycastHit = {
     hit: false,
@@ -65,9 +92,18 @@ export class PlayerSim {
     this.pitch = pitch;
     this.grounded = true;
     this.cooldown = 0;
+    this.cancelActiveActions();
+    for (let i = 0; i < MAX_ROCKETS; i += 1) {
+      this.rockets[i].active = false;
+    }
+  }
+
+  cancelActiveActions(): void {
     this.charging = false;
     this.chargeSec = 0;
-    this.rocket.active = false;
+    this.streamingFlame = false;
+    this.salvoRemaining = 0;
+    this.salvoTimer = 0;
   }
 
   beginCharge(): void {
@@ -223,21 +259,80 @@ export class PlayerSim {
 
   launchRocket(): boolean {
     const spec = getToolSpec(this.toolId);
-    if (!spec.isProjectile || this.rocket.active) return false;
-    const cosP = Math.cos(this.pitch);
-    const dx = -Math.sin(this.yaw) * cosP;
-    const dy = Math.sin(this.pitch);
-    const dz = -Math.cos(this.yaw) * cosP;
-
-    this.rocket.active = true;
-    this.rocket.x = this.x + dx * 0.6;
-    this.rocket.y = this.eyeY + dy * 0.6;
-    this.rocket.z = this.z + dz * 0.6;
-    this.rocket.vx = dx * spec.projectileSpeed;
-    this.rocket.vy = dy * spec.projectileSpeed;
-    this.rocket.vz = dz * spec.projectileSpeed;
-    this.rocket.ageSec = 0;
+    if (!spec.isProjectile) return false;
+    const count = Math.max(1, spec.salvoCount);
     this.cooldown = spec.cooldownSec;
+
+    if (count === 1) {
+      return this.spawnSingleRocket(spec.projectileSpeed, spec.damage, spec.radius, 0, 0);
+    }
+
+    // Salvo: fire 1st missile immediately, queue remaining count - 1 staggered at 0.06s
+    this.salvoSpreadIndex = 0;
+    const launched = this.spawnSingleRocket(spec.projectileSpeed, spec.damage, spec.radius, -0.025, 0.01);
+    this.salvoRemaining = count - 1;
+    this.salvoTimer = 0.06;
+    this.salvoDamage = spec.damage;
+    this.salvoRadius = spec.radius;
+    this.salvoSpeed = spec.projectileSpeed;
+    this.salvoSpreadIndex = 1;
+    return launched;
+  }
+
+  stepSalvo(dt: number): boolean {
+    if (this.salvoRemaining <= 0) return false;
+    this.salvoTimer -= dt;
+    if (this.salvoTimer > 0) return false;
+
+    const offsetsYaw = [-0.025, 0.025, -0.015, 0.015];
+    const offsetsPitch = [0.01, 0.01, -0.015, 0.022];
+    const idx = this.salvoSpreadIndex % 4;
+    this.spawnSingleRocket(
+      this.salvoSpeed,
+      this.salvoDamage,
+      this.salvoRadius,
+      offsetsYaw[idx],
+      offsetsPitch[idx],
+    );
+    this.salvoSpreadIndex += 1;
+    this.salvoRemaining -= 1;
+    this.salvoTimer = 0.06;
+    return true;
+  }
+
+  private spawnSingleRocket(
+    speed: number,
+    damage: number,
+    radius: number,
+    yawOffset: number,
+    pitchOffset: number,
+  ): boolean {
+    let slot: RocketState | null = null;
+    for (let i = 0; i < MAX_ROCKETS; i += 1) {
+      if (!this.rockets[i].active) {
+        slot = this.rockets[i];
+        break;
+      }
+    }
+    if (!slot) return false;
+
+    const yaw = this.yaw + yawOffset;
+    const pitch = this.pitch + pitchOffset;
+    const cosP = Math.cos(pitch);
+    const dx = -Math.sin(yaw) * cosP;
+    const dy = Math.sin(pitch);
+    const dz = -Math.cos(yaw) * cosP;
+
+    slot.active = true;
+    slot.x = this.x + dx * 0.6;
+    slot.y = this.eyeY + dy * 0.6;
+    slot.z = this.z + dz * 0.6;
+    slot.vx = dx * speed;
+    slot.vy = dy * speed;
+    slot.vz = dz * speed;
+    slot.ageSec = 0;
+    slot.damage = damage;
+    slot.radius = radius;
     return true;
   }
 

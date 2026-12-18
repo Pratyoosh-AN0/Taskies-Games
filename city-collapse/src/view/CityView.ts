@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { disposeObject3D } from '@shell/three';
 import { LOT_BOUNDS } from '../data/buildings';
 import { CELL_BUDGET, CITY_GRID } from '../data/city';
+import { FIRE } from '../data/fire';
 import { MATERIALS } from '../data/materials';
 import { COLLAPSE, PALETTE, SOLVER } from '../data/physics';
 import { MAX_PROPS } from '../data/props';
@@ -20,7 +21,7 @@ export class CityView {
   private readonly propsMesh: THREE.InstancedMesh;
   private readonly debrisMesh: THREE.InstancedMesh;
   private readonly projectilesMesh: THREE.InstancedMesh;
-  private readonly rocketMesh: THREE.Mesh;
+  private readonly fireMesh: THREE.InstancedMesh;
   private readonly flashMesh: THREE.Mesh;
 
   // Preallocated O(1) swap-remove / append bookkeeping across all 16 lot slots (zero rebuild allocs)
@@ -120,22 +121,30 @@ export class CityView {
     this.initInstanceColors(this.debrisMesh, debrisCap);
     this.scene.add(this.debrisMesh);
 
-    // 4b. Pooled throwables & clink sparks InstancedMesh (1 draw call)
-    this.projectilesMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, 48);
+    // 4b. Pooled throwables, clink sparks & 16 rocket/missile slots InstancedMesh (1 draw call)
+    this.projectilesMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, 72);
     this.projectilesMesh.count = 0;
     this.projectilesMesh.frustumCulled = false;
     this.projectilesMesh.castShadow = false;
     this.projectilesMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.initInstanceColors(this.projectilesMesh, 48);
+    this.initInstanceColors(this.projectilesMesh, 72);
     this.scene.add(this.projectilesMesh);
 
-    // 5. Prototype RPG rocket & explosion flash
-    this.rocketMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.22, 0.7),
-      new THREE.MeshBasicMaterial({ color: PALETTE.rocketHex }),
+    // 4c. Pooled fire & flame stream InstancedMesh (400 burning cells + 48 stream puffs = 448, 1 draw call)
+    const fireCap = FIRE.maxBurningCells + FIRE.maxFlamePuffs;
+    this.fireMesh = new THREE.InstancedMesh(
+      this.unitBoxGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      fireCap,
     );
-    this.rocketMesh.visible = false;
-    this.scene.add(this.rocketMesh);
+    this.fireMesh.count = 0;
+    this.fireMesh.frustumCulled = false;
+    this.fireMesh.castShadow = false;
+    this.fireMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.initInstanceColors(this.fireMesh, fireCap);
+    this.scene.add(this.fireMesh);
+
+    // 5. Explosion flash sphere
 
     this.flashMesh = new THREE.Mesh(
       new THREE.SphereGeometry(1, 12, 10),
@@ -162,6 +171,8 @@ export class CityView {
 
   rebuildStaticCity(sim: CitySim): void {
     this.staticCount = 0;
+    this.fireMesh.count = 0;
+    this.projectilesMesh.count = 0;
 
     for (let b = 0; b < sim.activeBuildingCount; b += 1) {
       const g = sim.buildings[b];
@@ -203,7 +214,6 @@ export class CityView {
       cm.count = 0;
     }
     this.debrisMesh.count = 0;
-    this.rocketMesh.visible = false;
     this.flashMesh.visible = false;
     this.flashTimer = 0;
     this.shakeTimer = 0;
@@ -385,9 +395,9 @@ export class CityView {
       }
     }
 
-    // 4b. Sync throwables & clink sparks
+    // 4b. Sync throwables, clink sparks & 16 rocket/missile slots
     let tCount = 0;
-    for (let i = 0; i < sim.throwables.items.length && tCount < 48; i += 1) {
+    for (let i = 0; i < sim.throwables.items.length && tCount < 72; i += 1) {
       const item = sim.throwables.items[i];
       if (!item.active) continue;
       this.dummy.position.set(item.x, item.y, item.z);
@@ -405,7 +415,7 @@ export class CityView {
       this.projectilesMesh.setColorAt(tCount, this.tmpColor);
       tCount += 1;
     }
-    for (let i = 0; i < sim.throwables.sparks.length && tCount < 48; i += 1) {
+    for (let i = 0; i < sim.throwables.sparks.length && tCount < 72; i += 1) {
       const sp = sim.throwables.sparks[i];
       if (!sp.active) continue;
       this.dummy.position.set(sp.x, sp.y, sp.z);
@@ -417,6 +427,18 @@ export class CityView {
       this.projectilesMesh.setColorAt(tCount, this.tmpColor);
       tCount += 1;
     }
+    for (let i = 0; i < sim.player.rockets.length && tCount < 72; i += 1) {
+      const r = sim.player.rockets[i];
+      if (!r.active) continue;
+      this.dummy.position.set(r.x, r.y, r.z);
+      this.dummy.lookAt(r.x + r.vx, r.y + r.vy, r.z + r.vz);
+      this.dummy.scale.set(0.22, 0.22, 0.7);
+      this.dummy.updateMatrix();
+      this.projectilesMesh.setMatrixAt(tCount, this.dummy.matrix);
+      this.tmpColor.setHex(PALETTE.rocketHex);
+      this.projectilesMesh.setColorAt(tCount, this.tmpColor);
+      tCount += 1;
+    }
     this.projectilesMesh.count = tCount;
     if (tCount > 0) {
       this.projectilesMesh.instanceMatrix.needsUpdate = true;
@@ -425,13 +447,41 @@ export class CityView {
       }
     }
 
-    // 5. Sync rocket & flash
-    const r = sim.player.rocket;
-    this.rocketMesh.visible = r.active;
-    if (r.active) {
-      this.rocketMesh.position.set(r.x, r.y, r.z);
-      this.rocketMesh.lookAt(r.x + r.vx, r.y + r.vy, r.z + r.vz);
+    // 4c. Sync burning cells & flamethrower stream puffs
+    const nowPhase = performance.now() * 0.012;
+    let fCount = 0;
+    const fire = sim.fire;
+    for (let i = 0; i < fire.activeBurningCount; i += 1) {
+      const pulse = 0.85 + Math.sin(nowPhase + i * 1.7) * 0.22;
+      this.dummy.position.set(fire.burnWx[i], fire.burnWy[i] + 0.15, fire.burnWz[i]);
+      this.dummy.rotation.set(0, (i % 5) * 0.4, 0);
+      this.dummy.scale.set(0.75 * pulse, 1.15 * pulse, 0.75 * pulse);
+      this.dummy.updateMatrix();
+      this.fireMesh.setMatrixAt(fCount, this.dummy.matrix);
+      this.tmpColor.setHex(i % 2 === 0 ? 0xff7a3d : 0xffc83d);
+      this.fireMesh.setColorAt(fCount, this.tmpColor);
+      fCount += 1;
     }
+    for (let i = 0; i < FIRE.maxFlamePuffs; i += 1) {
+      if (fire.puffTtl[i] <= 0) continue;
+      this.dummy.position.set(fire.puffX[i], fire.puffY[i], fire.puffZ[i]);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.setScalar(fire.puffScale[i]);
+      this.dummy.updateMatrix();
+      this.fireMesh.setMatrixAt(fCount, this.dummy.matrix);
+      this.tmpColor.setHex(i % 2 === 0 ? 0xffaa33 : 0xff5a26);
+      this.fireMesh.setColorAt(fCount, this.tmpColor);
+      fCount += 1;
+    }
+    this.fireMesh.count = fCount;
+    if (fCount > 0) {
+      this.fireMesh.instanceMatrix.needsUpdate = true;
+      if (this.fireMesh.instanceColor) {
+        this.fireMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // 5. Sync explosion flash
 
     if (this.flashTimer > 0) {
       this.flashTimer = Math.max(0, this.flashTimer - dt);

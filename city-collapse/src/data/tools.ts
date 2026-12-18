@@ -5,7 +5,9 @@ export type ToolId =
   | 'sledgehammer'
   | 'firecrackers'
   | 'dynamite'
-  | 'rpg';
+  | 'flamethrower'
+  | 'rpg'
+  | 'missile_launcher';
 
 export interface ToolSpec {
   readonly id: ToolId;
@@ -25,9 +27,11 @@ export interface ToolSpec {
   readonly isThrowable: boolean;
   readonly clusterCount: number;
   readonly fuseSec: number;
+  readonly isContinuous: boolean;
+  readonly salvoCount: number;
 }
 
-export const PHASE4_TOOLS: readonly ToolSpec[] = Object.freeze([
+export const PHASE5_TOOLS: readonly ToolSpec[] = Object.freeze([
   Object.freeze({
     id: 'fists',
     name: 'Fists',
@@ -46,6 +50,8 @@ export const PHASE4_TOOLS: readonly ToolSpec[] = Object.freeze([
     isThrowable: false,
     clusterCount: 0,
     fuseSec: 0,
+    isContinuous: false,
+    salvoCount: 0,
   }),
   Object.freeze({
     id: 'wooden_hammer',
@@ -65,6 +71,8 @@ export const PHASE4_TOOLS: readonly ToolSpec[] = Object.freeze([
     isThrowable: false,
     clusterCount: 0,
     fuseSec: 0,
+    isContinuous: false,
+    salvoCount: 0,
   }),
   Object.freeze({
     id: 'ball_peen',
@@ -84,6 +92,8 @@ export const PHASE4_TOOLS: readonly ToolSpec[] = Object.freeze([
     isThrowable: false,
     clusterCount: 0,
     fuseSec: 0,
+    isContinuous: false,
+    salvoCount: 0,
   }),
   Object.freeze({
     id: 'sledgehammer',
@@ -103,6 +113,8 @@ export const PHASE4_TOOLS: readonly ToolSpec[] = Object.freeze([
     isThrowable: false,
     clusterCount: 0,
     fuseSec: 0,
+    isContinuous: false,
+    salvoCount: 0,
   }),
   Object.freeze({
     id: 'firecrackers',
@@ -122,6 +134,8 @@ export const PHASE4_TOOLS: readonly ToolSpec[] = Object.freeze([
     isThrowable: true,
     clusterCount: 5,
     fuseSec: 0.55,
+    isContinuous: false,
+    salvoCount: 0,
   }),
   Object.freeze({
     id: 'dynamite',
@@ -141,6 +155,29 @@ export const PHASE4_TOOLS: readonly ToolSpec[] = Object.freeze([
     isThrowable: true,
     clusterCount: 1,
     fuseSec: 1.2,
+    isContinuous: false,
+    salvoCount: 0,
+  }),
+  Object.freeze({
+    id: 'flamethrower',
+    name: 'Flamethrower',
+    tier: 4,
+    damage: 1.5,
+    radius: 1.4,
+    range: 9.5,
+    cooldownSec: 0,
+    isProjectile: false,
+    projectileSpeed: 0,
+    meterThreshold: 1000,
+    knockbackMult: 0.5,
+    chargeMaxSec: 0,
+    chargeDamageMult: 1,
+    chargeKnockbackMult: 1,
+    isThrowable: false,
+    clusterCount: 0,
+    fuseSec: 0,
+    isContinuous: true,
+    salvoCount: 0,
   }),
   Object.freeze({
     id: 'rpg',
@@ -160,14 +197,38 @@ export const PHASE4_TOOLS: readonly ToolSpec[] = Object.freeze([
     isThrowable: false,
     clusterCount: 0,
     fuseSec: 0,
+    isContinuous: false,
+    salvoCount: 1,
+  }),
+  Object.freeze({
+    id: 'missile_launcher',
+    name: 'Missile Launcher',
+    tier: 5,
+    damage: 40,
+    radius: 2.0,
+    range: 90,
+    cooldownSec: 0.95,
+    isProjectile: true,
+    projectileSpeed: 28,
+    meterThreshold: 2600,
+    knockbackMult: 1.8,
+    chargeMaxSec: 0,
+    chargeDamageMult: 1,
+    chargeKnockbackMult: 1,
+    isThrowable: false,
+    clusterCount: 0,
+    fuseSec: 0,
+    isContinuous: false,
+    salvoCount: 4,
   }),
 ]);
 
-export const PHASE3_TOOLS: readonly ToolSpec[] = PHASE4_TOOLS;
-export const PHASE1_TOOLS: readonly ToolSpec[] = PHASE4_TOOLS;
+export const PHASE4_TOOLS: readonly ToolSpec[] = PHASE5_TOOLS;
+export const PHASE3_TOOLS: readonly ToolSpec[] = PHASE5_TOOLS;
+export const PHASE1_TOOLS: readonly ToolSpec[] = PHASE5_TOOLS;
 
 export function getToolSpec(id: ToolId): ToolSpec {
-  const found = PHASE4_TOOLS.find((t) => t.id === id);
+  const found = PHASE5_TOOLS.find((t) => t.id === id);
   if (!found) {
     throw new Error(`Unknown tool id: ${id}`);
   }
@@ -175,11 +236,11 @@ export function getToolSpec(id: ToolId): ToolSpec {
 }
 
 export function getUnlockedTools(meterScore: number): ToolSpec[] {
-  return PHASE4_TOOLS.filter((t) => meterScore >= t.meterThreshold);
+  return PHASE5_TOOLS.filter((t) => meterScore >= t.meterThreshold);
 }
 
 export function getNextToolSpec(meterScore: number): ToolSpec | null {
-  for (const t of PHASE4_TOOLS) {
+  for (const t of PHASE5_TOOLS) {
     if (meterScore < t.meterThreshold) return t;
   }
   return null;
