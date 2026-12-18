@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>City Collapse — Phase 1</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="City Collapse game canvas"></canvas>
+
+      <div id="crosshair" aria-hidden="true"></div>
+
+      <aside id="hud" aria-label="Phase 1 HUD">
+        <div class="hud-pill">
+          <span class="hud-label">Tool</span>
+          <strong id="tool-name">Sledgehammer (Tier 4)</strong>
+        </div>
+        <div class="hud-pill">
+          <span class="hud-label">Cells</span>
+          <strong id="cells-count">0</strong>
+        </div>
+        <div class="hud-pill">
+          <span class="hud-label">Chunks</span>
+          <strong id="chunks-count">0</strong>
+        </div>
+        <div class="hud-pill">
+          <span class="hud-label">Topples</span>
+          <strong id="topples-count">0</strong>
+        </div>
+      </aside>
+
+      <div id="cue-banner" class="cue-banner hidden" aria-live="polite"></div>
+
+      <section id="lock-overlay" class="overlay" aria-label="Click to play">
+        <div class="overlay-card">
+          <h1>City Collapse — Phase 1</h1>
+          <p class="overlay-sub">
+            Click to lock mouse · <strong>WASD</strong> move · <strong>Left Click</strong> smash/fire ·
+            <strong>1 / 2</strong> or <strong>Wheel</strong> switch Sledgehammer / RPG ·
+            <strong>R</strong> reset · <strong>Esc</strong> pause
+          </p>
+          <button id="resume-btn" class="btn-primary" type="button">Click to Play</button>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

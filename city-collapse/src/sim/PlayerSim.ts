@@ -1,0 +1,227 @@
+import { LOT_BOUNDS } from '../data/buildings';
+import { MaterialId } from '../data/materials';
+import { PLAYER } from '../data/physics';
+import { getToolSpec, type ToolId } from '../data/tools';
+import type { VoxelGrid } from './VoxelGrid';
+
+export interface RaycastHit {
+  hit: boolean;
+  x: number;
+  y: number;
+  z: number;
+  dist: number;
+  buildingIndex: number;
+}
+
+export interface RocketState {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  ageSec: number;
+}
+
+export class PlayerSim {
+  x = 0;
+  y = 0;
+  z = 10;
+  vy = 0;
+  yaw = 0;
+  pitch = 0;
+  grounded = true;
+  toolId: ToolId = 'sledgehammer';
+  cooldown = 0;
+  readonly rocket: RocketState = {
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    ageSec: 0,
+  };
+
+  private readonly rayHit: RaycastHit = {
+    hit: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    dist: 0,
+    buildingIndex: -1,
+  };
+
+  reset(x: number, y: number, z: number, yaw: number, pitch: number): void {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.vy = 0;
+    this.yaw = yaw;
+    this.pitch = pitch;
+    this.grounded = true;
+    this.cooldown = 0;
+    this.rocket.active = false;
+  }
+
+  get eyeY(): number {
+    return this.y + PLAYER.eyeHeight;
+  }
+
+  stepMove(
+    dt: number,
+    moveForward: number,
+    moveRight: number,
+    jumpPressed: boolean,
+    buildings: readonly VoxelGrid[],
+  ): void {
+    if (this.cooldown > 0) {
+      this.cooldown = Math.max(0, this.cooldown - dt);
+    }
+
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    // Forward is (-sin(yaw), -cos(yaw)); Right is (cos(yaw), -sin(yaw))
+    let wishX = -sinY * moveForward + cosY * moveRight;
+    let wishZ = -cosY * moveForward - sinY * moveRight;
+    const len = Math.hypot(wishX, wishZ);
+    if (len > 1e-4) {
+      wishX = (wishX / len) * PLAYER.moveSpeed;
+      wishZ = (wishZ / len) * PLAYER.moveSpeed;
+    }
+
+    // Horizontal move with per-axis voxel collision
+    const nextX = Math.max(LOT_BOUNDS.minX, Math.min(LOT_BOUNDS.maxX, this.x + wishX * dt));
+    if (!this.collidesAt(nextX, this.y, this.z, buildings)) {
+      this.x = nextX;
+    }
+
+    const nextZ = Math.max(LOT_BOUNDS.minZ, Math.min(LOT_BOUNDS.maxZ, this.z + wishZ * dt));
+    if (!this.collidesAt(this.x, this.y, nextZ, buildings)) {
+      this.z = nextZ;
+    }
+
+    if (jumpPressed && this.grounded) {
+      this.vy = PLAYER.jumpSpeed;
+      this.grounded = false;
+    }
+
+    this.vy += PLAYER.gravity * dt;
+    this.y += this.vy * dt;
+    if (this.y <= 0) {
+      this.y = 0;
+      this.vy = 0;
+      this.grounded = true;
+    }
+  }
+
+  raycastBuildings(maxDist: number, buildings: readonly VoxelGrid[]): RaycastHit {
+    const cosP = Math.cos(this.pitch);
+    const dx = -Math.sin(this.yaw) * cosP;
+    const dy = Math.sin(this.pitch);
+    const dz = -Math.cos(this.yaw) * cosP;
+
+    const ox = this.x;
+    const oy = this.eyeY;
+    const oz = this.z;
+
+    this.rayHit.hit = false;
+    this.rayHit.dist = maxDist;
+    this.rayHit.buildingIndex = -1;
+
+    // Step ray at 0.35 u increments (fast, zero-alloc, exact grid lookup)
+    const step = 0.35;
+    const steps = Math.ceil(maxDist / step);
+    for (let i = 1; i <= steps; i += 1) {
+      const t = Math.min(maxDist, i * step);
+      const wx = ox + dx * t;
+      const wy = oy + dy * t;
+      const wz = oz + dz * t;
+      if (wy < 0) {
+        this.rayHit.hit = true;
+        this.rayHit.x = wx;
+        this.rayHit.y = 0;
+        this.rayHit.z = wz;
+        this.rayHit.dist = t;
+        this.rayHit.buildingIndex = -1;
+        return this.rayHit;
+      }
+
+      for (let b = 0; b < buildings.length; b += 1) {
+        const g = buildings[b];
+        if (wx < g.minX || wx >= g.maxX || wy < g.minY || wy >= g.maxY || wz < g.minZ || wz >= g.maxZ) {
+          continue;
+        }
+        const lx = g.worldToLocalX(wx);
+        const ly = g.worldToLocalY(wy);
+        const lz = g.worldToLocalZ(wz);
+        if (g.material[g.cellIndex(lx, ly, lz)] !== MaterialId.AIR) {
+          this.rayHit.hit = true;
+          this.rayHit.x = wx;
+          this.rayHit.y = wy;
+          this.rayHit.z = wz;
+          this.rayHit.dist = t;
+          this.rayHit.buildingIndex = b;
+          return this.rayHit;
+        }
+      }
+    }
+
+    return this.rayHit;
+  }
+
+  canFire(): boolean {
+    return this.cooldown <= 0;
+  }
+
+  launchRocket(): boolean {
+    const spec = getToolSpec(this.toolId);
+    if (!spec.isProjectile || this.rocket.active) return false;
+    const cosP = Math.cos(this.pitch);
+    const dx = -Math.sin(this.yaw) * cosP;
+    const dy = Math.sin(this.pitch);
+    const dz = -Math.cos(this.yaw) * cosP;
+
+    this.rocket.active = true;
+    this.rocket.x = this.x + dx * 0.6;
+    this.rocket.y = this.eyeY + dy * 0.6;
+    this.rocket.z = this.z + dz * 0.6;
+    this.rocket.vx = dx * spec.projectileSpeed;
+    this.rocket.vy = dy * spec.projectileSpeed;
+    this.rocket.vz = dz * spec.projectileSpeed;
+    this.rocket.ageSec = 0;
+    this.cooldown = spec.cooldownSec;
+    return true;
+  }
+
+  private collidesAt(wx: number, wy: number, wz: number, buildings: readonly VoxelGrid[]): boolean {
+    const r = PLAYER.radius;
+    const y0 = Math.floor(wy + 0.1);
+    const y1 = Math.floor(wy + PLAYER.height);
+    for (let b = 0; b < buildings.length; b += 1) {
+      const g = buildings[b];
+      if (wx + r < g.minX || wx - r >= g.maxX || wz + r < g.minZ || wz - r >= g.maxZ) {
+        continue;
+      }
+      const lx0 = Math.max(0, g.worldToLocalX(wx - r));
+      const lx1 = Math.min(g.nx - 1, g.worldToLocalX(wx + r));
+      const lz0 = Math.max(0, g.worldToLocalZ(wz - r));
+      const lz1 = Math.min(g.nz - 1, g.worldToLocalZ(wz + r));
+      const ly0 = Math.max(0, g.worldToLocalY(y0));
+      const ly1 = Math.min(g.ny - 1, g.worldToLocalY(y1));
+
+      for (let ly = ly0; ly <= ly1; ly += 1) {
+        for (let lz = lz0; lz <= lz1; lz += 1) {
+          for (let lx = lx0; lx <= lx1; lx += 1) {
+            if (g.material[g.cellIndex(lx, ly, lz)] !== MaterialId.AIR) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+}

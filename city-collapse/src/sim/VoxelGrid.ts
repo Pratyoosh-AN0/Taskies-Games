@@ -1,0 +1,290 @@
+import { MATERIALS, MaterialId } from '../data/materials';
+import { getSphereOffsets } from '../data/physics';
+
+export interface DamageResult {
+  destroyedCount: number;
+  loadBearingDestroyed: number;
+  clinked: boolean;
+  scoreGained: number;
+}
+
+export class VoxelGrid {
+  readonly id: number;
+  readonly name: string;
+  readonly ox: number;
+  readonly oy: number;
+  readonly oz: number;
+  readonly nx: number;
+  readonly ny: number;
+  readonly nz: number;
+  readonly strideY: number;
+  readonly totalCells: number;
+
+  readonly minX: number;
+  readonly minY: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  readonly maxZ: number;
+
+  readonly material: Uint8Array;
+  readonly hp: Int16Array;
+  readonly exposed: Uint8Array;
+  readonly origSliceLb: Int32Array;
+
+  // Preallocated incremental render-delta buffers
+  readonly removedIndices: Int32Array;
+  removedCount = 0;
+  readonly addedExposedIndices: Int32Array;
+  addedExposedCount = 0;
+
+  solidCount = 0;
+  exposedCount = 0;
+  destroyedCount = 0;
+  dirtyStructure = false;
+  toppled = false;
+  pendingGeneration = 0;
+
+  constructor(
+    id: number,
+    name: string,
+    ox: number,
+    oy: number,
+    oz: number,
+    nx: number,
+    ny: number,
+    nz: number,
+  ) {
+    this.id = id;
+    this.name = name;
+    this.ox = ox;
+    this.oy = oy;
+    this.oz = oz;
+    this.nx = nx;
+    this.ny = ny;
+    this.nz = nz;
+    this.strideY = nx * nz;
+    this.totalCells = nx * ny * nz;
+
+    this.minX = ox;
+    this.minY = oy;
+    this.minZ = oz;
+    this.maxX = ox + nx;
+    this.maxY = oy + ny;
+    this.maxZ = oz + nz;
+
+    this.material = new Uint8Array(this.totalCells);
+    this.hp = new Int16Array(this.totalCells);
+    this.exposed = new Uint8Array(this.totalCells);
+    this.origSliceLb = new Int32Array(ny);
+    this.removedIndices = new Int32Array(this.totalCells);
+    this.addedExposedIndices = new Int32Array(this.totalCells);
+  }
+
+  cellIndex(x: number, y: number, z: number): number {
+    return x + z * this.nx + y * this.strideY;
+  }
+
+  inBounds(x: number, y: number, z: number): boolean {
+    return x >= 0 && x < this.nx && y >= 0 && y < this.ny && z >= 0 && z < this.nz;
+  }
+
+  worldToLocalX(wx: number): number {
+    return Math.floor(wx - this.ox);
+  }
+
+  worldToLocalY(wy: number): number {
+    return Math.floor(wy - this.oy);
+  }
+
+  worldToLocalZ(wz: number): number {
+    return Math.floor(wz - this.oz);
+  }
+
+  populate(fillFn: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => MaterialId): void {
+    this.material.fill(MaterialId.AIR);
+    this.hp.fill(0);
+    this.exposed.fill(0);
+    this.origSliceLb.fill(0);
+    this.solidCount = 0;
+    this.exposedCount = 0;
+    this.destroyedCount = 0;
+    this.removedCount = 0;
+    this.addedExposedCount = 0;
+    this.dirtyStructure = false;
+    this.toppled = false;
+    this.pendingGeneration = 0;
+
+    for (let y = 0; y < this.ny; y += 1) {
+      let lbSlice = 0;
+      for (let z = 0; z < this.nz; z += 1) {
+        for (let x = 0; x < this.nx; x += 1) {
+          const mat = fillFn(x, y, z, this.nx, this.ny, this.nz);
+          if (mat !== MaterialId.AIR) {
+            const idx = this.cellIndex(x, y, z);
+            const spec = MATERIALS[mat];
+            this.material[idx] = mat;
+            this.hp[idx] = spec.hp;
+            this.solidCount += 1;
+            if (spec.loadBearing) lbSlice += 1;
+          }
+        }
+      }
+      this.origSliceLb[y] = lbSlice;
+    }
+
+    this.recomputeAllExposed();
+  }
+
+  recomputeAllExposed(): void {
+    this.exposed.fill(0);
+    this.exposedCount = 0;
+    for (let y = 0; y < this.ny; y += 1) {
+      for (let z = 0; z < this.nz; z += 1) {
+        for (let x = 0; x < this.nx; x += 1) {
+          const idx = this.cellIndex(x, y, z);
+          if (this.material[idx] === MaterialId.AIR) continue;
+          if (this.isCellExposed(x, y, z)) {
+            this.exposed[idx] = 1;
+            this.exposedCount += 1;
+          }
+        }
+      }
+    }
+  }
+
+  isCellExposed(x: number, y: number, z: number): boolean {
+    if (x === 0 || x === this.nx - 1 || z === 0 || z === this.nz - 1 || y === this.ny - 1) {
+      return true;
+    }
+    if (y === 0) {
+      return (
+        this.material[this.cellIndex(x - 1, y, z)] === MaterialId.AIR ||
+        this.material[this.cellIndex(x + 1, y, z)] === MaterialId.AIR ||
+        this.material[this.cellIndex(x, y, z - 1)] === MaterialId.AIR ||
+        this.material[this.cellIndex(x, y, z + 1)] === MaterialId.AIR ||
+        this.material[this.cellIndex(x, y + 1, z)] === MaterialId.AIR
+      );
+    }
+    return (
+      this.material[this.cellIndex(x - 1, y, z)] === MaterialId.AIR ||
+      this.material[this.cellIndex(x + 1, y, z)] === MaterialId.AIR ||
+      this.material[this.cellIndex(x, y - 1, z)] === MaterialId.AIR ||
+      this.material[this.cellIndex(x, y + 1, z)] === MaterialId.AIR ||
+      this.material[this.cellIndex(x, y, z - 1)] === MaterialId.AIR ||
+      this.material[this.cellIndex(x, y, z + 1)] === MaterialId.AIR
+    );
+  }
+
+  destroyCellByIndex(idx: number): MaterialId {
+    const mat = this.material[idx] as MaterialId;
+    if (mat === MaterialId.AIR) return MaterialId.AIR;
+
+    const wasExposed = this.exposed[idx] === 1;
+    this.material[idx] = MaterialId.AIR;
+    this.hp[idx] = 0;
+    this.exposed[idx] = 0;
+    this.solidCount -= 1;
+    this.destroyedCount += 1;
+
+    if (wasExposed) {
+      this.exposedCount -= 1;
+      this.removedIndices[this.removedCount] = idx;
+      this.removedCount += 1;
+    }
+
+    if (MATERIALS[mat].loadBearing) {
+      this.dirtyStructure = true;
+    }
+
+    // Expose any solid 6-neighbors that were previously hidden
+    const y = Math.floor(idx / this.strideY);
+    const rem = idx - y * this.strideY;
+    const z = Math.floor(rem / this.nx);
+    const x = rem - z * this.nx;
+
+    this.checkExposeNeighbor(x - 1, y, z);
+    this.checkExposeNeighbor(x + 1, y, z);
+    this.checkExposeNeighbor(x, y - 1, z);
+    this.checkExposeNeighbor(x, y + 1, z);
+    this.checkExposeNeighbor(x, y, z - 1);
+    this.checkExposeNeighbor(x, y, z + 1);
+
+    return mat;
+  }
+
+  private checkExposeNeighbor(x: number, y: number, z: number): void {
+    if (!this.inBounds(x, y, z)) return;
+    const nIdx = this.cellIndex(x, y, z);
+    if (this.material[nIdx] !== MaterialId.AIR && this.exposed[nIdx] === 0) {
+      this.exposed[nIdx] = 1;
+      this.exposedCount += 1;
+      this.addedExposedIndices[this.addedExposedCount] = nIdx;
+      this.addedExposedCount += 1;
+    }
+  }
+
+  applyRadialDamage(
+    wx: number,
+    wy: number,
+    wz: number,
+    radius: number,
+    baseDamage: number,
+    toolTier: number,
+  ): DamageResult {
+    const cx = this.worldToLocalX(wx);
+    const cy = this.worldToLocalY(wy);
+    const cz = this.worldToLocalZ(wz);
+    const table = getSphereOffsets(radius);
+
+    let destroyedCount = 0;
+    let loadBearingDestroyed = 0;
+    let clinked = false;
+    let scoreGained = 0;
+
+    for (let i = 0; i < table.count; i += 1) {
+      const lx = cx + table.dx[i];
+      const ly = cy + table.dy[i];
+      const lz = cz + table.dz[i];
+      if (!this.inBounds(lx, ly, lz)) continue;
+
+      const idx = this.cellIndex(lx, ly, lz);
+      const mat = this.material[idx] as MaterialId;
+      if (mat === MaterialId.AIR) continue;
+
+      const spec = MATERIALS[mat];
+      if (toolTier < spec.tier) {
+        clinked = true;
+        continue;
+      }
+
+      const d = table.dist[i];
+      const falloff = Math.max(0.15, 1 - d / (radius + 0.35));
+      // Deterministic jagged crater jitter on outer edge
+      const hash = ((lx * 73856093) ^ (ly * 19349663) ^ (lz * 83492791)) & 7;
+      const jitter = radius >= 2.0 ? 0.78 + hash * 0.06 : 1.0;
+      const dmg = Math.max(1, Math.round(baseDamage * falloff * jitter));
+
+      this.hp[idx] -= dmg;
+      if (this.hp[idx] <= 0) {
+        this.destroyCellByIndex(idx);
+        destroyedCount += 1;
+        scoreGained += spec.score;
+        if (spec.loadBearing) {
+          loadBearingDestroyed += 1;
+        }
+      }
+    }
+
+    if (destroyedCount > 0) {
+      this.dirtyStructure = true;
+    }
+
+    return { destroyedCount, loadBearingDestroyed, clinked, scoreGained };
+  }
+
+  clearRenderDeltas(): void {
+    this.removedCount = 0;
+    this.addedExposedCount = 0;
+  }
+}
