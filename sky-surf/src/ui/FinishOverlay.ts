@@ -1,3 +1,4 @@
+import type { DailyGoalViewItem } from '../sim/DailyGoals';
 import type { EndlessPb } from '../sim/EndlessController';
 import type { MedalTier } from '../sim/MedalEvaluator';
 import type { FinishSummary } from '../sim/SplitTracker';
@@ -26,6 +27,7 @@ export class FinishOverlay {
   private readonly pbEl = document.getElementById('finish-pb')!;
   private readonly speedEl = document.getElementById('finish-speed')!;
   private readonly splitsEl = document.getElementById('finish-splits')!;
+  private readonly goalsEl = document.getElementById('finish-goals')!;
   private readonly retryBtn = document.getElementById('finish-retry-btn') as HTMLButtonElement;
   private readonly nextRandomBtn = document.getElementById(
     'finish-next-random-btn',
@@ -43,7 +45,11 @@ export class FinishOverlay {
     return this.visible;
   }
 
-  show(summary: FinishSummary, medal: MedalTier = 'none'): void {
+  show(
+    summary: FinishSummary,
+    medal: MedalTier = 'none',
+    dailyGoals: DailyGoalViewItem[] = [],
+  ): void {
     this.visible = true;
     this.root.classList.remove('hidden');
     this.nextRandomBtn.classList.remove('hidden');
@@ -82,6 +88,8 @@ export class FinishOverlay {
         return `<div class="split-row"><span>Stage ${s.stage}</span><span>${formatTime(s.time)} ${deltaHtml}</span></div>`;
       })
       .join('');
+
+    this.renderGoals(dailyGoals);
   }
 
   showEndless(
@@ -91,6 +99,7 @@ export class FinishOverlay {
     score: number,
     isNewPb: boolean,
     pb: EndlessPb,
+    dailyGoals: DailyGoalViewItem[] = [],
   ): void {
     this.visible = true;
     this.root.classList.remove('hidden');
@@ -106,6 +115,16 @@ export class FinishOverlay {
       <div class="split-row"><span>Stages Cleared</span><span>${stagesCleared}</span></div>
       <div class="split-row"><span>Distance</span><span>${distanceMeters} m</span></div>
     `;
+    this.renderGoals(dailyGoals);
+  }
+
+  private renderGoals(dailyGoals: DailyGoalViewItem[]): void {
+    this.goalsEl.innerHTML = dailyGoals
+      .map(
+        (g) =>
+          `<div class="goal-row ${g.done ? 'done' : ''}"><span>${g.done ? '✓' : '○'} ${g.label}</span><span>${g.value}/${g.target}</span></div>`,
+      )
+      .join('');
   }
 
   hide(): void {

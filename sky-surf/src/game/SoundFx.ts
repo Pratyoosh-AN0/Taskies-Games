@@ -213,6 +213,26 @@ export class SoundFx {
     osc.stop(now + 0.07);
   }
 
+  playMilestone(tierIndex: number): void {
+    if (!this.canPlayCue('milestone')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const baseFreq = 523.25 + tierIndex * 130;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, now + 0.14);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
   dispose(): void {
     this.silenceHum();
     if (this.railOsc) {

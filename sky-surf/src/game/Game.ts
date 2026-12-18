@@ -7,6 +7,7 @@ import { CURATED_COURSES, getPaletteById } from '../data/courses';
 import { FIXED_HZ } from '../data/physics';
 import { resolveSelectedTrail, type TrailTheme } from '../data/trails';
 import { SurfInput, type SurfInputCallbacks } from '../input/SurfInput';
+import { DailyGoals } from '../sim/DailyGoals';
 import { createDailyCourse } from '../sim/DailySeed';
 import { EndlessController } from '../sim/EndlessController';
 import { GhostRecorder } from '../sim/GhostRecorder';
@@ -58,6 +59,8 @@ declare global {
       ghostFrames: number;
       ribbonVisible: boolean;
       selectedTrail: string;
+      onboardingVisible: boolean;
+      dailyGoalsCompleted: number;
       triggerFinishForTest: () => void;
       advanceEndlessStageForTest: (targetStage: number) => void;
     };
@@ -67,12 +70,15 @@ declare global {
 const TOUCH_SENS_KEY = 'sky-surf:v1:touchSensitivity';
 const MOUSE_SENS_KEY = 'sky-surf:v1:mouseSensitivity';
 const TRAIL_KEY = 'sky-surf:v1:selectedTrail';
+const ONBOARDED_KEY = 'sky-surf:v1:onboarded';
+const SPEED_MILESTONES = [750, 1000, 1250];
 
 export class Game {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly storage = new SafeStorage();
   private readonly medalEvaluator = new MedalEvaluator(this.storage);
+  private readonly dailyGoals = new DailyGoals(this.storage);
   private readonly endlessCtrl = new EndlessController(this.storage);
   private readonly dailyCourse = createDailyCourse();
 
@@ -101,6 +107,11 @@ export class Game {
   private touchSensitivity: number;
   private mouseSensitivity: number;
   private firstFrameRendered = false;
+  private onboarded: boolean;
+  private onboardingElapsed = 0;
+  private boostsInRun = 0;
+  private readonly milestoneArmed = [true, true, true];
+  private readonly milestoneLastFired = [-10, -10, -10];
   private tuningCleanup: (() => void) | null = null;
   private elapsedSec = 0;
   private lastSteer = 0;
@@ -157,12 +168,18 @@ export class Game {
       1.0,
       (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0.5 && v <= 2.0,
     );
+    this.onboarded = this.storage.getJson<boolean>(
+      ONBOARDED_KEY,
+      false,
+      (v): v is boolean => typeof v === 'boolean',
+    );
 
     const restartRun = () => {
       this.finishOverlay.hide();
       this.pauseOverlay.hide();
       this.removePauseReason('user');
       this.trailRibbon.clear();
+      this.resetRunTracking();
       if (this.sim.endlessMode) {
         const course = this.endlessCtrl.createInitialCourse();
         this.loadCourse(course, true);
@@ -252,6 +269,7 @@ export class Game {
           this.endlessCtrl.getPb(),
           this.activeCourse.id,
           this.activeTrail.id,
+          this.dailyGoals.getItems(),
         );
       },
     });
@@ -274,6 +292,7 @@ export class Game {
           this.endlessCtrl.getPb(),
           this.activeCourse.id,
           this.activeTrail.id,
+          this.dailyGoals.getItems(),
         );
       },
       onToggleMute: toggleMute,
@@ -336,10 +355,24 @@ export class Game {
         this.lastSteer = frameInput.steer;
         this.sim.step(fixedDt, frameInput);
 
+        if (!this.onboarded && this.firstFrameRendered && this.pauseReasons.size === 0) {
+          this.onboardingElapsed += fixedDt;
+          const usedControl =
+            Math.abs(frameInput.steer) > 0.05 ||
+            Math.abs(frameInput.lookDeltaYaw) > 0.01 ||
+            frameInput.jumpPressed;
+          if (usedControl || this.onboardingElapsed >= 5.0) {
+            this.onboarded = true;
+            this.storage.setJson(ONBOARDED_KEY, true);
+            this.hud.setOnboardingText(null);
+          }
+        }
+
         const ev = this.sim.lastEvents;
         if (ev.jumped) this.soundFx.playHop();
         if (ev.surfTouchdown) this.soundFx.playTouchdown();
         if (ev.boostHit) {
+          this.boostsInRun += 1;
           this.soundFx.playBoost();
           this.cameraRig.addTrauma(0.32);
           this.speedVfx.emitBoostBurst(this.sim.pos.x, this.sim.pos.y, this.sim.pos.z);
@@ -359,7 +392,19 @@ export class Game {
           }
         }
         if (ev.killed && !this.sim.endlessMode) {
+          this.resetRunTracking();
           this.soundFx.playReset();
+        }
+
+        const currSnap = this.sim.getSnapshot();
+        this.checkSpeedMilestones(currSnap.speedUnits);
+        const completedTickGoals = this.dailyGoals.evaluateTick(
+          currSnap.speedUnits,
+          this.sim.endlessMode ? this.sim.stage : 0,
+          this.boostsInRun,
+        );
+        for (const g of completedTickGoals) {
+          this.hud.showGoalToast(g.label);
         }
 
         if (this.sim.endlessMode) {
@@ -417,6 +462,12 @@ export class Game {
         if (!this.firstFrameRendered) {
           this.firstFrameRendered = true;
           document.getElementById('loading-overlay')?.classList.add('hidden');
+          if (!this.onboarded) {
+            const hint = isMobileViewport
+              ? 'Drag to carve · Tap JUMP on ramps'
+              : 'W/S Boost · A/D Carve · Space Jump';
+            this.hud.setOnboardingText(hint);
+          }
         }
       },
       { fixedHz: FIXED_HZ, maxFrameDeltaSeconds: 0.08, maxSubSteps: 6 },
@@ -492,6 +543,8 @@ export class Game {
         ghostFrames: this.ghostRecorder.getPbFrameCount(),
         ribbonVisible: this.trailRibbon.mesh.visible,
         selectedTrail: this.activeTrail.id,
+        onboardingVisible: this.hud.isOnboardingVisible(),
+        dailyGoalsCompleted: this.dailyGoals.getCompletedCount(),
         triggerFinishForTest: () => {
           this.sim.finished = true;
           this.sim.timerRunning = false;
@@ -594,10 +647,37 @@ export class Game {
     this.loadCourse(course, false);
   }
 
+  private resetRunTracking(): void {
+    this.boostsInRun = 0;
+    for (let i = 0; i < SPEED_MILESTONES.length; i += 1) {
+      this.milestoneArmed[i] = true;
+      this.milestoneLastFired[i] = -10;
+    }
+  }
+
+  private checkSpeedMilestones(speedUnits: number): void {
+    for (let i = 0; i < SPEED_MILESTONES.length; i += 1) {
+      const threshold = SPEED_MILESTONES[i];
+      if (!this.milestoneArmed[i]) {
+        if (speedUnits < threshold - 120) {
+          this.milestoneArmed[i] = true;
+        }
+        continue;
+      }
+      if (speedUnits >= threshold && this.elapsedSec - this.milestoneLastFired[i] >= 1.5) {
+        this.milestoneArmed[i] = false;
+        this.milestoneLastFired[i] = this.elapsedSec;
+        this.soundFx.playMilestone(i);
+        this.hud.pulseSpeedometer();
+      }
+    }
+  }
+
   private loadCourse(course: CourseDef, endlessMode: boolean): void {
     this.activeCourse = course;
     this.finishOverlay.hide();
     this.trailRibbon.clear();
+    this.resetRunTracking();
     this.sim.setCourse(course, endlessMode);
     this.ghostRecorder = new GhostRecorder(this.storage, course.id, !endlessMode);
     this.splitTracker = new SplitTracker(this.storage, course.id);
@@ -633,6 +713,7 @@ export class Game {
         res.score,
         res.isNewPb,
         res.pb,
+        this.dailyGoals.getItems(),
       );
       return;
     }
@@ -650,11 +731,19 @@ export class Game {
         this.activeCourse.medals,
       );
     }
+    const completedFinishGoals = this.dailyGoals.evaluateFinish({
+      practiceMode: summary.practiceMode,
+      courseMode: this.activeCourse.mode,
+      medal,
+    });
+    for (const g of completedFinishGoals) {
+      this.hud.showGoalToast(g.label);
+    }
     if (summary.isNewPb && !summary.practiceMode) {
       this.ghostRecorder.commitIfPb();
     }
     this.soundFx.playFinish(summary.isNewPb);
-    this.finishOverlay.show(summary, medal);
+    this.finishOverlay.show(summary, medal, this.dailyGoals.getItems());
   }
 
   private readonly onResize = () => {

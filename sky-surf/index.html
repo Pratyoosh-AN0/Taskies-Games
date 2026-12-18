@@ -107,6 +107,8 @@
       </div>
 
       <div id="split-toast" class="split-toast hidden" aria-live="polite"></div>
+      <div id="goal-toast" class="goal-toast hidden" aria-live="polite"></div>
+      <div id="onboarding-hint" class="onboarding-hint hidden" aria-live="polite"></div>
 
       <div class="hud-bottom">
         <div class="speedometer">
@@ -290,6 +292,11 @@
           </div>
 
           <div class="menu-section">
+            <div class="menu-section-title">Daily Goals</div>
+            <div id="menu-goals-list" class="goals-list"></div>
+          </div>
+
+          <div class="menu-section">
             <div class="menu-section-title">Glider &amp; Ribbon Trails</div>
             <div id="menu-trails-list" class="trails-list"></div>
           </div>
@@ -314,6 +321,7 @@
           <div id="finish-pb" class="finish-pb"></div>
           <div class="finish-stat">Top Speed: <strong id="finish-speed">0 u/s</strong></div>
           <div id="finish-splits" class="finish-splits"></div>
+          <div id="finish-goals" class="goals-list"></div>
           <button id="finish-retry-btn" class="finish-retry-btn" type="button" data-ui-control="true">
             Run Again (R / Space)
           </button>

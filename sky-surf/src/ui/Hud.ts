@@ -24,6 +24,9 @@ export class Hud {
   private readonly timerEl = document.getElementById('hud-timer')!;
   private readonly stageEl = document.getElementById('hud-stage')!;
   private readonly splitToastEl = document.getElementById('split-toast')!;
+  private readonly goalToastEl = document.getElementById('goal-toast')!;
+  private readonly onboardingEl = document.getElementById('onboarding-hint')!;
+  private readonly speedometerEl = document.querySelector('.speedometer') as HTMLElement;
   private readonly camBtn = document.getElementById('cam-btn') as HTMLButtonElement;
   private readonly muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
   private readonly ghostBtn = document.getElementById('ghost-btn') as HTMLButtonElement;
@@ -45,6 +48,8 @@ export class Hud {
   private currentStage = 1;
   private currentTotal = 1;
   private splitToastTimeout: number | null = null;
+  private goalToastTimeout: number | null = null;
+  private milestoneTimeout: number | null = null;
 
   constructor(private readonly callbacks: HudCallbacks) {
     this.restartBtn.addEventListener('click', this.onRestartClick);
@@ -86,6 +91,40 @@ export class Hud {
     this.splitToastTimeout = window.setTimeout(() => {
       this.splitToastEl.classList.add('hidden');
     }, 2200);
+  }
+
+  showGoalToast(label: string): void {
+    if (this.goalToastTimeout !== null) {
+      window.clearTimeout(this.goalToastTimeout);
+    }
+    this.goalToastEl.textContent = `✓ Goal: ${label}`;
+    this.goalToastEl.classList.remove('hidden');
+    this.goalToastTimeout = window.setTimeout(() => {
+      this.goalToastEl.classList.add('hidden');
+    }, 2600);
+  }
+
+  pulseSpeedometer(): void {
+    if (this.milestoneTimeout !== null) {
+      window.clearTimeout(this.milestoneTimeout);
+    }
+    this.speedometerEl.classList.add('milestone-pulse');
+    this.milestoneTimeout = window.setTimeout(() => {
+      this.speedometerEl.classList.remove('milestone-pulse');
+    }, 260);
+  }
+
+  setOnboardingText(text: string | null): void {
+    if (!text) {
+      this.onboardingEl.classList.add('hidden');
+    } else {
+      this.onboardingEl.textContent = text;
+      this.onboardingEl.classList.remove('hidden');
+    }
+  }
+
+  isOnboardingVisible(): boolean {
+    return !this.onboardingEl.classList.contains('hidden');
   }
 
   update(snap: SurfSnapshot): void {
@@ -145,6 +184,12 @@ export class Hud {
     this.stageNextBtn.removeEventListener('click', this.onStageNextClick);
     if (this.splitToastTimeout !== null) {
       window.clearTimeout(this.splitToastTimeout);
+    }
+    if (this.goalToastTimeout !== null) {
+      window.clearTimeout(this.goalToastTimeout);
+    }
+    if (this.milestoneTimeout !== null) {
+      window.clearTimeout(this.milestoneTimeout);
     }
   }
 

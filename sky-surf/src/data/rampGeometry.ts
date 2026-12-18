@@ -32,6 +32,15 @@ export interface PhysicsTri {
   spineTangent: Vec3;
 }
 
+export interface ConvexPlane {
+  nx: number;
+  ny: number;
+  nz: number;
+  d: number;
+  isSurfFace: boolean;
+  spineTangent: Vec3;
+}
+
 export interface RampMeshBuffers {
   surfPositions: number[];
   surfNormals: number[];
@@ -54,6 +63,7 @@ export interface BuiltRamp {
   length: number;
   aabb: Aabb3;
   physicsTris: PhysicsTri[];
+  planes: ConvexPlane[];
   mesh: RampMeshBuffers;
 }
 
@@ -188,6 +198,23 @@ export function buildWedgeRamp(def: RampDef): BuiltRamp {
   const nEnd = addPhysicsTri(eT, eR, eL, false);
   pushTri(capPositions, capNormals, capUvs, eT, eR, eL, nEnd, [0.5, 1], [1, 0], [0, 0]);
 
+  const makePlane = (n: Vec3, p0: Vec3, isSurfFace: boolean): ConvexPlane => ({
+    nx: n.x,
+    ny: n.y,
+    nz: n.z,
+    d: n.x * p0.x + n.y * p0.y + n.z * p0.z,
+    isSurfFace,
+    spineTangent,
+  });
+
+  const planes: ConvexPlane[] = [
+    makePlane(nL, sT, leftSurf),
+    makePlane(nR, sT, rightSurf),
+    makePlane(nBot, sL, false),
+    makePlane(nStart, sT, false),
+    makePlane(nEnd, eT, false),
+  ];
+
   const pts = [sT, sL, sR, eT, eL, eR];
   const aabb: Aabb3 = {
     minX: Math.min(...pts.map((p) => p.x)),
@@ -209,6 +236,7 @@ export function buildWedgeRamp(def: RampDef): BuiltRamp {
     length,
     aabb,
     physicsTris,
+    planes,
     mesh: {
       surfPositions,
       surfNormals,

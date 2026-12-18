@@ -2,6 +2,7 @@ import type { SafeStorage } from '@shell/headless';
 import type { CourseDef } from '../data/course';
 import { COURSE_PALETTES, CURATED_COURSES } from '../data/courses';
 import { isTrailUnlocked, TRAIL_THEMES, type TrailTheme } from '../data/trails';
+import type { DailyGoalViewItem } from '../sim/DailyGoals';
 import type { EndlessPb } from '../sim/EndlessController';
 import type { MedalEvaluator, MedalTier } from '../sim/MedalEvaluator';
 
@@ -42,6 +43,7 @@ export class PlayMenuOverlay {
   private readonly closeBtn = document.getElementById('menu-close-btn') as HTMLButtonElement;
   private readonly endlessBtn = document.getElementById('menu-endless-btn') as HTMLButtonElement;
   private readonly endlessStatsEl = document.getElementById('menu-endless-stats')!;
+  private readonly goalsListEl = document.getElementById('menu-goals-list')!;
   private readonly trailsListEl = document.getElementById('menu-trails-list')!;
   private readonly coursesListEl = document.getElementById('menu-courses-list')!;
   private readonly seedInput = document.getElementById('gen-seed-input') as HTMLInputElement;
@@ -111,11 +113,19 @@ export class PlayMenuOverlay {
     endlessPb: EndlessPb,
     activeCourseId: string,
     activeTrailId: string,
+    dailyGoals: DailyGoalViewItem[] = [],
   ): void {
     this.visible = true;
     this.root.classList.remove('hidden');
 
     this.endlessStatsEl.textContent = `Best: ${endlessPb.bestStages} stages · ${endlessPb.bestDistance} m · ${endlessPb.bestScore} pts`;
+
+    this.goalsListEl.innerHTML = dailyGoals
+      .map(
+        (g) =>
+          `<div class="goal-row ${g.done ? 'done' : ''}"><span>${g.done ? '✓' : '○'} ${g.label}</span><span>${g.value}/${g.target}</span></div>`,
+      )
+      .join('');
 
     const totalMedals = this.medalEvaluator.getTotalMedalCount();
     this.trailsListEl.innerHTML = TRAIL_THEMES.map((t) => {

@@ -320,6 +320,9 @@ export class SurfSim {
         tri.c.y += dy;
         tri.c.z += dz;
       }
+      for (const pl of b.planes) {
+        pl.d += dx * pl.nx + dy * pl.ny + dz * pl.nz;
+      }
     }
     for (const tr of this.taggedRings) {
       tr.ring.center.x += dx;
@@ -549,21 +552,30 @@ export class SurfSim {
       this.vel.z *= s;
     }
 
-    // 3. Integrate
-    this.pos.x += this.vel.x * dt;
-    this.pos.y += this.vel.y * dt;
-    this.pos.z += this.vel.z * dt;
+    // 3-5. Dynamic Substepping (<= 0.25 * PLAYER_RADIUS per substep, up to 8 substeps)
+    const clampedSpeed = Math.hypot(this.vel.x, this.vel.y, this.vel.z);
+    const disp = clampedSpeed * dt;
+    const substeps = clamp(Math.ceil(disp / (0.25 * PLAYER_RADIUS)), 1, 8);
+    const subDt = dt / substeps;
 
-    const dz = this.prevPos.z - this.pos.z;
-    if (dz > 0 && !this.finished) {
-      this.distanceMeters += dz;
+    for (let sub = 0; sub < substeps; sub += 1) {
+      const subPrevX = this.pos.x;
+      const subPrevY = this.pos.y;
+      const subPrevZ = this.pos.z;
+
+      this.pos.x += this.vel.x * subDt;
+      this.pos.y += this.vel.y * subDt;
+      this.pos.z += this.vel.z * subDt;
+
+      const dz = subPrevZ - this.pos.z;
+      if (dz > 0 && !this.finished) {
+        this.distanceMeters += dz;
+      }
+
+      this.resolveCollisions(prevContactMode, subDt, subPrevX, subPrevY, subPrevZ);
+      this.checkBoostRings(subPrevX, subPrevY, subPrevZ);
+      this.checkFullHeightStageGates(subPrevZ);
     }
-
-    // 4. Substepped Collision & Zero-Friction Projection (Stage spatial broadphase)
-    this.resolveCollisions(prevContactMode, dt);
-
-    // 5. Swept Boost-Ring Triggers
-    this.checkBoostRings();
 
     const postSpeedUnits = Math.round(
       Math.hypot(this.vel.x, this.vel.y, this.vel.z) * SPEED_DISPLAY_SCALE,
@@ -594,15 +606,28 @@ export class SurfSim {
     }
   }
 
-  private resolveCollisions(prevContactMode: ContactMode, dt: number): void {
+  private resolveCollisions(
+    prevContactMode: ContactMode,
+    dt: number,
+    subPrevX: number,
+    subPrevY: number,
+    subPrevZ: number,
+  ): void {
     let hitPad: StagePadDef | null = null;
     let hitSurfNormal: Vec3 | null = null;
     let hitSpineTangent: Vec3 | null = null;
 
+    const sweepMinX = Math.min(subPrevX, this.pos.x) - PLAYER_RADIUS;
+    const sweepMaxX = Math.max(subPrevX, this.pos.x) + PLAYER_RADIUS;
+    const sweepMinY = Math.min(subPrevY, this.pos.y) - PLAYER_RADIUS;
+    const sweepMaxY = Math.max(subPrevY, this.pos.y) + PLAYER_RADIUS;
+    const sweepMinZ = Math.min(subPrevZ, this.pos.z) - PLAYER_RADIUS;
+    const sweepMaxZ = Math.max(subPrevZ, this.pos.z) + PLAYER_RADIUS;
+
     for (let pass = 0; pass < 3; pass += 1) {
+      // Check ALL active pads (no stage-skip misses)
       for (let i = 0; i < this.pads.length; i += 1) {
         const pad = this.pads[i];
-        if (!pad.isFinish && Math.abs(pad.stage - this.stage) > 2) continue;
 
         const hx = pad.size.x * 0.5;
         const hy = pad.size.y * 0.5;
@@ -649,22 +674,84 @@ export class SurfSim {
         }
       }
 
+      // Solid Convex 5-Plane Wedge Collision against ALL active ramps (swept AABB broadphase)
       for (let r = 0; r < this.taggedRamps.length; r += 1) {
-        const tr = this.taggedRamps[r];
-        if (tr.stage !== undefined && Math.abs(tr.stage - this.stage) > 1) continue;
-
-        const ramp = tr.built;
+        const ramp = this.taggedRamps[r].built;
         const b = ramp.aabb;
         if (
-          this.pos.x + PLAYER_RADIUS < b.minX ||
-          this.pos.x - PLAYER_RADIUS > b.maxX ||
-          this.pos.y + PLAYER_RADIUS < b.minY ||
-          this.pos.y - PLAYER_RADIUS > b.maxY ||
-          this.pos.z + PLAYER_RADIUS < b.minZ ||
-          this.pos.z - PLAYER_RADIUS > b.maxZ
+          sweepMaxX < b.minX ||
+          sweepMinX > b.maxX ||
+          sweepMaxY < b.minY ||
+          sweepMinY > b.maxY ||
+          sweepMaxZ < b.minZ ||
+          sweepMinZ > b.maxZ
         ) {
           continue;
         }
+
+        // Check 5 convex half-spaces
+        let maxSd = -Infinity;
+        let maxPlaneIdx = -1;
+        let outsideSphere = false;
+
+        for (let p = 0; p < ramp.planes.length; p += 1) {
+          const pl = ramp.planes[p];
+          const sd = pl.nx * this.pos.x + pl.ny * this.pos.y + pl.nz * this.pos.z - pl.d;
+          if (sd >= PLAYER_RADIUS) {
+            outsideSphere = true;
+            break;
+          }
+          if (sd > maxSd) {
+            maxSd = sd;
+            maxPlaneIdx = p;
+          }
+        }
+
+        if (outsideSphere || maxPlaneIdx < 0) continue;
+
+        if (maxSd <= 0) {
+          // Sphere center penetrated inside solid prism: push strictly outward!
+          // Bias toward the surfable face the sphere approached from using subPrev
+          let chosenIdx = maxPlaneIdx;
+          let bestScore = -Infinity;
+          for (let p = 0; p < ramp.planes.length; p += 1) {
+            const pl = ramp.planes[p];
+            const sd = pl.nx * this.pos.x + pl.ny * this.pos.y + pl.nz * this.pos.z - pl.d;
+            const prevSd = pl.nx * subPrevX + pl.ny * subPrevY + pl.nz * subPrevZ - pl.d;
+            let score = sd;
+            if (prevSd > -0.05) score += 2.0;
+            if (pl.isSurfFace && prevSd > -0.25) score += 3.0;
+            if (score > bestScore) {
+              bestScore = score;
+              chosenIdx = p;
+            }
+          }
+
+          const pl = ramp.planes[chosenIdx];
+          const sd = pl.nx * this.pos.x + pl.ny * this.pos.y + pl.nz * this.pos.z - pl.d;
+          const pen = PLAYER_RADIUS - sd;
+          this.pos.x += pl.nx * pen;
+          this.pos.y += pl.ny * pen;
+          this.pos.z += pl.nz * pen;
+
+          const vn = this.vel.x * pl.nx + this.vel.y * pl.ny + this.vel.z * pl.nz;
+          if (vn < 0) {
+            this.vel.x -= vn * pl.nx;
+            this.vel.y -= vn * pl.ny;
+            this.vel.z -= vn * pl.nz;
+          }
+
+          if (pl.isSurfFace && pl.ny > SURF_NORMAL_MIN_Y && pl.ny < PAD_NORMAL_MIN_Y) {
+            hitSurfNormal = { x: pl.nx, y: pl.ny, z: pl.nz };
+            hitSpineTangent = pl.spineTangent;
+          }
+          continue;
+        }
+
+        // Exterior contact (0 < maxSd < PLAYER_RADIUS): closest-point across triangles
+        let bestDistSq = PLAYER_RADIUS * PLAYER_RADIUS;
+        let bestCp: Vec3 | null = null;
+        let bestTri: PhysicsTri | null = null;
 
         for (let t = 0; t < ramp.physicsTris.length; t += 1) {
           const tri = ramp.physicsTris[t];
@@ -673,33 +760,44 @@ export class SurfSim {
           const dy = this.pos.y - cp.y;
           const dz = this.pos.z - cp.z;
           const distSq = dx * dx + dy * dy + dz * dz;
+          if (distSq < bestDistSq) {
+            bestDistSq = distSq;
+            bestCp = cp;
+            bestTri = tri;
+          }
+        }
 
-          if (distSq < PLAYER_RADIUS * PLAYER_RADIUS && distSq > 1e-12) {
-            const dist = Math.sqrt(distSq);
-            const nx = dx / dist;
-            const ny = dy / dist;
-            const nz = dz / dist;
+        if (bestCp && bestTri) {
+          const dist = Math.sqrt(bestDistSq);
+          let nx: number;
+          let ny: number;
+          let nz: number;
+          if (dist > 1e-6) {
+            nx = (this.pos.x - bestCp.x) / dist;
+            ny = (this.pos.y - bestCp.y) / dist;
+            nz = (this.pos.z - bestCp.z) / dist;
+          } else {
+            const pl = ramp.planes[maxPlaneIdx];
+            nx = pl.nx;
+            ny = pl.ny;
+            nz = pl.nz;
+          }
 
-            if (nx * tri.normal.x + ny * tri.normal.y + nz * tri.normal.z < -0.2) {
-              continue;
-            }
+          const pen = PLAYER_RADIUS - dist;
+          this.pos.x += nx * pen;
+          this.pos.y += ny * pen;
+          this.pos.z += nz * pen;
 
-            const pen = PLAYER_RADIUS - dist;
-            this.pos.x += nx * pen;
-            this.pos.y += ny * pen;
-            this.pos.z += nz * pen;
+          const vn = this.vel.x * nx + this.vel.y * ny + this.vel.z * nz;
+          if (vn < 0) {
+            this.vel.x -= vn * nx;
+            this.vel.y -= vn * ny;
+            this.vel.z -= vn * nz;
+          }
 
-            const vn = this.vel.x * nx + this.vel.y * ny + this.vel.z * nz;
-            if (vn < 0) {
-              this.vel.x -= vn * nx;
-              this.vel.y -= vn * ny;
-              this.vel.z -= vn * nz;
-            }
-
-            if (tri.isSurfFace && ny > SURF_NORMAL_MIN_Y && ny < PAD_NORMAL_MIN_Y) {
-              hitSurfNormal = { x: nx, y: ny, z: nz };
-              hitSpineTangent = tri.spineTangent;
-            }
+          if (bestTri.isSurfFace && ny > SURF_NORMAL_MIN_Y && ny < PAD_NORMAL_MIN_Y) {
+            hitSurfNormal = { x: nx, y: ny, z: nz };
+            hitSpineTangent = bestTri.spineTangent;
           }
         }
       }
@@ -746,13 +844,13 @@ export class SurfSim {
     }
   }
 
-  private checkBoostRings(): void {
+  private checkBoostRings(subPrevX: number, subPrevY: number, subPrevZ: number): void {
+    const subPrev = { x: subPrevX, y: subPrevY, z: subPrevZ };
     for (let i = 0; i < this.taggedRings.length; i += 1) {
       const tr = this.taggedRings[i];
       if (tr.cooldown > 0) continue;
-      if (tr.stage !== undefined && Math.abs(tr.stage - this.stage) > 1) continue;
       const ring = tr.ring;
-      if (segmentHitsBoostRing(this.prevPos, this.pos, ring)) {
+      if (segmentHitsBoostRing(subPrev, this.pos, ring)) {
         const fnLen = Math.hypot(ring.forward.x, ring.forward.y, ring.forward.z) || 1;
         this.vel.x += (ring.forward.x / fnLen) * ring.forwardBoost * PHYSICS.boostScale;
         this.vel.y = Math.max(
@@ -763,6 +861,22 @@ export class SurfSim {
         tr.cooldown = BOOST_COOLDOWN_SEC;
         this.boostFlash = 1;
         this.lastEvents.boostHit = true;
+      }
+    }
+  }
+
+  private checkFullHeightStageGates(subPrevZ: number): void {
+    if (this.finished) return;
+    for (let i = 0; i < this.pads.length; i += 1) {
+      const pad = this.pads[i];
+      if (pad.isFinish || pad.stage <= this.stage) continue;
+      if (
+        subPrevZ >= pad.center.z &&
+        this.pos.z < pad.center.z &&
+        Math.abs(this.pos.x - pad.center.x) <= Math.max(24, pad.size.x * 1.6)
+      ) {
+        this.lastEvents.stageCleared = this.stage;
+        this.stage = pad.stage;
       }
     }
   }
