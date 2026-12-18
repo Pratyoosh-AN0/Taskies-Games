@@ -2,17 +2,145 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#CFF1E4" />
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232fae7a'/%3E%3C/svg%3E"
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#2fae7a" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
     <title>Desktop Dash</title>
   </head>
   <body>
     <main id="app">
       <canvas id="game-canvas" aria-label="Desktop Dash 3D running course"></canvas>
+
+      <div id="hud" class="hud-bar hidden" aria-live="polite">
+        <div class="hud-pill"><span id="hud-distance">0 u</span></div>
+        <div class="hud-pill hud-gold">✓ <span id="hud-checkmarks">0</span></div>
+        <div class="hud-pill"><span id="hud-flow">1×</span></div>
+        <div class="hud-overdrive-wrap" aria-label="Overdrive charge">
+          <div id="hud-overdrive-fill" class="hud-overdrive-fill"></div>
+        </div>
+        <div id="hud-daily-badge" class="hud-pill hud-daily hidden">DAILY</div>
+      </div>
+
+      <div id="hud-controls" class="hud-controls">
+        <button
+          id="mute-btn"
+          class="icon-btn"
+          type="button"
+          data-ui-control
+          aria-label="Toggle sound"
+        >
+          <svg id="mute-ico-on" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 6h3l4-3v10L5 10H2V6z" fill="currentColor" />
+            <path
+              d="M11 5.2a4 4 0 0 1 0 5.6M13 3.5a6.5 6.5 0 0 1 0 9"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+          <svg id="mute-ico-off" class="hidden" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 6h3l4-3v10L5 10H2V6z" fill="currentColor" />
+            <path
+              d="M11.5 5.5l3 5m0-5l-3 5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button
+          id="pause-btn"
+          class="icon-btn"
+          type="button"
+          data-ui-control
+          aria-label="Pause game"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="3.5" y="2.5" width="3" height="11" rx="1" fill="currentColor" />
+            <rect x="9.5" y="2.5" width="3" height="11" rx="1" fill="currentColor" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="second-wind-banner" class="overlay-banner hidden" aria-live="polite">
+        Second Wind!
+      </div>
+      <div id="goal-toast" class="overlay-banner goal-toast hidden" aria-live="polite"></div>
+
+      <div id="death-overlay" class="overlay-death hidden" aria-live="polite">
+        <div class="death-card">
+          <div id="death-reason" class="death-reason">Fell into the gap</div>
+          <div id="death-best-gap" class="death-best-gap">0 u to Best</div>
+          <div id="death-goals" class="goals-list"></div>
+          <div class="death-prompt">Tap or Space to Retry</div>
+        </div>
+      </div>
+
+      <section
+        id="pause-overlay"
+        class="modal-overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pause-title"
+      >
+        <div class="modal-card" data-ui-control>
+          <h2 id="pause-title">Paused</h2>
+          <div class="modal-actions">
+            <button id="resume-btn" class="btn-primary" type="button" data-ui-control>Resume</button>
+            <button id="pause-restart-btn" class="btn-secondary" type="button" data-ui-control>
+              Restart Run
+            </button>
+            <div class="modal-row">
+              <button id="pause-mute-btn" class="btn-secondary" type="button" data-ui-control>
+                Sound: On
+              </button>
+              <button id="pause-haptics-btn" class="btn-secondary" type="button" data-ui-control>
+                Haptics: On
+              </button>
+            </div>
+            <button id="pause-daily-btn" class="btn-secondary" type="button" data-ui-control>
+              Daily Seed: Off (restarts run)
+            </button>
+            <div class="skin-section" data-ui-control>
+              <div id="skin-status" class="skin-status">Skins</div>
+              <div id="skin-picker" class="skin-picker" data-ui-control></div>
+            </div>
+            <div id="pause-goals" class="goals-list" data-ui-control></div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="rotate-overlay"
+        class="modal-overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Rotate your phone"
+      >
+        <div class="modal-card">
+          <div class="rotate-icon" aria-hidden="true">📱↻</div>
+          <h2>Rotate your phone</h2>
+          <p class="modal-sub">Desktop Dash plays in landscape.</p>
+        </div>
+      </section>
+
+      <section id="loading-overlay" class="modal-overlay" aria-label="Loading Desktop Dash">
+        <div class="modal-card">
+          <h2>Desktop Dash</h2>
+          <div class="loading-track">
+            <div id="loading-bar-fill" class="loading-fill"></div>
+          </div>
+        </div>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

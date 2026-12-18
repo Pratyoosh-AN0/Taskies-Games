@@ -9,4 +9,10 @@ export const CAMERA = {
   minLead: 0.4,
   maxLead: 2.6,
   leadFollowLambda: 10,
+
+  // Phase 2: vertical follow so springboard apexes stay framed on 844x390.
+  verticalFollowStartY: 2.2,
+  verticalFollowFactor: 0.65,
+  maxVerticalOffset: 4.5,
+  verticalFollowLambda: 8,
 } as const;

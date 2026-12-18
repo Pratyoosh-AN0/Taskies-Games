@@ -26,6 +26,7 @@ export default defineConfig({
     {
       name: 'desktop-chrome',
       testDir: './tests/ui',
+      testIgnore: /phase4-portrait\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
         channel: 'chromium',
@@ -35,9 +36,23 @@ export default defineConfig({
     {
       name: 'mobile-landscape',
       testDir: './tests/ui',
+      testIgnore: /phase4-portrait\.spec\.ts/,
       use: {
         ...devices['iPhone 13'],
         viewport: { width: 844, height: 390 },
+        hasTouch: true,
+        isMobile: true,
+        defaultBrowserType: 'chromium',
+        channel: 'chromium',
+      },
+    },
+    {
+      name: 'mobile-portrait',
+      testDir: './tests/ui',
+      testMatch: /phase4-portrait\.spec\.ts/,
+      use: {
+        ...devices['iPhone 13'],
+        viewport: { width: 390, height: 844 },
         hasTouch: true,
         isMobile: true,
         defaultBrowserType: 'chromium',

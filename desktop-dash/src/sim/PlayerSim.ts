@@ -31,6 +31,7 @@ export class PlayerSim {
   y = 0;
   vy = 0;
   boostVx = 0;
+  private baseRunSpeed: number = PHYSICS.runSpeed;
   grounded = true;
   airJumpsLeft = 1;
   jumpCutApplied = false;
@@ -52,7 +53,20 @@ export class PlayerSim {
   }
 
   get vx(): number {
-    return this.config.runSpeed + this.boostVx;
+    return this.baseRunSpeed + this.boostVx;
+  }
+
+  setBaseRunSpeed(speed: number): void {
+    if (Number.isFinite(speed) && speed >= 0) {
+      this.baseRunSpeed = speed;
+    }
+  }
+
+  snapPosition(x: number, y: number): void {
+    this.x = x;
+    this.y = y;
+    this.prevX = x;
+    this.prevY = y;
   }
 
   reset(): void {
@@ -62,6 +76,7 @@ export class PlayerSim {
     this.prevY = this.y;
     this.vy = 0;
     this.boostVx = 0;
+    this.baseRunSpeed = this.config.runSpeed;
     this.grounded = true;
     this.airJumpsLeft = 1;
     this.jumpCutApplied = false;
@@ -91,17 +106,41 @@ export class PlayerSim {
   }
 
   step(dt: number, input: PlayerInput, groundY: number | null): void {
+    this.stepKinematics(dt, input, groundY, false);
+
+    if (groundY !== null && this.y - this.halfHeight <= groundY && this.vy <= 0) {
+      this.resolveLanding(groundY, input);
+    } else if (groundY === null || this.y - this.halfHeight > groundY) {
+      this.grounded = false;
+    }
+    this.tickTimers(dt);
+  }
+
+  /**
+   * Advances horizontal/vertical kinematics without resolving terrain landing.
+   * Used directly by CourseSim for multi-platform swept collision resolution.
+   * When `preservePrev` is true, `prevX`/`prevY` are kept as-is (e.g. captured
+   * before moving-platform carry) so render interpolation stays smooth.
+   */
+  stepKinematics(
+    dt: number,
+    input: PlayerInput,
+    supportHintY: number | null,
+    preservePrev = false,
+  ): void {
     const c = this.config;
 
-    this.prevX = this.x;
-    this.prevY = this.y;
+    if (!preservePrev) {
+      this.prevX = this.x;
+      this.prevY = this.y;
+    }
     this.justSlammed = false;
 
     // Support check at the top of the step. Losing support starts the exact
     // coyote window on this step; while supported it stays refreshed.
     if (this.grounded) {
       const supported =
-        groundY !== null && this.y - this.halfHeight <= groundY + SUPPORT_EPSILON;
+        supportHintY !== null && this.y - this.halfHeight <= supportHintY + SUPPORT_EPSILON;
       if (supported) {
         this.coyoteTimer = c.coyoteTime;
       } else {
@@ -123,8 +162,8 @@ export class PlayerSim {
       } else if (this.airJumpsLeft > 0) {
         const nearGround =
           this.vy <= 0 &&
-          groundY !== null &&
-          this.timeToTouchdown(groundY) <= c.nearGroundWindow;
+          supportHintY !== null &&
+          this.timeToTouchdown(supportHintY) <= c.nearGroundWindow;
         if (!nearGround) {
           this.triggerAirJump();
           jumped = true;
@@ -150,7 +189,7 @@ export class PlayerSim {
       this.jumpCutApplied = true;
     }
 
-    this.x += (c.runSpeed + this.boostVx) * dt;
+    this.x += (this.baseRunSpeed + this.boostVx) * dt;
     this.boostVx *= Math.exp(-c.boostDrag * dt);
     if (Math.abs(this.boostVx) < BOOST_SNAP_EPSILON) {
       this.boostVx = 0;
@@ -158,31 +197,9 @@ export class PlayerSim {
 
     this.vy += c.gravity * dt;
     this.y += this.vy * dt;
+  }
 
-    if (groundY !== null && this.y - this.halfHeight <= groundY && this.vy <= 0) {
-      this.y = groundY + this.halfHeight;
-      this.vy = 0;
-      this.grounded = true;
-      this.airJumpsLeft = 1;
-      this.jumpCutApplied = false;
-      this.coyoteTimer = c.coyoteTime;
-
-      if (this.slamming) {
-        this.justSlammed = true;
-        this.slamming = false;
-      }
-
-      if (this.bufferTimer > 0) {
-        this.triggerGroundJump();
-        if (!input.jumpHeld) {
-          this.vy *= c.jumpCutMultiplier;
-          this.jumpCutApplied = true;
-        }
-      }
-    } else if (groundY === null || this.y - this.halfHeight > groundY) {
-      this.grounded = false;
-    }
-
+  tickTimers(dt: number): void {
     this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
     if (this.coyoteTimer <= TIMER_EPSILON) {
       this.coyoteTimer = 0;
@@ -191,6 +208,34 @@ export class PlayerSim {
     if (this.bufferTimer <= TIMER_EPSILON) {
       this.bufferTimer = 0;
     }
+  }
+
+  resolveLanding(surfaceY: number, input: PlayerInput): void {
+    const c = this.config;
+    this.y = surfaceY + this.halfHeight;
+    this.vy = 0;
+    this.grounded = true;
+    this.airJumpsLeft = 1;
+    this.jumpCutApplied = false;
+    this.coyoteTimer = c.coyoteTime;
+
+    if (this.slamming) {
+      this.justSlammed = true;
+      this.slamming = false;
+    }
+
+    if (this.bufferTimer > 0) {
+      this.triggerGroundJump();
+      if (!input.jumpHeld) {
+        this.vy *= c.jumpCutMultiplier;
+        this.jumpCutApplied = true;
+      }
+    }
+  }
+
+  clampCeiling(ceilingBottomY: number): void {
+    this.y = ceilingBottomY - this.halfHeight;
+    this.vy = Math.min(this.vy, 0);
   }
 
   private triggerGroundJump(): void {

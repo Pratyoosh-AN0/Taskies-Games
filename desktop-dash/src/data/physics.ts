@@ -14,6 +14,21 @@ export const PHYSICS = {
   coyoteTime: 0.08,
   jumpBufferTime: 0.10,
   nearGroundWindow: 0.05,
+
+  // Phase 2
+  runSpeedMin: 8.0,
+  runSpeedMax: 14.0,
+  speedRampDurationSec: 90,
+  lipForgiveness: 0.14,
+  pitFallY: -6.0,
+  deathInputGuardMs: 120,
+  validatorSafetyMargin: 0.75,
+  minLandingPadWidth: 2.2,
+  maxMovingPlatformHorizSpeed: 3.0,
+  /** Swept-collision tolerance (units). */
+  sweepEpsilon: 0.04,
+  /** Max upward speed at which a lip step-up is still allowed. */
+  lipMaxRisingSpeed: 2.0,
 } as const;
 
 export type PhysicsConfig = typeof PHYSICS;

@@ -73,7 +73,7 @@ test('Phase 1 feel: auto-run, jump, double jump, slam, zero-lag camera and groun
   });
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
-  await page.goto('/');
+  await page.goto('/?mode=flat');
   await page.waitForSelector('#game-canvas', { state: 'visible' });
   await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 10);
 
@@ -251,8 +251,10 @@ test('Phase 1 feel: auto-run, jump, double jump, slam, zero-lag camera and groun
     { timeout: 1500 },
   );
   await page.waitForTimeout(140);
+  const screenshotDir =
+    process.env.UPDATE_ARTIFACTS === '1' ? 'artifacts' : 'test-results';
   await page.screenshot({
-    path: `artifacts/phase1-${isMobile ? 'mobile-landscape' : 'desktop'}.png`,
+    path: `${screenshotDir}/phase1-${isMobile ? 'mobile-landscape' : 'desktop'}.png`,
   });
   if (isMobile) {
     await dispatchPointer(page, 'pointerup', 31, center.x, center.y, true);
@@ -285,7 +287,9 @@ test('Phase 1 feel: auto-run, jump, double jump, slam, zero-lag camera and groun
       ),
     ).toBeLessThan(1e-6);
     expect(wide.camera.lead).toBeLessThanOrEqual(2.6 + 1e-6);
-    await page.screenshot({ path: 'artifacts/phase1-ultrawide.png' });
+    const screenshotDirWide =
+      process.env.UPDATE_ARTIFACTS === '1' ? 'artifacts' : 'test-results';
+    await page.screenshot({ path: `${screenshotDirWide}/phase1-ultrawide.png` });
   }
 
   expect(consoleErrors).toEqual([]);
