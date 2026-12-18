@@ -93,4 +93,33 @@ test.describe('Phase 6 Block Buster Visuals, Viewmodel, Ragdolls & Mobile Shell'
 
     expect(errors).toEqual([]);
   });
+
+  test('Pixel 8a landscape (915x412) starts paused until tap and fits within mobile budgets', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile-landscape', 'Pixel 8a check runs on mobile-landscape project');
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    });
+
+    await page.setViewportSize({ width: 915, height: 412 });
+    await page.goto('/?seed=7&mobile=1');
+    await page.waitForFunction(() => Boolean(window.__CITY_DIAGNOSTICS__));
+
+    await expect(page).toHaveTitle(/Block Buster/i);
+    await expect(page.locator('#lock-overlay')).toBeVisible();
+    const initialDiag = await page.evaluate(() => window.__CITY_DIAGNOSTICS__!);
+    expect(initialDiag.paused).toBe(true);
+    expect(initialDiag.dpr).toBeLessThanOrEqual(1.5);
+    expect(initialDiag.calls).toBeLessThanOrEqual(25);
+
+    await page.locator('#resume-btn').click();
+    await expect(page.locator('#lock-overlay')).toBeHidden();
+    const playingDiag = await page.evaluate(() => window.__CITY_DIAGNOSTICS__!);
+    expect(playingDiag.paused).toBe(false);
+    expect(playingDiag.calls).toBeLessThanOrEqual(25);
+    expect(errors).toEqual([]);
+  });
 });

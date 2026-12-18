@@ -160,7 +160,7 @@ export class Game {
   private readonly slowMoToppledIds = new Set<number>();
 
   private pointerLocked = false;
-  private paused = false;
+  private paused = true;
   private portraitPaused = false;
   private resultsShown = false;
   private resultsOpenedAtMs = 0;
@@ -202,6 +202,7 @@ export class Game {
       isMobile: this.mobileProfile,
       sliceMode: cfg.slice,
     });
+    this.sim.run.paused = true;
     this.view = new CityView(this.mobileProfile);
     this.viewmodel = new ViewmodelView();
     this.view.rebuildStaticCity(this.sim);
