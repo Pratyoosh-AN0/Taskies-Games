@@ -31,9 +31,15 @@ export class SkyDome {
           vec3 c = mix(uLow, uMid, smoothstep(0.0, 0.26, y)); c = mix(c, uTop, smoothstep(0.18, 0.85, y));
           float s = max(dot(d, uSun), 0.0);
           vec2 q = d.xz / (y + 0.22) * 1.15 + uTime * 0.006;
-          float cl = smoothstep(0.50, 0.78, fbm(q)) * smoothstep(0.04, 0.28, y);
-          vec3 cc = mix(vec3(0.86, 0.82, 0.90), vec3(1.25, 1.12, 0.98), smoothstep(0.45, 0.85, fbm(q + uSun.xz * 0.16)) * 0.5 + 0.5);
-          c = mix(c, cc, cl * 0.85);
+          if (y > 0.04) {
+            float f = fbm(q);
+            float cl = smoothstep(0.50, 0.78, f) * smoothstep(0.04, 0.28, y);
+            if (cl > 0.001) {
+              float lit = smoothstep(0.45, 0.85, n(q * 1.7 + uSun.xz * 0.3) * 0.6 + f * 0.4);
+              vec3 cc = mix(vec3(0.86, 0.82, 0.90), vec3(1.25, 1.12, 0.98), lit * 0.5 + 0.5);
+              c = mix(c, cc, cl * 0.85);
+            }
+          }
           c += vec3(1.0, 0.70, 0.36) * (pow(s, 7.0) * 0.30 + pow(s, 240.0) * 3.0);
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
@@ -42,7 +48,9 @@ export class SkyDome {
     });
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(100, 24, 16), mat);
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -1;
+    // Drawn after the opaque scene: depth is 1.0 at the far plane, so pixels already covered
+    // by buildings/ground fail the depth test and never run the cloud shader.
+    this.mesh.renderOrder = 1000;
   }
 
   update(camera: THREE.Camera, dt: number): void {
