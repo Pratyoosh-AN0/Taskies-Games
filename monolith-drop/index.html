@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#110e14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Monolith Drop</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Monolith Drop 3D puzzle"></canvas>
+
+      <header id="hud" aria-label="Game status">
+        <div class="hud-stats">
+          <div class="hud-pill">
+            <span id="hud-mode-label" class="hud-label">Stage</span>
+            <span id="hud-stage" class="hud-value">1 / 12</span>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-label">Layer</span>
+            <span id="hud-layer" class="hud-value">1 / 1</span>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-label">Moves</span>
+            <span id="hud-moves" class="hud-value">0 / 7</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button
+            id="btn-menu"
+            class="hud-btn"
+            type="button"
+            data-ui-control="true"
+            aria-label="Open menu"
+            title="Menu (P / Esc)"
+          >
+            ☰
+          </button>
+          <button
+            id="btn-hint"
+            class="hud-btn"
+            type="button"
+            data-ui-control="true"
+            aria-label="Show hint"
+            title="Hint (H)"
+          >
+            ?
+          </button>
+          <button
+            id="btn-mute"
+            class="hud-btn"
+            type="button"
+            data-ui-control="true"
+            aria-label="Toggle sound"
+            title="Mute (M)"
+          >
+            🔊
+          </button>
+          <button
+            id="btn-randomize"
+            class="hud-btn hidden"
+            type="button"
+            data-ui-control="true"
+            aria-label="Randomize map"
+            title="Random Drop"
+          >
+            🎲
+          </button>
+          <button
+            id="btn-undo"
+            class="hud-btn"
+            type="button"
+            data-ui-control="true"
+            aria-label="Undo last move"
+            title="Undo (Z)"
+          >
+            ↩
+          </button>
+          <button
+            id="btn-restart"
+            class="hud-btn"
+            type="button"
+            data-ui-control="true"
+            aria-label="Restart stage"
+            title="Restart (R)"
+          >
+            ↻
+          </button>
+        </div>
+      </header>
+
+      <div id="hud-toast" class="hud-toast hidden" role="status" aria-live="polite"></div>
+
+      <div id="tutorial-overlay" class="tutorial-overlay hidden" aria-live="polite">
+        <div class="tutorial-pill">
+          <span id="tutorial-text" class="tutorial-text">Swipe or WASD / Arrows to roll</span>
+          <button
+            id="btn-tutorial-skip"
+            class="tutorial-skip"
+            type="button"
+            data-ui-control="true"
+            aria-label="Skip tutorial"
+          >
+            Skip
+          </button>
+        </div>
+      </div>
+
+      <section
+        id="clear-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="clear-title"
+      >
+        <div class="overlay-card" data-ui-control="true">
+          <p class="overlay-eyebrow" id="clear-stage-name">Stage 1</p>
+          <h1 id="clear-title">Monolith Cleared</h1>
+          <div id="clear-stars" class="stars" aria-label="Star rating">★★★</div>
+          <p id="clear-summary" class="summary">Moves: 7 / Par: 7</p>
+
+          <div class="overlay-buttons">
+            <button id="btn-replay" class="btn-secondary" type="button" data-ui-control="true">
+              Replay
+            </button>
+            <button id="btn-next" class="btn-primary" type="button" data-ui-control="true">
+              Next Stage
+            </button>
+          </div>
+
+          <div id="stage-switcher" class="stage-switcher" aria-label="Select stage"></div>
+        </div>
+      </section>
+
+      <section
+        id="menu-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="menu-title"
+      >
+        <div class="menu-drawer" data-ui-control="true">
+          <div class="menu-header">
+            <div>
+              <p class="overlay-eyebrow">Monolith Drop</p>
+              <h2 id="menu-title">Campaign &amp; Finishes</h2>
+            </div>
+            <button
+              id="btn-menu-close"
+              class="hud-btn"
+              type="button"
+              data-ui-control="true"
+              aria-label="Resume game"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="menu-section">
+            <div class="menu-section-head">
+              <span>Daily Challenge</span>
+              <span id="menu-daily-best" class="menu-badge">Unplayed</span>
+            </div>
+            <button id="btn-start-daily" class="btn-secondary btn-full" type="button" data-ui-control="true">
+              Play Daily (3 Floors)
+            </button>
+          </div>
+
+          <div class="menu-section">
+            <div class="menu-section-head">
+              <span>Endless Mode</span>
+              <span id="menu-endless-best" class="menu-badge">Best: Floor 0</span>
+            </div>
+            <button id="btn-start-endless" class="btn-primary btn-full" type="button" data-ui-control="true">
+              Play Endless Mode
+            </button>
+            <button id="btn-menu-randomize" class="btn-secondary btn-full" type="button" data-ui-control="true">
+              Random Drop Map
+            </button>
+          </div>
+
+          <div class="menu-section">
+            <div class="menu-section-head">
+              <span>Campaign Stages</span>
+              <span id="menu-total-stars" class="menu-badge">0 / 36 ★</span>
+            </div>
+            <div id="menu-stage-grid" class="menu-stage-grid"></div>
+          </div>
+
+          <div class="menu-section">
+            <div class="menu-section-head">
+              <span>Metallic Finishes</span>
+            </div>
+            <div id="menu-skin-grid" class="menu-skin-grid"></div>
+          </div>
+
+          <div class="menu-footer">
+            <button id="btn-menu-mute" class="btn-secondary" type="button" data-ui-control="true">
+              Sound: On
+            </button>
+            <button id="btn-menu-haptics" class="btn-secondary" type="button" data-ui-control="true">
+              Haptics: On
+            </button>
+            <button id="btn-menu-tutorial" class="btn-secondary" type="button" data-ui-control="true">
+              Replay Tutorial
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "name": "monolith-drop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5194",
+    "icons": "node scripts/generate-icons.mjs",
+    "build": "npm run icons && tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4194",
+    "test": "playwright test",
+    "check:pwa": "node scripts/check-pwa.mjs"
+  },
+  "dependencies": {
+    "three": "0.184.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.60.0",
+    "@types/node": "25.9.0",
+    "@types/three": "0.184.1",
+    "pngjs": "7.0.0",
+    "typescript": "6.0.3",
+    "vite": "8.0.13",
+    "vite-plugin-pwa": "2.0.0"
+  }
+}
