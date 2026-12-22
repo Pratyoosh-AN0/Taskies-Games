@@ -37,16 +37,20 @@ circle-vs-circle) so arbitrary wall lines and round bumpers stay solid at top sp
 
 ## Phone shell (Phase 4)
 
-Full screen, portrait rotate prompt, pause on tab-hide/rotate, touch + keyboard input,
-audio unlocked on first tap, loading bar — all per the Platform rules in Part A.
+Full screen, **adaptive orientation** (`manifest.orientation: "any"` — seamlessly playable in both portrait `390×844` and landscape `844×390`, with no blocking `OrientationGate`), unified pause coordinator (`'user' | 'hidden' | 'blur' | 'contextlost'`), touch + keyboard input, audio unlocked on first tap, mute & haptics toggles, loading bar, `AdaptiveDpr` (`[1, 2]`), and PWA/offline caching via `vite-plugin-pwa`.
 
-## Feel and polish (Phase 5)
+## Feel, juice & attractive procedural audio (Phase 5)
 
-- Squash on each bounce, sound pitch following ball speed.
-- A short ball trail at high speed.
-- Ball rattles around the cup before dropping.
-- Small camera shake on hard wall hits; vibration on the cup drop (with an off switch).
-- Models for the desk props (mug, stapler, pencil, paperclip bridge).
+- **Physical rolling spin & shear-free impact squash (`BallView.ts`):** `rotateOnWorldAxis` rolling spin on the inner dimpled sphere; damped elastic squash-and-stretch on a separate outer `squashPivot` aligned to the impact normal (skipped under `prefers-reduced-motion`).
+- **Pre-warmed high-speed ball trail (`BallView.ts`):** Single preallocated `InstancedMesh` of 20 fading beads (warmed at scale `0` on init, emitted above `6.5 u/s`, cleared on reset/ink/hole swap).
+- **Cup rim spiral rattle (`GolfSim.ts` + `Game.ts`):** Smooth `0.28 s` sinking phase — decaying rim spiral (`0.08 u -> 0`) over the first `0.12 s` synced to `playCupRattle()`, then clean vertical drop to `cupY - sinkDepth` and hard lock (`x = prevX = cup.x`, `z = prevZ = cup.z`, `vx = vy = vz = 0`) for zero post-hole jitter.
+- **Impact camera shake & tactile haptics (`CameraRig.ts` + `Game.ts`):** Subtle trauma-based shake on hard impacts (`impactSpeed > 7.5 u/s`, skipped under `prefers-reduced-motion`, zeroed immediately on drag-aim start); optional vibration patterns via `@shell/platform` `Haptics` (`desk-golf:v1:haptics`).
+- **Studio-grade procedural Web Audio (`src/audio/SoundFx.ts`):**
+  - Built on `@shell/audio` `AudioManager` (`desk-golf:v1:muted`), unlocking `'suspended'`/`'interrupted'` contexts on first gesture.
+  - Master `DynamicsCompressorNode`, single preallocated reusable noise buffer, and single preallocated `~0.35 s` stereo room `ConvolverNode` impulse response (`~18%` wet reverb send — zero per-event `AudioBuffer` allocations).
+  - `>= 40 ms` per-cue cooldown, `onended` disconnect on all one-shot nodes, subtle `StereoPannerNode` panning by ball X, and `±5%` pitch jitter.
+  - Velocity-scaled, theme-aware cues: soft wooden `playAimTick`, 3-layer acoustic `playPutt`, persistent filtered turf roll whisper (`updateRollAudio`), theme-tinted `playWallBounce`, 3-partial ceramic `playMugBounce`, `playGateBounce`, `playDropLand`, elastic `playBoost`, `playInkSplash` + bubbles, plastic `playCupRattle`, `playCupDrop` with marimba/harp fanfare (`Ace` maj9 arpeggio, `Birdie` triad, `Par` chime, `Bogey` cadence), whisper-quiet `setThemeAmbience` air bed, and crisp `playUiClick`.
+- Models for the desk props (mug, stapler ramp, spinning pencil gate, elevated bridge).
 
 ## Deferred shared-shell modules this game needs first
 

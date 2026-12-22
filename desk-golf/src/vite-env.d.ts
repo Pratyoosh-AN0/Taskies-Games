@@ -1,14 +1,53 @@
 /// <reference types="vite/client" />
+/// <reference types="vite-plugin-pwa/client" />
+
+export type DeskGolfMode = 'infinite' | 'course' | 'survival' | 'daily';
 
 interface ThreeGameDiagnostics {
   frame: number;
   elapsed: number;
   fixedSteps: number;
+  loadingComplete: boolean;
+  muted: boolean;
+  hapticsEnabled: boolean;
   paused: boolean;
+  mode: DeskGolfMode;
   state: 'aiming' | 'rolling' | 'holed';
   strokes: number;
+  holeIndex: number;
+  holeCount: number;
+  holeName: string;
+  par: number;
+  stars: number;
+  runSeed: number;
+  holeArchetype: string;
+  holeFingerprint: string;
+  wallCount: number;
+  obstacleSummary: string;
+  inkResets: number;
+  inSticky: boolean;
+  inRamp: boolean;
+  simTime: number;
+  timeScale: number;
+  sinking: boolean;
+  cameraMode: 'follow' | 'overview';
+  themeId: string;
+  biomeTour: boolean;
+  scorecardOpen: boolean;
+  modesOpen: boolean;
+  survivalBank: number;
+  survivalCleared: number;
+  survivalBest: number;
+  survivalGameOver: boolean;
+  dailyDateKey: string;
+  dailyLocked: boolean;
+  ghostActive: boolean;
+  totalStrokes: number;
+  totalPar: number;
+  totalStars: number;
   ball: {
     x: number;
+    y: number;
     z: number;
     vx: number;
     vz: number;
@@ -18,6 +57,7 @@ interface ThreeGameDiagnostics {
   };
   aim: {
     active: boolean;
+    inDeadZone: boolean;
     directionX: number;
     directionZ: number;
     pull: number;
@@ -59,6 +99,21 @@ interface ThreeGameTestHooks {
   setState(name: string): { state: string };
   setPausedForScreenshot(paused: boolean): void;
   screenPointOf(worldX: number, worldZ: number): { x: number; y: number };
+  loadHole(index: number): void;
+  openScorecard(open: boolean): void;
+  startMode(mode: DeskGolfMode, dateKey?: string): void;
+  toggleCamera(): 'follow' | 'overview';
+  setTheme(id: string): void;
+  skipIntro(): void;
+  nextRandomHole(): void;
+  getModeState(): {
+    mode: DeskGolfMode;
+    survivalBank: number;
+    survivalCleared: number;
+    survivalGameOver: boolean;
+    dailyDateKey: string;
+    dailyLocked: boolean;
+  };
 }
 
 declare global {

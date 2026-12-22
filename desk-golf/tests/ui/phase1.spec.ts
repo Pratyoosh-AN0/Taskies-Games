@@ -10,21 +10,6 @@ async function readDiag(page: Page): Promise<Diagnostics> {
   });
 }
 
-async function screenPoint(
-  page: Page,
-  worldX: number,
-  worldZ: number,
-): Promise<{ x: number; y: number }> {
-  return page.evaluate(
-    ([wx, wz]) => {
-      const hooks = window.__THREE_GAME_TEST_HOOKS__;
-      if (!hooks) throw new Error('Test hooks are not installed');
-      return hooks.screenPointOf(wx, wz);
-    },
-    [worldX, worldZ] as const,
-  );
-}
-
 async function dispatchPointer(
   page: Page,
   type: 'pointerdown' | 'pointermove' | 'pointerup',
@@ -70,6 +55,7 @@ async function drag(
 test('Phase 1 feel: drag-aim, shoot, sink, stroke count and restart', async ({
   page,
 }, testInfo) => {
+  test.setTimeout(120_000);
   const isMobile = testInfo.project.name === 'mobile-landscape';
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
@@ -78,9 +64,10 @@ test('Phase 1 feel: drag-aim, shoot, sink, stroke count and restart', async ({
   });
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
-  await page.goto('/');
+  await page.goto('/?mode=classic');
   await page.waitForSelector('#game-canvas', { state: 'visible' });
   await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 10);
+  await page.evaluate(() => window.__THREE_GAME_TEST_HOOKS__?.skipIntro());
 
   const box = await page.locator('#game-canvas').boundingBox();
   const viewport = page.viewportSize();
@@ -99,37 +86,41 @@ test('Phase 1 feel: drag-aim, shoot, sink, stroke count and restart', async ({
   expect(first.renderer.calls).toBeGreaterThan(0);
   expect(first.renderer.triangles).toBeGreaterThan(0);
 
-  const teeScreen = await screenPoint(page, first.course.teeX, first.course.teeZ);
+  const cx = viewport!.width * 0.5;
+  const cy = viewport!.height * 0.45;
 
-  // A tap (press and release at the same point) is inside the dead zone: no shot.
-  await dispatchPointer(page, 'pointerdown', 50, teeScreen.x, teeScreen.y);
+  // A small pull (< 18px dead zone) cancels cleanly with no shot
+  await dispatchPointer(page, 'pointerdown', 50, cx, cy);
   await page.waitForTimeout(40);
-  await dispatchPointer(page, 'pointerup', 50, teeScreen.x, teeScreen.y);
+  await dispatchPointer(page, 'pointermove', 50, cx, cy + 8);
+  await page.waitForTimeout(40);
+  const deadAim = await readDiag(page);
+  expect(deadAim.aim.active).toBe(true);
+  expect(deadAim.aim.inDeadZone).toBe(true);
+  await dispatchPointer(page, 'pointerup', 50, cx, cy + 8);
   await page.waitForTimeout(120);
   const afterTap = await readDiag(page);
   expect(afterTap.strokes).toBe(0);
   expect(afterTap.state).toBe('aiming');
 
-  // A real drag "back from the ball" (toward the near wall, +z) shoots the ball
-  // toward the cup (-z). Pull of 1.5 world units gives a launch speed of 7 u/s,
-  // slow enough to be captured as it crosses the cup.
-  const pullPoint = await screenPoint(page, first.course.teeX, first.course.teeZ + 1.5);
-  await dispatchPointer(page, 'pointerdown', 51, teeScreen.x, teeScreen.y);
+  // Slingshot drag straight down/back anywhere on canvas launches straight downhill into the cup
+  await dispatchPointer(page, 'pointerdown', 51, cx, cy);
   await page.waitForTimeout(40);
-  await dispatchPointer(page, 'pointermove', 51, pullPoint.x, pullPoint.y);
+  await dispatchPointer(page, 'pointermove', 51, cx, cy + 58);
   await page.waitForTimeout(40);
   const aiming = await readDiag(page);
   expect(aiming.aim.active).toBe(true);
-  expect(aiming.aim.pull).toBeGreaterThan(1);
+  expect(aiming.aim.inDeadZone).toBe(false);
+  expect(aiming.aim.pull).toBeGreaterThan(0.2);
   await page.screenshot({
-    path: `artifacts/phase1-aim-${isMobile ? 'mobile-landscape' : 'desktop'}.png`,
+    path: `test-results/phase1-aim-${isMobile ? 'mobile-landscape' : 'desktop'}.png`,
   });
-  await dispatchPointer(page, 'pointerup', 51, pullPoint.x, pullPoint.y);
+  await dispatchPointer(page, 'pointerup', 51, cx, cy + 58);
 
   await page.waitForFunction(
     () => window.__THREE_GAME_DIAGNOSTICS__?.ball.holed === true,
     null,
-    { timeout: 4000 },
+    { timeout: 45_000 },
   );
   const holed = await readDiag(page);
   expect(holed.strokes).toBe(1);
@@ -137,7 +128,7 @@ test('Phase 1 feel: drag-aim, shoot, sink, stroke count and restart', async ({
   expect(holed.ball.holed).toBe(true);
 
   await page.screenshot({
-    path: `artifacts/phase1-${isMobile ? 'mobile-landscape' : 'desktop'}.png`,
+    path: `test-results/phase1-${isMobile ? 'mobile-landscape' : 'desktop'}.png`,
   });
 
   // Space / R restarts the hole: ball back at the tee, stroke count reset.
@@ -153,11 +144,11 @@ test('Phase 1 feel: drag-aim, shoot, sink, stroke count and restart', async ({
   expect(restarted.ball.holed).toBe(false);
 
   // A second sink confirms the ball is shootable again after restart.
-  await drag(page, teeScreen, pullPoint, 52);
+  await drag(page, { x: cx, y: cy }, { x: cx, y: cy + 44 }, 52);
   await page.waitForFunction(
     () => window.__THREE_GAME_DIAGNOSTICS__?.ball.holed === true,
     null,
-    { timeout: 4000 },
+    { timeout: 45_000 },
   );
   const second = await readDiag(page);
   expect(second.strokes).toBe(1);

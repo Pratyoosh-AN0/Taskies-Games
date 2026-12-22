@@ -16,9 +16,11 @@
     "paths": {
       "@shell/headless": ["../shared/shell/src/headless.ts"],
       "@shell/three": ["../shared/shell/src/three.ts"],
+      "@shell/audio": ["../shared/shell/src/audio.ts"],
+      "@shell/platform": ["../shared/shell/src/platform.ts"],
       "three": ["./node_modules/@types/three"],
       "three/*": ["./node_modules/@types/three/*"]
     }
   },
-  "include": ["src", "tests", "playwright.config.ts", "vite.config.ts", "../shared/shell/src"]
+  "include": ["src", "tests", "playwright.config.ts", "vite.config.ts"]
 }

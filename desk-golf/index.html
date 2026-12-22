@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#2fae7a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232fae7a'/%3E%3C/svg%3E"
@@ -12,7 +13,257 @@
   </head>
   <body>
     <main id="app">
+      <div id="loading-overlay" class="loading-overlay" aria-live="polite">
+        <div class="loading-card">
+          <div class="loading-title">Desk Golf</div>
+          <div class="loading-track"><div id="loading-bar-fill" class="loading-fill"></div></div>
+        </div>
+      </div>
       <canvas id="game-canvas" aria-label="Desk Golf 3D mini golf course"></canvas>
+
+      <header id="hud" aria-label="Course status">
+        <div class="hud-pills">
+          <div class="hud-pill">
+            <span id="hud-hole-label" class="hud-value">Hole 1/9 · Straight</span>
+            <span id="hud-par-label" class="hud-sub">Par 2</span>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-sub">Strokes</span>
+            <span id="hud-strokes" class="hud-value">0</span>
+          </div>
+          <div id="hud-bank-pill" class="hud-pill hidden">
+            <span class="hud-sub">Bank</span>
+            <span id="hud-bank" class="hud-value">12</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button
+            id="btn-next-random"
+            class="hud-btn"
+            type="button"
+            aria-label="New random hole"
+            title="New Random Hole"
+            data-ui-control="true"
+          >
+            🎲
+          </button>
+          <button
+            id="btn-camera"
+            class="hud-btn hud-btn-wide"
+            type="button"
+            data-ui-control="true"
+            aria-label="Toggle overview camera"
+            title="Toggle Overview (V)"
+          >
+            Overview
+          </button>
+          <button
+            id="btn-mute"
+            class="hud-btn"
+            type="button"
+            data-ui-control="true"
+            aria-label="Toggle sound"
+            title="Mute (M)"
+          >
+            🔊
+          </button>
+          <button
+            id="btn-modes"
+            class="hud-btn hud-btn-wide"
+            type="button"
+            data-ui-control="true"
+            aria-label="Open game modes"
+          >
+            Modes
+          </button>
+          <button
+            id="btn-restart"
+            class="hud-btn"
+            type="button"
+            data-ui-control="true"
+            aria-label="Restart hole"
+            title="Restart hole (R / Space)"
+          >
+            ↻
+          </button>
+          <button
+            id="btn-scorecard"
+            class="hud-btn hud-btn-wide"
+            type="button"
+            data-ui-control="true"
+            aria-label="Open scorecard"
+          >
+            Scorecard
+          </button>
+        </div>
+      </header>
+
+      <div id="ink-toast" class="ink-toast hidden" role="status" aria-live="polite">INK! +1</div>
+      <div id="aim-cue" class="aim-cue" role="status" aria-live="polite">Drag back anywhere to putt</div>
+
+      <section
+        id="hole-complete-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hole-complete-title"
+      >
+        <div class="modal-card" data-ui-control="true">
+          <p id="hole-complete-eyebrow" class="modal-eyebrow">Hole 1 · Straight</p>
+          <h2 id="hole-complete-title">Hole in One!</h2>
+          <div id="hole-complete-stars" class="modal-stars" aria-label="Stars earned">★★★</div>
+          <p id="hole-complete-summary" class="modal-summary">Strokes: 1 · Par: 2</p>
+          <div class="modal-actions">
+            <button id="btn-retry" class="btn-secondary" type="button" data-ui-control="true">
+              Retry
+            </button>
+            <button id="btn-next-hole" class="btn-primary" type="button" data-ui-control="true">
+              Next Hole
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="modes-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modes-title"
+      >
+        <div class="modal-card scorecard-card" data-ui-control="true">
+          <div class="scorecard-head">
+            <div>
+              <p class="modal-eyebrow">Desk Golf</p>
+              <h2 id="modes-title">Game Modes</h2>
+            </div>
+            <button
+              id="btn-modes-close"
+              class="hud-btn"
+              type="button"
+              data-ui-control="true"
+              aria-label="Close modes"
+            >
+              ✕
+            </button>
+          </div>
+          <div class="mode-list">
+            <button id="btn-mode-infinite" class="btn-primary btn-mode" type="button" data-ui-control="true">
+              <span>Infinite Random</span>
+              <span class="mode-meta">Fresh 3D holes</span>
+            </button>
+            <button id="btn-mode-course" class="btn-secondary btn-mode" type="button" data-ui-control="true">
+              <span>Classic 9-Hole</span>
+              <span class="mode-meta">Par 27</span>
+            </button>
+            <button id="btn-mode-survival" class="btn-secondary btn-mode" type="button" data-ui-control="true">
+              <span>Survival Mode (12 Bank)</span>
+              <span id="survival-pb-label" class="mode-meta">Best: 0</span>
+            </button>
+            <button id="btn-mode-daily" class="btn-secondary btn-mode" type="button" data-ui-control="true">
+              <span>Daily Hole</span>
+              <span id="daily-status-label" class="mode-meta">Unplayed</span>
+            </button>
+          </div>
+          <div class="theme-section">
+            <div class="theme-head">
+              <span class="modal-eyebrow">Desk Theme</span>
+              <button id="btn-biome-tour" class="theme-tour-btn" type="button" data-ui-control="true">
+                Desk Tour: Off
+              </button>
+            </div>
+            <div id="theme-grid" class="theme-grid">
+              <button class="theme-btn" type="button" data-theme-id="pine-valley" data-ui-control="true">Oak Study</button>
+              <button class="theme-btn" type="button" data-theme-id="mayan-temple" data-ui-control="true">Drafting Studio</button>
+              <button class="theme-btn" type="button" data-theme-id="sakura-garden" data-ui-control="true">Birch Atelier</button>
+              <button class="theme-btn" type="button" data-theme-id="sunset-coast" data-ui-control="true">Mahogany Lounge</button>
+            </div>
+          </div>
+          <div class="theme-section">
+            <div class="theme-head">
+              <span class="modal-eyebrow">Settings</span>
+              <button id="btn-haptics" class="theme-tour-btn active" type="button" data-ui-control="true">
+                Haptics: On
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="survival-over-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="survival-over-title"
+      >
+        <div class="modal-card" data-ui-control="true">
+          <p class="modal-eyebrow">Survival Mode</p>
+          <h2 id="survival-over-title">Out of Strokes!</h2>
+          <p id="survival-over-summary" class="modal-summary">Holes Cleared: 0 · Best: 0</p>
+          <div class="modal-actions">
+            <button id="btn-survival-course" class="btn-secondary" type="button" data-ui-control="true">
+              9-Hole Course
+            </button>
+            <button id="btn-survival-retry" class="btn-primary" type="button" data-ui-control="true">
+              Try Again
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="scorecard-overlay"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="scorecard-title"
+      >
+        <div class="modal-card scorecard-card" data-ui-control="true">
+          <div class="scorecard-head">
+            <div>
+              <p class="modal-eyebrow">Desk Golf</p>
+              <h2 id="scorecard-title">Scorecard</h2>
+            </div>
+            <button
+              id="btn-scorecard-close"
+              class="hud-btn"
+              type="button"
+              data-ui-control="true"
+              aria-label="Close scorecard"
+            >
+              ✕
+            </button>
+          </div>
+
+          <table class="scorecard-table">
+            <thead>
+              <tr>
+                <th>Hole</th>
+                <th>Par</th>
+                <th>Strokes</th>
+                <th>Stars</th>
+              </tr>
+            </thead>
+            <tbody id="scorecard-body"></tbody>
+            <tfoot>
+              <tr>
+                <td>Total</td>
+                <td id="scorecard-total-par">27</td>
+                <td id="scorecard-total-strokes">—</td>
+                <td id="scorecard-total-stars">—</td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <div class="modal-actions">
+            <button id="btn-play-again" class="btn-primary" type="button" data-ui-control="true">
+              Play Again
+            </button>
+          </div>
+        </div>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

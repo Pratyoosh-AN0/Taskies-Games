@@ -28,7 +28,6 @@ export default defineConfig({
       testDir: './tests/ui',
       use: {
         ...devices['Desktop Chrome'],
-        channel: 'chromium',
         viewport: { width: 1280, height: 720 },
       },
     },
@@ -41,7 +40,17 @@ export default defineConfig({
         hasTouch: true,
         isMobile: true,
         defaultBrowserType: 'chromium',
-        channel: 'chromium',
+      },
+    },
+    {
+      name: 'mobile-portrait',
+      testDir: './tests/ui',
+      use: {
+        ...devices['iPhone 13'],
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+        defaultBrowserType: 'chromium',
       },
     },
   ],
