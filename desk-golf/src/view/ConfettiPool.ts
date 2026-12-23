@@ -39,7 +39,7 @@ export class ConfettiPool {
     this.mesh = new THREE.InstancedMesh(geo, material, CONFETTI_COUNT);
     this.mesh.name = 'confetti-pool';
     this.mesh.frustumCulled = false;
-    this.mesh.count = 0;
+    this.rest();
 
     for (let i = 0; i < CONFETTI_COUNT; i++) {
       this.pieces.push({
@@ -83,11 +83,18 @@ export class ConfettiPool {
     this.update(0);
   }
 
+  /** One zero-sized piece stays drawn, so a hole-in-one never waits for a GPU upload. */
+  private rest(): void {
+    this.mesh.setMatrixAt(0, this.mat.makeScale(0, 0, 0));
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.count = 1;
+  }
+
   reset(): void {
     for (let i = 0; i < CONFETTI_COUNT; i++) {
       this.pieces[i].active = false;
     }
-    this.mesh.count = 0;
+    this.rest();
   }
 
   update(dt: number): void {
@@ -117,7 +124,9 @@ export class ConfettiPool {
       activeCount++;
     }
     this.mesh.count = activeCount;
-    if (activeCount > 0) {
+    if (activeCount === 0) {
+      this.rest();
+    } else {
       this.mesh.instanceMatrix.needsUpdate = true;
     }
   }

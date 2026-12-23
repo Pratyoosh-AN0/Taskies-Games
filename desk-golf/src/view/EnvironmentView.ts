@@ -1,9 +1,8 @@
 import * as THREE from 'three';
+import { createDeskProps } from './DeskProps';
 import type { ThemeTextureBundle } from './PbrTextures';
 import type { ThemeDef } from './ThemeConfig';
 
-const HILL_COUNT = 10;
-const TREE_COUNT = 18;
 const PETAL_COUNT = 36;
 
 interface PetalState {
@@ -16,17 +15,15 @@ interface PetalState {
 }
 
 /**
- * Miniclip / Golf Battle perimeter diorama:
- * Procedural sky dome, wide ground plane, distant layered hills, instanced
- * perimeter trees/ruins, and drifting Sakura blossom petals.
+ * The desk the course sits on: wood top, real desk props, and drifting petals for one theme.
  */
 export class EnvironmentView {
   readonly group = new THREE.Group();
   private readonly skyMat: THREE.MeshBasicMaterial;
   private readonly groundMat: THREE.MeshStandardMaterial;
-  private readonly hillMat: THREE.MeshStandardMaterial;
-  private readonly treeMat: THREE.MeshStandardMaterial;
-  private readonly trunkMat: THREE.MeshStandardMaterial;
+  private readonly propsLit: THREE.Mesh;
+  private readonly propsGlow: THREE.Mesh;
+  private propsTheme: string;
   private readonly petalMesh: THREE.InstancedMesh;
   private readonly petalMat: THREE.MeshBasicMaterial;
   private readonly petals: PetalState[] = [];
@@ -50,88 +47,36 @@ export class EnvironmentView {
     skyDome.name = 'sky-dome';
     this.group.add(skyDome);
 
-    // Wide horizon ground plane well beyond viewport edges
-    this.groundMat = new THREE.MeshStandardMaterial({
-      color: initialTheme.groundColor,
-      roughness: 0.92,
-      metalness: 0.02,
-    });
+    // Desk top: wood planks under a pool of lamp light that falls away towards the edges
+    this.groundMat = new THREE.MeshStandardMaterial({ map: initialBundle.desk, roughness: 0.62, metalness: 0 });
+    this.groundMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDesk;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDesk = position.xy;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDesk;')
+        .replace(
+          '#include <map_fragment>',
+          '#include <map_fragment>\ndiffuseColor.rgb *= mix(1.05, 0.34, smoothstep(5.0, 21.0, length(vDesk * vec2(0.92, 1.1))));',
+        );
+    };
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), this.groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.65;
     ground.receiveShadow = true;
     this.group.add(ground);
 
-    // Studio desk props: distant stacked notebooks & organizers (InstancedMesh)
-    this.hillMat = new THREE.MeshStandardMaterial({
-      color: initialTheme.hillColor,
-      roughness: 0.72,
-    });
-    const notebooks = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(3.8, 0.52, 2.7),
-      this.hillMat,
-      HILL_COUNT,
+    // Desk props: two draw calls for everything on the desk
+    const props = createDeskProps(initialTheme);
+    this.propsLit = new THREE.Mesh(
+      props.lit,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, side: THREE.DoubleSide }),
     );
-    notebooks.frustumCulled = false;
-    this.scratchQuat.identity();
-    for (let i = 0; i < HILL_COUNT; i++) {
-      const a = (i / HILL_COUNT) * Math.PI * 2 + 0.35;
-      const dist = 12.6 + (i % 3) * 2.2;
-      this.scratchEuler.set(0, (i * 0.6) % Math.PI, 0);
-      this.scratchQuat.setFromEuler(this.scratchEuler);
-      this.scratchPos.set(Math.cos(a) * dist, -0.39 + (i % 2) * 0.28, Math.sin(a) * (dist * 0.76));
-      this.scratchScale.set(1.0 + (i % 2) * 0.25, 1 + (i % 3) * 0.25, 1.0 + (i % 2) * 0.2);
-      this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-      notebooks.setMatrixAt(i, this.scratchMat);
-    }
-    notebooks.instanceMatrix.needsUpdate = true;
-    this.group.add(notebooks);
-
-    // Instanced desk accessories outside play corridor (pencil cups, rulers, erasers)
-    this.treeMat = new THREE.MeshStandardMaterial({
-      color: initialTheme.propColor,
-      roughness: 0.6,
-    });
-    this.trunkMat = new THREE.MeshStandardMaterial({
-      color: '#e6dcc8',
-      roughness: 0.55,
-    });
-    const coasters = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.95, 0.95, 0.14, 18),
-      this.trunkMat,
-      TREE_COUNT,
-    );
-    const deskProps = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1.15, 0.42, 0.65),
-      this.treeMat,
-      TREE_COUNT,
-    );
-    deskProps.castShadow = false;
-    deskProps.frustumCulled = false;
-    coasters.frustumCulled = false;
-
-    for (let i = 0; i < TREE_COUNT; i++) {
-      const a = ((i / TREE_COUNT) * Math.PI * 1.9) - Math.PI * 0.95;
-      const dist = 10.6 + (i % 3) * 1.9;
-      const tx = Math.cos(a) * dist;
-      const tz = Math.sin(a) * (dist * 0.78);
-      this.scratchEuler.set(0, a * 0.7, 0);
-      this.scratchQuat.setFromEuler(this.scratchEuler);
-
-      this.scratchPos.set(tx, -0.58, tz);
-      this.scratchScale.set(0.85, 1, 0.85);
-      this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-      coasters.setMatrixAt(i, this.scratchMat);
-
-      this.scratchPos.set(tx, -0.31, tz);
-      this.scratchScale.set(0.95 + (i % 2) * 0.35, 1 + (i % 3) * 0.45, 0.95);
-      this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-      deskProps.setMatrixAt(i, this.scratchMat);
-    }
-    coasters.instanceMatrix.needsUpdate = true;
-    deskProps.instanceMatrix.needsUpdate = true;
-    this.group.add(coasters);
-    this.group.add(deskProps);
+    this.propsLit.castShadow = true;
+    this.propsLit.receiveShadow = true;
+    this.propsGlow = new THREE.Mesh(props.glow, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
+    this.propsTheme = initialTheme.id;
+    this.group.add(this.propsLit, this.propsGlow);
 
     // Preallocated Sakura blossom petal pool
     this.petalMat = new THREE.MeshBasicMaterial({
@@ -166,9 +111,16 @@ export class EnvironmentView {
   applyTheme(theme: ThemeDef, bundle: ThemeTextureBundle): void {
     this.skyMat.map = bundle.sky;
     this.skyMat.needsUpdate = true;
-    this.groundMat.color.set(theme.groundColor);
-    this.hillMat.color.set(theme.hillColor);
-    this.treeMat.color.set(theme.propColor);
+    this.groundMat.map = bundle.desk;
+    this.groundMat.needsUpdate = true;
+    if (this.propsTheme !== theme.id) {
+      const props = createDeskProps(theme);
+      this.propsLit.geometry.dispose();
+      this.propsGlow.geometry.dispose();
+      this.propsLit.geometry = props.lit;
+      this.propsGlow.geometry = props.glow;
+      this.propsTheme = theme.id;
+    }
     this.petalsActive = theme.petals;
     if (!this.petalsActive) {
       this.petalMesh.count = 0;

@@ -8,7 +8,12 @@ export const PHYSICS = {
   maxLaunchSpeed: 14.0,
   rollingSlowdown: 2.2,
   stopSpeed: 0.15,
-  wallBounceRestitution: 0.75,
+  /** Low on purpose: rails stop the ball, they are not cushions to bank off. */
+  wallBounceRestitution: 0.45,
+  wallGrip: 0.82,
+  /** Extra grass drag on every unit of speed above this. Full shots die off, short putts stay true. */
+  grassDragAbove: 8.0,
+  grassDrag: 1.2,
   bumperBounceRestitution: 0.85,
   stickySlowdownMultiplier: 4.0,
   wallSegmentHalfThickness: 0.1,
@@ -25,13 +30,19 @@ export const PHYSICS = {
   survivalAceBonus: 6,
   slopeGravity: 9.5,
   airGravity: 24.0,
-  bounceDampingY: 0.35,
+  bounceDampingY: 0.2,
+  chipBounceY: 0.4,
   sinkDurationSec: 0.28,
   sinkDepth: 0.32,
   aimDeadZonePx: 18,
   aimMaxPullPx: 170,
   holeCaptureRadius: 0.35,
-  holeCaptureSpeed: 6.0,
+  holeCaptureSpeed: 4.8,
+  chipMaxSpeed: 12.0,
+  chipForward: 0.66,
+  chipLift: 0.7,
+  /** Speed kept on the first landing of a chip (backspin). */
+  chipCheck: 0.42,
 } as const;
 
 export type PhysicsConfig = typeof PHYSICS;

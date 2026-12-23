@@ -10,6 +10,8 @@ export interface AimVisual {
   dirX: number;
   dirZ: number;
   pullFraction: number;
+  /** Chips get a landing ring on the last dot. */
+  landing?: boolean;
   dots?: readonly { x: number; y: number; z: number }[];
 }
 
@@ -54,6 +56,7 @@ export class BallView {
   private readonly shadow: BlobShadow;
   private readonly aimArrow: THREE.ArrowHelper;
   private readonly powerRing: THREE.Mesh;
+  private readonly landingRing: THREE.Mesh;
   private readonly ringMaterial: THREE.MeshBasicMaterial;
   private readonly dotMesh: THREE.InstancedMesh;
   private readonly dotMat: THREE.MeshBasicMaterial;
@@ -138,8 +141,14 @@ export class BallView {
       this.ringMaterial,
     );
     this.powerRing.rotation.x = Math.PI / 2;
-    this.powerRing.visible = false;
+    this.powerRing.scale.setScalar(0);
     this.group.add(this.powerRing);
+
+    this.landingRing = new THREE.Mesh(this.powerRing.geometry, this.ringMaterial); // shares the power ring's geometry
+    this.landingRing.scale.setScalar(0.72);
+    this.landingRing.rotation.x = Math.PI / 2;
+    this.landingRing.visible = false;
+    this.group.add(this.landingRing);
 
     this.dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.dotMesh = new THREE.InstancedMesh(
@@ -149,7 +158,7 @@ export class BallView {
     );
     this.dotMesh.name = 'aim-dots';
     this.dotMesh.frustumCulled = false;
-    this.dotMesh.count = 0;
+    this.hideDots();
     this.group.add(this.dotMesh);
 
     this.trailMat = new THREE.MeshBasicMaterial({
@@ -176,6 +185,14 @@ export class BallView {
     this.group.add(this.trailMesh);
   }
 
+  /** Keeps one zero-sized dot drawn, so the first aim never waits for a GPU upload. */
+  private hideDots(): void {
+    this.dotMat4.makeScale(0, 0, 0);
+    this.dotMesh.setMatrixAt(0, this.dotMat4);
+    this.dotMesh.instanceMatrix.needsUpdate = true;
+    this.dotMesh.count = 1;
+  }
+
   clearTrail(): void {
     this.trailAges.fill(TRAIL_LIFETIME + 1);
     this.trailEmitAccum = 0;
@@ -199,7 +216,7 @@ export class BallView {
 
   resetTo(x: number, y: number, z: number): void {
     this.ghostBall.scale.set(0, 0, 0);
-    this.dotMesh.count = 0;
+    this.hideDots();
     this.squashTimer = 0;
     this.squashIntensity = 0;
     this.squashPivot.scale.set(1, 1, 1);
@@ -312,18 +329,19 @@ export class BallView {
     this.shadow.update(x, y, groundY, !holed);
     this.shadow.mesh.position.z = z;
 
+    this.landingRing.visible = false;
     if (!aim || !aim.active) {
       this.aimArrow.visible = false;
-      this.powerRing.visible = false;
-      this.dotMesh.count = 0;
+      this.powerRing.scale.setScalar(0);
+      this.hideDots();
       return;
     }
 
     if (aim.inDeadZone) {
       // Dimmed cancel ring inside dead-zone
       this.aimArrow.visible = false;
-      this.dotMesh.count = 0;
-      this.powerRing.visible = true;
+      this.hideDots();
+      this.powerRing.scale.setScalar(1);
       this.powerRing.position.set(x, y + 0.04, z);
       this.ringMaterial.color.copy(this.cancelGray);
       return;
@@ -343,15 +361,10 @@ export class BallView {
       this.aimColor.lerpColors(this.yellow, this.red, (f - 0.5) * 2);
     }
 
-    const displayLength = Math.max(0.25, f * PHYSICS.maxPull);
-    const headLength = Math.min(displayLength * 0.3, 0.25);
-    this.aimArrow.visible = true;
-    this.aimArrow.position.set(x, ballCenterY, z);
-    this.aimArrow.setDirection(this.dir);
-    this.aimArrow.setLength(displayLength, headLength, 0.06);
-    this.aimArrow.setColor(this.aimColor);
+    // The club shows direction and power now; an arrow on the ball looked like a cue
+    this.aimArrow.visible = false;
 
-    this.powerRing.visible = true;
+    this.powerRing.scale.setScalar(1);
     this.powerRing.position.set(x, y + 0.04, z);
     this.ringMaterial.color.copy(this.aimColor);
 
@@ -364,6 +377,11 @@ export class BallView {
       this.dotScale.set(s, s, s);
       this.dotMat4.compose(this.dotPos, this.dotQuat, this.dotScale);
       this.dotMesh.setMatrixAt(i, this.dotMat4);
+    }
+    if (aim.landing && count > 0) {
+      const end = dots[count - 1];
+      this.landingRing.visible = true;
+      this.landingRing.position.set(end.x, end.y + 0.05, end.z);
     }
     this.dotMesh.count = count;
     if (count > 0) {

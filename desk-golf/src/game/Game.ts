@@ -10,7 +10,7 @@ import { ProgressStore } from '../data/progress';
 import { AimInput, type AimInputState } from '../input/AimInput';
 import { getUtcDateKey, pickDailyHoleIndex } from '../sim/DailySeed';
 import { GhostRecorder, sampleGhost } from '../sim/GhostRecorder';
-import { GolfSim } from '../sim/GolfSim';
+import { GolfSim, type Club } from '../sim/GolfSim';
 import {
   computeHoleFingerprint,
   generateProceduralHole,
@@ -23,6 +23,7 @@ import { BallView, type AimVisual } from '../view/BallView';
 import { CameraRig } from '../view/CameraRig';
 import { ConfettiPool } from '../view/ConfettiPool';
 import { CourseView } from '../view/CourseView';
+import { ClubView } from '../view/ClubView';
 import { EnvironmentView } from '../view/EnvironmentView';
 import { PbrTextureLibrary } from '../view/PbrTextures';
 import {
@@ -65,6 +66,8 @@ function freshEntropySeed(): number {
   }
   return (Date.now() ^ Math.imul((Math.random() * 0xffffffff) >>> 0, 2654435761)) >>> 0;
 }
+
+const ROUND_LENGTH = 9;
 
 function isClassicUrlRequested(): boolean {
   if (typeof window === 'undefined') return false;
@@ -196,6 +199,11 @@ export class Game {
   private readonly playAgainBtn = document.getElementById('btn-play-again') as HTMLButtonElement | null;
 
   private mode: DeskGolfMode = 'infinite';
+  private club: Club = 'putter';
+  private readonly clubView = new ClubView();
+  /** The current random round: nine holes that have never existed before. */
+  private roundHoles: Array<GeneratedHole | null> = Array(ROUND_LENGTH).fill(null);
+  private roundScores: Array<HoleScoreEntry | null> = Array(ROUND_LENGTH).fill(null);
   private runSeed = freshEntropySeed();
   private infiniteHoleNumber = 1;
   private activeGenerated: GeneratedHole | null = null;
@@ -236,8 +244,8 @@ export class Game {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     this.renderer = createRenderer(canvas, {
-      toneMapping: THREE.ACESFilmicToneMapping,
-      toneMappingExposure: 1.05,
+      toneMapping: THREE.NeutralToneMapping,
+      toneMappingExposure: 1.0,
       shadows: true,
     });
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -273,6 +281,7 @@ export class Game {
     this.fog = new THREE.Fog(initialTheme.fogColor, initialTheme.fogNear, initialTheme.fogFar);
     this.scene.fog = this.fog;
     this.scene.environment = this.getOrCreatePmrem(initialTheme);
+    this.scene.environmentIntensity = 0.32; // reflections only; the lamp does the lighting
 
     this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 1, CAMERA.near, CAMERA.far);
     this.cameraRig = new CameraRig(this.camera, this.reducedMotion);
@@ -280,8 +289,7 @@ export class Game {
     this.mode = isClassicUrlRequested() ? 'course' : 'infinite';
     this.runSeed = freshEntropySeed();
     if (this.mode === 'infinite') {
-      this.activeGenerated = generateProceduralHole(this.runSeed, this.infiniteHoleNumber);
-      this.activeHoleDef = this.activeGenerated.hole;
+      this.dealHole();
     } else {
       this.activeGenerated = null;
       this.activeHoleDef = HOLES[0];
@@ -290,6 +298,7 @@ export class Game {
     this.sim = new GolfSim(PHYSICS, this.activeHoleDef);
     this.envView = new EnvironmentView(initialTheme, initialBundle);
     this.courseView = new CourseView(this.activeHoleDef, initialTheme, initialBundle);
+    this.renderer.initTexture(initialBundle.water); // otherwise the first water hole hitches
     this.ballView = new BallView(this.pbr.ballDimpleBump, this.reducedMotion);
 
     this.scene.add(this.envView.group);
@@ -307,18 +316,23 @@ export class Game {
     const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 900;
     const shadowSize = isMobileViewport ? 1024 : 2048;
     this.sunLight = new THREE.DirectionalLight(initialTheme.sunColor, initialTheme.sunIntensity);
-    this.sunLight.position.set(9, 17, 11);
+    this.sunLight.position.set(12, 15, -7); // from the lamp's corner, so shadows fall towards the player
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 42;
-    this.sunLight.shadow.camera.left = -10;
-    this.sunLight.shadow.camera.right = 10;
-    this.sunLight.shadow.camera.top = 10;
-    this.sunLight.shadow.camera.bottom = -10;
+    this.sunLight.shadow.camera.left = -14;
+    this.sunLight.shadow.camera.right = 14;
+    this.sunLight.shadow.camera.top = 13;
+    this.sunLight.shadow.camera.bottom = -13;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
+    // Cool window light from the player's side keeps the near faces of the course readable
+    const windowFill = new THREE.DirectionalLight('#cfe0ff', 0.75);
+    windowFill.position.set(-6, 5, 14);
+    this.scene.add(windowFill);
+    this.scene.add(this.clubView.group);
 
     this.input = new AimInput(
       canvas,
@@ -405,7 +419,16 @@ export class Game {
     this.nextRandomBtn?.addEventListener('click', () => {
       this.nextRandomBtn?.blur();
       this.soundFx.playUiClick();
-      this.nextRandomHole();
+      this.nextRandomHole(true); // the dice deals a whole new round
+    });
+    const clubBtn = document.getElementById('btn-club');
+    clubBtn?.addEventListener('click', () => {
+      clubBtn.blur();
+      this.soundFx.playUiClick();
+      this.setClub(this.club === 'putter' ? 'chip' : 'putter');
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyC' && !e.repeat) this.setClub(this.club === 'putter' ? 'chip' : 'putter');
     });
     this.cameraBtn?.addEventListener('click', () => {
       this.cameraBtn?.blur();
@@ -536,6 +559,7 @@ export class Game {
     this.sunLight.intensity = theme.sunIntensity;
     this.envView.applyTheme(theme, bundle);
     this.courseView.applyTheme(theme, bundle);
+    this.renderer.initTexture(bundle.water);
     this.soundFx.setThemeAmbience(id);
     this.syncThemeUi();
   }
@@ -546,7 +570,7 @@ export class Game {
     }
     if (this.biomeTourBtn) {
       this.biomeTourBtn.classList.toggle('active', this.biomeTour);
-      this.biomeTourBtn.textContent = this.biomeTour ? 'Biome Tour: On' : 'Biome Tour: Off';
+      this.biomeTourBtn.textContent = this.biomeTour ? 'Desk Tour: On' : 'Desk Tour: Off';
     }
   }
 
@@ -694,7 +718,8 @@ export class Game {
         );
         if (shot && !shot.inDeadZone) {
           const speed = shot.pullFraction * PHYSICS.maxLaunchSpeed;
-          this.sim.shoot(shot.dirX, shot.dirZ, speed);
+          this.sim.shoot(shot.dirX, shot.dirZ, speed, this.club);
+          this.clubView.strike();
           this.soundFx.playPutt(shot.pullFraction, this.sim.x);
           this.soundFx.resetAimTick();
           this.strokes += 1;
@@ -782,6 +807,7 @@ export class Game {
         }
         this.lastInkCount = this.sim.inkHazardCount;
         this.inkToastTimer = 1.4;
+        if (this.inkToastEl) this.inkToastEl.textContent = this.sim.lastHazard === 'out' ? 'Out of bounds! +1' : 'In the water! +1';
         this.inkToastEl?.classList.remove('hidden');
         this.syncHud();
       }
@@ -820,7 +846,9 @@ export class Game {
       }
     }
 
-    if (this.mode === 'course') {
+    if (this.mode === 'infinite') {
+      this.roundScores[this.infiniteHoleNumber - 1] = { strokes: this.strokes, stars };
+    } else if (this.mode === 'course') {
       this.holeScores[this.holeIndex] = { strokes: this.strokes, stars };
       this.progress.recordCourseHole(h.id, this.strokes, stars);
       this.progress.saveGhostIfBest(h.id, this.strokes, this.ghostRecorder.getFrames());
@@ -851,7 +879,7 @@ export class Game {
   private showHoleCompleteOverlay(stars: 0 | 1 | 2 | 3): void {
     const h = this.currentHole;
     if (this.completeEyebrowEl) {
-      this.completeEyebrowEl.textContent = `Hole ${this.holeIndex + 1} · ${h.name}`;
+      this.completeEyebrowEl.textContent = `Hole ${this.mode === 'infinite' ? this.infiniteHoleNumber : this.holeIndex + 1} · ${h.name}`;
     }
     if (this.completeTitleEl) {
       this.completeTitleEl.textContent = formatScoreTitle(this.strokes, h.par);
@@ -874,7 +902,7 @@ export class Game {
       if (this.mode === 'survival') {
         this.nextHoleBtn.textContent = 'Next Hole';
       } else if (this.mode === 'infinite') {
-        this.nextHoleBtn.textContent = 'Next Random';
+        this.nextHoleBtn.textContent = this.infiniteHoleNumber < ROUND_LENGTH ? 'Next Hole' : 'Scorecard';
       } else if (this.mode === 'daily') {
         this.nextHoleBtn.textContent = 'Back to Course';
       } else {
@@ -892,7 +920,8 @@ export class Game {
     this.resetSlowMo();
     this.hideHoleCompleteOverlay();
     if (this.mode === 'infinite') {
-      this.nextRandomHole(false);
+      if (this.infiniteHoleNumber < ROUND_LENGTH) this.nextRandomHole(false);
+      else this.setScorecardOpen(true);
     } else if (this.mode === 'survival') {
       this.loadHole((this.holeIndex + 1) % HOLES.length);
     } else if (this.mode === 'daily') {
@@ -904,17 +933,35 @@ export class Game {
     }
   }
 
+  /**
+   * Deals the next hole of the round from a fresh cryptographic seed. The generator only returns
+   * holes its solver can finish within par. Redrawing keeps a round varied: never the same kind of
+   * hole twice in a row, and at most two of a kind in nine.
+   */
+  private dealHole(): void {
+    const n = this.infiniteHoleNumber - 1;
+    if (n === 0) {
+      this.roundHoles.fill(null);
+      this.roundScores.fill(null);
+    }
+    const before = this.roundHoles.slice(0, n).map((h) => h?.archetype);
+    let pick: GeneratedHole | null = null;
+    for (let tries = 0; tries < 8; tries++) {
+      this.runSeed = freshEntropySeed();
+      pick = generateProceduralHole(this.runSeed, this.infiniteHoleNumber);
+      const kind = pick.archetype;
+      if (kind !== before[n - 1] && before.filter((a) => a === kind).length < 2) break;
+    }
+    this.activeGenerated = pick!;
+    this.roundHoles[n] = pick;
+    this.activeHoleDef = pick!.hole;
+  }
+
   nextRandomHole(resetNumber = false): void {
     this.resetSlowMo();
     this.mode = 'infinite';
-    if (resetNumber) {
-      this.infiniteHoleNumber = 1;
-    } else {
-      this.infiniteHoleNumber += 1;
-    }
-    this.runSeed = freshEntropySeed();
-    this.activeGenerated = generateProceduralHole(this.runSeed, this.infiniteHoleNumber);
-    this.activeHoleDef = this.activeGenerated.hole;
+    this.infiniteHoleNumber = resetNumber || this.infiniteHoleNumber >= ROUND_LENGTH ? 1 : this.infiniteHoleNumber + 1;
+    this.dealHole();
     this.loadActiveHole(true);
   }
 
@@ -955,9 +1002,7 @@ export class Game {
 
     if (mode === 'infinite') {
       this.infiniteHoleNumber = 1;
-      this.runSeed = freshEntropySeed();
-      this.activeGenerated = generateProceduralHole(this.runSeed, this.infiniteHoleNumber);
-      this.activeHoleDef = this.activeGenerated.hole;
+      this.dealHole();
       this.loadActiveHole(true);
     } else if (mode === 'survival') {
       this.survivalBank = PHYSICS.survivalStartBank;
@@ -1044,7 +1089,20 @@ export class Game {
   }
 
   private playAgain(): void {
-    this.startMode('course');
+    this.startMode(this.mode === 'infinite' ? 'infinite' : 'course');
+  }
+
+  private setClub(club: Club): void {
+    this.club = club;
+    const btn = document.getElementById('btn-club');
+    if (btn) {
+      btn.dataset.club = club;
+      btn.setAttribute('aria-label', club === 'chip' ? 'Club: chip. Switch to putter' : 'Club: putter. Switch to chip');
+      btn.querySelector('span')!.textContent = club === 'chip' ? 'Chip' : 'Putt';
+    }
+    if (!this.cueDismissed && this.aimCueEl) {
+      this.aimCueEl.textContent = club === 'chip' ? 'Drag back to chip over things' : 'Drag back anywhere to putt';
+    }
   }
 
   private setModesOpen(open: boolean): void {
@@ -1087,16 +1145,17 @@ export class Game {
     let totalStars = 0;
     let anyCompleted = false;
 
-    for (let i = 0; i < HOLES.length; i++) {
-      const h = HOLES[i];
-      const entry = this.holeScores[i];
+    const random = this.mode === 'infinite';
+    for (let i = 0; i < (random ? ROUND_LENGTH : HOLES.length); i++) {
+      const h = random ? (this.roundHoles[i]?.hole ?? { name: 'Not dealt yet', par: 0 }) : HOLES[i];
+      const entry = random ? this.roundScores[i] : this.holeScores[i];
       totalPar += h.par;
 
       const tr = document.createElement('tr');
       const tdHole = document.createElement('td');
       tdHole.textContent = `${i + 1}. ${h.name}`;
       const tdPar = document.createElement('td');
-      tdPar.textContent = String(h.par);
+      tdPar.textContent = h.par ? String(h.par) : '—';
       const tdStrokes = document.createElement('td');
       const tdStars = document.createElement('td');
 
@@ -1134,7 +1193,7 @@ export class Game {
     if (this.holeLabelEl) {
       const prefix =
         this.mode === 'infinite' && this.activeGenerated
-          ? `Hole ${this.infiniteHoleNumber} · ${this.activeGenerated.seedTag}`
+          ? `Hole ${this.infiniteHoleNumber}/${ROUND_LENGTH}`
           : this.mode === 'survival'
             ? `Survival #${this.survivalCleared + 1}`
             : this.mode === 'daily'
@@ -1185,6 +1244,13 @@ export class Game {
         : null;
     this.ballView.updateGhost(ghostPos);
 
+    const drawn = this.lastAim && !this.lastAim.inDeadZone ? this.lastAim : null;
+    this.clubView.update(
+      rawDt,
+      this.club,
+      { x: ballX, y: ballY, z: ballZ },
+      drawn ? { dirX: drawn.dirX, dirZ: drawn.dirZ, pull: drawn.pullFraction } : null,
+    );
     this.envView.update(rawDt, this.reducedMotion);
     this.courseView.updateDynamicProps(this.sim.simTime, rawDt, ballX, ballZ, this.reducedMotion);
     this.confetti.update(rawDt);
@@ -1215,7 +1281,7 @@ export class Game {
 
     const dots = shot.inDeadZone
       ? undefined
-      : this.sim.predictAimPath(shot.dirX, shot.dirZ, shot.pullFraction * PHYSICS.maxLaunchSpeed, 18);
+      : this.sim.predictAimPath(shot.dirX, shot.dirZ, shot.pullFraction * PHYSICS.maxLaunchSpeed, 18, this.club);
     if (!shot.inDeadZone) {
       this.soundFx.playAimTick(shot.pullFraction);
     }
@@ -1226,6 +1292,7 @@ export class Game {
       dirX: shot.dirX,
       dirZ: shot.dirZ,
       pullFraction: shot.pullFraction,
+      landing: this.club === 'chip',
       dots,
     };
   }
@@ -1260,7 +1327,8 @@ export class Game {
     return {
       dirX: wx / wLen,
       dirZ: wz / wLen,
-      pullFraction: Math.max(0.08, pullFraction),
+      // Slightly more power early in the pull, so gentle putts reach the slope instead of dying on it
+      pullFraction: Math.max(0.08, Math.pow(pullFraction, 0.9)),
       inDeadZone: false,
     };
   }
@@ -1282,7 +1350,7 @@ export class Game {
           throw new Error(`Unknown state: ${name}`);
         }
         this.pausedForScreenshot = false;
-        this.playAgain();
+        this.startMode('course');
         this.publishDiagnostics();
         return { state: name };
       },
@@ -1321,6 +1389,15 @@ export class Game {
       skipIntro: () => {
         this.cameraRig.skipIntro();
         this.cameraRig.snapToFollow(this.sim.x, this.sim.y, this.sim.z, this.currentHole);
+      },
+      sinkBall: () => {
+        this.sim.reset();
+        this.strokes = 1;
+        this.sim.x = this.currentHole.cup.x;
+        this.sim.z = this.currentHole.cup.z + 0.2;
+        this.sim.y = this.sim.cupY;
+        this.sim.vz = -0.6;
+        this.sim.moving = true;
       },
       nextRandomHole: () => {
         this.nextRandomHole(false);

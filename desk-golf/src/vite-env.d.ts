@@ -106,6 +106,8 @@ interface ThreeGameTestHooks {
   setTheme(id: string): void;
   skipIntro(): void;
   nextRandomHole(): void;
+  /** Rolls the ball into the cup as one stroke. */
+  sinkBall(): void;
   getModeState(): {
     mode: DeskGolfMode;
     survivalBank: number;
