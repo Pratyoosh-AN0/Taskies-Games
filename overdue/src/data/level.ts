@@ -74,15 +74,19 @@ box('eraser', '#f2f0ea', 3.4, 0, 5.2, 0.75);
 box('book', '#c4493c', 6.6, 0, 11.6, 1.1);
 box('book', '#2f6f86', 7.7, 1.1, 12.0, 2.2);
 bar('book', '#e2a93b', 8.7, 2.72, 12.1, 2.72, 1.0);
-// A mug. Yes, you can fall in.
+// Up to 40 cm is the warm-up: a staircase with no step taller than 1.8 and no pit to get stuck in.
+// The stapler fills the gap between the books and the mug.
+box('box', '#c8443a', 12.1, 0, 13.5, 3.0);
+// A mug. You can fall in, but there is only a little coffee left, so you can always climb out.
 box('mug', '#f6efe2', 13.5, 0, 13.78, 3.5);
 box('mug', '#f6efe2', 15.42, 0, 15.7, 3.5);
-box('coffee', '#4a2a18', 13.78, 0, 15.42, 1.5, { grip: 0.7 });
+box('coffee', '#4a2a18', 13.78, 0, 15.42, 2.75, { grip: 0.7 });
+// A parcel fills the gap between the mug and the PC
+box('box', '#d98f6a', 15.7, 0, 17.4, 5.2);
 box('tower', '#2b3038', 17.4, 0, 23.5, 8.5, { z: 1.7, grip: 0.8 });
-// A ruler jammed in the drive slot. It bends, and it throws.
-const ruler = rotor({ x: 17.5, y: 5.45, inertia: 5, spring: 330, damping: 5, min: -0.5, max: 0.5 });
-bar('ruler', '#f0cf6b', 14.3, 5.45, 17.5, 5.45, 0.2, { rotor: ruler, z: 0.7 });
-box('stub', '#e25b4a', 16.85, 6.9, 17.4, 7.15);
+// A book on the parcel and a pen tray on the PC: the last steps of the warm-up
+box('book', '#3d6b55', 16.0, 5.2, 17.4, 6.8);
+box('tray', '#c7ccd2', 17.4, 8.5, 18.7, 9.3);
 
 // ---------------------------------------------------------------- 2. Hardware
 bar('keyboard', '#dfe3e6', 16.0, 10.2, 8.8, 13.0, 0.5, { grip: 0.8 });

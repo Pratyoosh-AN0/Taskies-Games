@@ -9,6 +9,8 @@ import { GOAL } from '../src/data/level.ts';
 import { TUNING as T } from '../src/data/tuning.ts';
 
 const seconds = Number(process.argv[2] ?? 60);
+/** Stop once the duck stands this high (in level units; 40 cm is 10.5). Default: the button. */
+const targetY = Number(process.env.TARGET_Y ?? Infinity);
 let seed = Number(process.argv[3] ?? 1) * 7919;
 const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -60,6 +62,7 @@ while (Date.now() - t0 < seconds * 1000 && won < 0) {
       if (quiet > 6 && won < 0) add(pick, moves.slice(), sim.time);
     }
     rollouts++;
+    if (best >= targetY || [...cells.values()].some((i) => nodes[i].y >= targetY)) { console.log(`REACHED y ${targetY} after ${rollouts} rollouts, ${((Date.now() - t0) / 1000).toFixed(1)}s`); process.exit(0); }
   }
   const y = Math.max(...[...cells.values()].map((i) => nodes[i].y));
   if (y > best + 0.4) { best = y; const nd = nodes.find((q) => q.y === y)!; console.log(`${((Date.now() - t0) / 1000).toFixed(0)}s  best (${nd.x.toFixed(1)}, ${y.toFixed(1)})  cells ${cells.size}  rollouts ${rollouts}`); }

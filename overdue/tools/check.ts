@@ -41,7 +41,7 @@ ok('four minutes of flailing stays finite and above the desk', Number.isFinite(w
 // Every place you can fall into must have a way out
 // name, x, y, and what counts as out
 const pits: [string, number, number, number, number?][] = [
-  ['between books and mug', 12.75, 0.5, 3.9], ['inside the mug', 14.6, 2.0, 4.0], ['between mug and PC', 16.5, 0.5, 4.0],
+  ['inside the mug', 14.6, 3.3, 4.0], ['on the desk by the eraser', 2.0, 0.5, 3.0],
   ['left corner of the desk', -0.8, 0.5, 2.0], ['corner between PC and wardrobe', 23, 9.0, 8.5, 19], ['far left of the cabinet', -9.8, 16.0, 18.6],
 ];
 for (const [name, x, y, goal, left] of pits) {
@@ -64,6 +64,28 @@ for (const [name, x, y, goal, left] of pits) {
     }
   }
   ok(`you can get out: ${name}`, out, `best y ${best.toFixed(1)}`);
+}
+
+// The warm-up (up to 40 cm) must be easy: the search bot gets there fast from a standing start
+for (const seed of [1, 2, 3]) {
+  let rs = seed * 7919;
+  const r = () => { rs = (rs + 0x6d2b79f5) | 0; let t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const s = new ClimbSim();
+  for (let i = 0; i < 120; i++) s.step();
+  const pool = [s.save()], seen = new Set<string>();
+  let tries = 0, best = 0;
+  while (best < 10.5 && tries < 12000) {
+    tries++;
+    s.load(pool[Math.max(0, pool.length - 1 - Math.floor(r() * r() * pool.length))]);
+    for (let m = 0; m < 3; m++) {
+      const a = r() * 6.283, L = 0.6 + r() * 1.75, h = 25 + r() * 100;
+      for (let i = 0; i < h; i++) { s.aim(s.aimX + (Math.cos(a) * L - s.aimX) * 0.08, s.aimY + (Math.sin(a) * L - s.aimY) * 0.08); s.step(); }
+      if (s.grounded) best = Math.max(best, s.by);
+      const key = `${Math.floor(s.bx / 0.4)},${Math.floor(s.by / 0.4)}`;
+      if (!seen.has(key) && (s.grounded || s.tipTouching)) { seen.add(key); pool.push(s.save()); }
+    }
+  }
+  ok(`warm-up: the bot reaches 40 cm quickly (seed ${seed})`, best >= 10.5, `${tries} tries`);
 }
 
 if (existsSync('tools/route.json')) {

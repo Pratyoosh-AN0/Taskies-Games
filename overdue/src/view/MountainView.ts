@@ -247,9 +247,6 @@ export class MountainView {
     ROTORS.forEach((r, i) => {
       const g = new THREE.Group();
       g.position.set(r.x, r.y, 0);
-      if (SOLIDS.some((s) => s.look === 'ruler' && s.rotor === i)) {
-        for (let k = 0; k < 15; k++) rLit[i].add(block(0.025, k % 5 ? 0.07 : 0.13, 0.02), '#5b4313', 14.45 + k * 0.2, 5.5, FRONT + 0.02);
-      }
       const m = new THREE.Mesh(rLit[i].bake().translate(-r.x, -r.y, 0), litMat);
       m.castShadow = true; m.receiveShadow = true;
       g.add(m);
