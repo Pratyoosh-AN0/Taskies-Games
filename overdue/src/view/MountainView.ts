@@ -52,15 +52,14 @@ function slab(pts: number[], depth: number): THREE.BufferGeometry {
 const NOTES: { text: string[]; bg: string; ink: string; x: number; y: number; w: number; h: number; r: number }[] = [
   { text: ['TODO:', 'everything'], bg: '#ffe066', ink: '#3b2f12', x: -3.2, y: 3.2, w: 1.7, h: 1.7, r: 0.06 },
   { text: ['push hard', 'land soft'], bg: '#fff7e0', ink: '#2b3a4a', x: -3.0, y: 6.2, w: 2.3, h: 1.5, r: -0.05 },
-  { text: ['no saves', 'no mercy'], bg: '#ff9aa8', ink: '#4a1622', x: -5.2, y: 9.8, w: 1.7, h: 1.6, r: 0.09 },
+  { text: ['fall down,', 'get up'], bg: '#ff9aa8', ink: '#4a1622', x: -5.2, y: 9.8, w: 1.7, h: 1.6, r: 0.09 },
   { text: ['due', 'YESTERDAY'], bg: '#ffe066', ink: '#8c1f28', x: 20.6, y: 6.6, w: 1.9, h: 1.7, r: -0.07 },
   { text: ['final_v7', '_REAL.zip'], bg: '#a9e5bb', ink: '#17402a', x: -8.2, y: 13.6, w: 1.9, h: 1.7, r: -0.05 },
   { text: ['decaf', '(never)'], bg: '#ffe066', ink: '#3b2f12', x: -12.6, y: 21.4, w: 1.6, h: 1.5, r: 0.07 },
   { text: ['#1 INTERN'], bg: '#3a2a12', ink: '#ffd977', x: 11.7, y: 24.9, w: 1.5, h: 0.5, r: 0 },
-  { text: ['INVOICES'], bg: '#fff7e0', ink: '#1d3f66', x: 13.3, y: 39.4, w: 1.0, h: 1.5, r: 0 },
-  { text: ['BUGS', 'A - Z'], bg: '#fff7e0', ink: '#6b1d1d', x: 10.32, y: 39.0, w: 0.95, h: 1.3, r: 0 },
+  { text: ['INVOICES'], bg: '#fff7e0', ink: '#1d3f66', x: 13.3, y: 36.6, w: 1.0, h: 1.5, r: 0 },
   { text: ['almost'], bg: '#ffe066', ink: '#3b2f12', x: 9.6, y: 34.2, w: 1.0, h: 0.9, r: 0.1 },
-  { text: ['SHIP IT'], bg: '#e5383b', ink: '#ffffff', x: 7.6, y: 41.16, w: 1.35, h: 0.36, r: 0 },
+  { text: ['SHIP IT'], bg: '#e5383b', ink: '#ffffff', x: 7.6, y: 39.86, w: 1.35, h: 0.36, r: 0 },
 ];
 
 function buildNotes(): THREE.Mesh {

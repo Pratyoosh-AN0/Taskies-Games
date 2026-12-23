@@ -62,7 +62,7 @@ function rotor(r: Partial<Rotor> & { x: number; y: number; inertia: number }): n
 }
 
 export const START = { x: 0.6, y: 0.5 };
-export const GOAL = { x: 7.6, y: 42.3, r: 1.1 };
+export const GOAL = { x: 7.6, y: 41.0, r: 1.1 };
 
 // ---------------------------------------------------------------- 1. Inbox
 box('desk', '#a8683a', -26, -14, 38, 0, { z: 4 });
@@ -81,17 +81,17 @@ box('box', '#c8443a', 12.1, 0, 13.5, 3.0);
 box('mug', '#f6efe2', 13.5, 0, 13.78, 3.5);
 box('mug', '#f6efe2', 15.42, 0, 15.7, 3.5);
 box('coffee', '#4a2a18', 13.78, 0, 15.42, 2.75, { grip: 0.7 });
-// A parcel fills the gap between the mug and the PC
-box('box', '#d98f6a', 15.7, 0, 17.4, 5.2);
-box('tower', '#2b3038', 17.4, 0, 23.5, 8.5, { z: 1.7, grip: 0.8 });
-// A book on the parcel and a pen tray on the PC: the last steps of the warm-up
-box('book', '#3d6b55', 16.0, 5.2, 17.4, 6.8);
-box('tray', '#c7ccd2', 17.4, 8.5, 18.7, 9.3);
+// A staircase of parcel and books in front of the PC: no step taller than 1.2
+box('box', '#d98f6a', 15.7, 0, 18.2, 4.5);
+box('book', '#3d6b55', 16.4, 4.5, 18.2, 5.6);
+box('book', '#b5653a', 17.0, 5.6, 18.2, 6.7);
+box('tower', '#2b3038', 18.2, 0, 23.5, 7.7, { z: 1.7, grip: 0.8 });
+box('tray', '#c7ccd2', 18.2, 7.7, 19.5, 8.5);
 
 // ---------------------------------------------------------------- 2. Hardware
-bar('keyboard', '#dfe3e6', 16.0, 10.2, 8.8, 13.0, 0.5, { grip: 0.8 });
+bar('keyboard', '#dfe3e6', 17.4, 9.5, 8.8, 13.0, 0.5, { grip: 0.8 });
 for (let i = 0; i < 6; i++) {
-  const t = 0.1 + i * 0.158, kx = 16.0 - 7.2 * t, ky = 10.2 + 2.8 * t;
+  const t = 0.1 + i * 0.158, kx = 17.4 - 8.6 * t, ky = 9.5 + 3.5 * t;
   bar('key', ['#ffffff', '#ffffff', '#f2a65a', '#ffffff', '#6cb3a4', '#ffffff'][i], kx + 0.39, ky + 0.25, kx - 0.13, ky + 0.46, 0.26);
 }
 const watch = rotor({ x: 6.3, y: 18.2, inertia: 9, hang: 70, damping: 1.1, min: -1.2, max: 1.2 });
@@ -121,11 +121,11 @@ ball('cactus', '#4f9a58', 6.8, 29.8, 0.75, { bounce: 0.9 });
 box('book', '#6b4fa0', 2.2, 29.1, 3.4, 31.2);
 
 // ---------------------------------------------------------------- 5. Last mile
+// Up the lamp, onto the binder, onto the shelf: two steps, no chimney
 bar('lamp', '#2e3440', 5.0, 32.6, 12.4, 36.4, 0.34, { grip: 0.75, z: 0.6 });
-box('binder', '#3b6ea8', 12.6, 35.0, 14.0, 41.6);
-box('binder', '#c4493c', 9.7, 37.6, 10.95, 40.5);
-box('shelf', '#8a5632', 5.6, 40.5, 10.95, 40.9, { z: 1.5 });
-box('button', '#e5383b', 6.8, 40.9, 8.4, 41.4);
+box('binder', '#3b6ea8', 12.6, 35.0, 14.0, 38.0);
+box('shelf', '#8a5632', 5.6, 39.2, 12.6, 39.6, { z: 1.5 });
+box('button', '#e5383b', 6.8, 39.6, 8.4, 40.1);
 
 export const ZONES: Zone[] = [
   { y: 0, name: 'Inbox' },
@@ -133,4 +133,14 @@ export const ZONES: Zone[] = [
   { y: 15.4, name: 'Coffee corner' },
   { y: 23.6, name: 'The shelf' },
   { y: 32, name: 'Last mile' },
+];
+
+/** Where flags get planted: the first time you come to rest above one, a fall can never cost more than this. */
+export interface Checkpoint { y: number; zone: number }
+export const CHECKPOINTS: Checkpoint[] = [
+  { y: 4.2, zone: 0 },
+  { y: 8.4, zone: 1 }, { y: 12.0, zone: 1 },
+  { y: 15.4, zone: 2 }, { y: 19.5, zone: 2 },
+  { y: 23.6, zone: 3 }, { y: 28.7, zone: 3 },
+  { y: 32, zone: 4 }, { y: 35.8, zone: 4 },
 ];

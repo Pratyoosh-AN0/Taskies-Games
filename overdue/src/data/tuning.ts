@@ -13,10 +13,10 @@ export const TUNING = {
   tipFriction: 1.25,
 
   /** Reach of the pencil from the duck's centre. The whole level is measured against this. */
-  armMax: 2.35,
+  armMax: 2.6,
   armMin: 0.55,
-  /** How hard the arm can push. About 3.6x the duck's weight: enough to vault, not enough to fly. */
-  armForce: 76,
+  /** How hard the arm can push. About 4.2x the climber's weight: vaults a step easily, still cannot fly. */
+  armForce: 88,
   /** How fast the tip chases the pointer, and its top speed. */
   armGain: 24,
   armSpeed: 11.5,
@@ -30,28 +30,30 @@ export const TUNING = {
 export type Character = 'noodle' | 'hamster' | 'mouse';
 export const CHARACTERS: readonly Character[] = ['noodle', 'hamster', 'mouse'];
 
-/** Hamster in a ball: rolls, and jumps like a slingshot. No arm, no steering in the air. */
+/** Hamster in a ball: rolls, and jumps like a slingshot. No arm; a little steering in the air. */
 export const HAMSTER = {
   friction: 0.95,
   bounce: 0.28,
   /** Moment of inertia as a fraction of m r^2: a hollow ball is 2/3. */
   inertia: 0.66,
-  torque: 5.2,
+  torque: 6.5,
   /** Top rolling speed in units per second. */
-  maxRoll: 5.5,
-  /** Launch speed at full pull: about 4.4 units of height straight up (the coffee machine needs 4.1). */
-  jumpSpeed: 13.6,
-  minPower: 0.12,
+  maxRoll: 6.2,
+  /** Launch speed at full pull: about 5.5 units of height straight up (the coffee machine needs 4.1). */
+  jumpSpeed: 15.2,
+  minPower: 0.1,
   /** Seconds after leaving the ground in which a jump still counts. */
-  coyote: 0.09,
+  coyote: 0.16,
+  /** Sideways push while flying, so a jump that is a little off can be saved. */
+  airAccel: 7,
 } as const;
 
 /** Computer mouse: scoots on its wheels, fires its cable at a ledge, reels in and swings. */
 export const MOUSE = {
   friction: 0.75,
-  driveSpeed: 3.6,
-  cableMax: 6.2,
+  driveSpeed: 4.2,
+  cableMax: 7.6,
   cableMin: 0.65,
-  reelSpeed: 4.6,
-  swingAccel: 13,
+  reelSpeed: 6.2,
+  swingAccel: 16,
 } as const;

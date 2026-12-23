@@ -3,7 +3,7 @@ import { FixedLoop, SafeStorage } from '@shell/headless';
 import { AdaptiveDpr, GestureGuards, Haptics, LifecyclePause } from '@shell/platform';
 import { createRenderer, resizeRenderer } from '@shell/three';
 import { Sounds } from '../audio/Sounds.ts';
-import { GOAL, SOLIDS, START, ZONES } from '../data/level.ts';
+import { CHECKPOINTS, GOAL, SOLIDS, START, ZONES } from '../data/level.ts';
 import { CHARACTERS, TUNING as T, type Character } from '../data/tuning.ts';
 import { ClimbSim, len } from '../sim/ClimbSim.ts';
 import { CLIMBER_INFO, createClimber, type ClimberView } from '../view/Climbers.ts';
@@ -20,7 +20,9 @@ const PICK = 'overdue:v2:character';
 /** Changes when the mountain does, so an old save can never drop the duck inside a wall. */
 const LEVEL_ID = SOLIDS.reduce((h, s) => (s.pts ?? s.c!).reduce((a, v) => (Math.imul(a, 31) + Math.round(v * 100)) | 0, h), 7);
 
-interface Save { level: number; state: number[]; time: number; peak: number; falls: number; worst: number }
+/** A checkpoint: the exact sim state where the climber first came to rest in a stage. */
+interface Flag { state: number[]; zone: number; cp: number; x: number; y: number }
+interface Save { level: number; state: number[]; time: number; peak: number; falls: number; worst: number; flag?: Flag | null; returns?: number }
 interface Record_ { best: number; wins: number; fastest: number }
 type State = 'title' | 'play' | 'pause' | 'won';
 
@@ -71,6 +73,11 @@ export class Game {
   private settled = 0;
   private frozen = false;
   private shown = '';
+  /** The last stage flag reached, and how many times the player went back to one this climb. */
+  private flag: Flag | null = null;
+  private returns = 0;
+  private readonly flagView = makeFlag();
+  private flagButton = false;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = createRenderer(canvas, { toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.05, shadows: true });
@@ -79,7 +86,7 @@ export class Game {
     this.character = CHARACTERS.includes(picked) ? picked : 'noodle';
     this.sim = new ClimbSim(this.character);
     this.climber = createClimber(this.character);
-    this.scene.add(this.room.group, this.mountain.group, this.climber.group, this.puffs.mesh);
+    this.scene.add(this.room.group, this.mountain.group, this.flagView, this.climber.group, this.puffs.mesh);
     this.scene.add(new THREE.HemisphereLight('#9fb6ff', '#6b3f2c', 1.15));
     this.sun.castShadow = true;
     const size = Math.min(window.innerWidth, window.innerHeight) < 600 ? 1024 : 2048;
@@ -113,11 +120,12 @@ export class Game {
   private loadClimb(): void {
     const c = this.character;
     this.record = this.storage.getJson<Record_>(RECORD(c), { best: 0, wins: 0, fastest: 0 });
-    this.time = this.peak = this.falls = this.worst = 0;
+    this.time = this.peak = this.falls = this.worst = this.returns = 0;
+    this.flag = null;
     this.sim.reset();
     const save = this.storage.getJson<Save | null>(SAVE(c), null);
     const resumed = !!save && save.level === LEVEL_ID && this.sim.load(save.state);
-    if (resumed) { this.time = save!.time; this.peak = save!.peak; this.falls = save!.falls; this.worst = save!.worst; }
+    if (resumed) { this.time = save!.time; this.peak = save!.peak; this.falls = save!.falls; this.worst = save!.worst; this.flag = save!.flag ? { ...save!.flag, cp: save!.flag.cp ?? -1 } : null; this.returns = save!.returns ?? 0; }
     else this.sim.reset();
     this.controls.sync(this.sim.aimX, this.sim.aimY);
     $('btn-play').textContent = resumed ? `Continue at ${cm(this.sim.by)} cm` : 'Start climbing';
@@ -125,6 +133,7 @@ export class Game {
     this.crest = this.sim.by;
     this.zone = this.zoneAt(this.sim.by);
     this.mountain.resetButton();
+    this.showFlag();
     this.focus.set(this.sim.bx, this.sim.by + 0.6);
     const info = CLIMBER_INFO[c];
     document.body.dataset.climber = c;
@@ -162,6 +171,9 @@ export class Game {
     tap('btn-resume', () => this.enter('play'));
     tap('btn-again', () => { this.restart(); this.enter('play'); });
     tap('btn-switch', () => { this.save(); this.loadClimb(); this.enter('title'); });
+    tap('btn-flag', () => this.backToFlag());
+    tap('btn-flag-pause', () => { this.backToFlag(); this.enter('play'); });
+    tap('btn-save-exit', () => { this.save(); this.loadClimb(); this.enter('title'); });
     tap('btn-switch-won', () => { this.restart(); this.enter('title'); });
     for (const b of document.querySelectorAll<HTMLButtonElement>('#picker button')) {
       b.addEventListener('click', () => { this.sounds.click(); this.setCharacter(b.dataset.character as Character); });
@@ -181,6 +193,7 @@ export class Game {
     $('btn-haptics').textContent = this.haptics.isEnabled() ? 'Vibration: on' : 'Vibration: off';
     if (!this.haptics.isSupported()) $('btn-haptics').classList.add('hidden');
     window.addEventListener('keydown', (e) => {
+      if ((e.key === 'r' || e.key === 'R') && this.state === 'play') { this.backToFlag(); return; }
       if (e.key !== 'Escape') return;
       if (this.state === 'play') this.enter('pause'); else if (this.state === 'pause') this.enter('play');
     });
@@ -192,14 +205,16 @@ export class Game {
     this.state = s;
     document.body.dataset.state = s;
     for (const [id, on] of [['title', s === 'title'], ['pause', s === 'pause'], ['won', s === 'won']] as const) $(id).classList.toggle('hidden', !on);
-    if (s === 'pause') { this.save(); $('pause-stats').textContent = `${cm(this.sim.by)} cm up · ${clock(this.time)} · ${this.falls} ${this.falls === 1 ? 'fall' : 'falls'}`; }
+    if (s === 'pause') { this.save(); this.pauseFlag(); $('pause-stats').textContent = `${cm(this.sim.by)} cm up · ${clock(this.time)} · ${this.falls} ${this.falls === 1 ? 'fall' : 'falls'}`; }
     $('hint').classList.toggle('hidden', s !== 'play' || this.peak > 4);
   }
 
   private restart(): void {
     this.sim.reset();
     this.controls.sync(this.sim.aimX, this.sim.aimY);
-    this.time = this.peak = this.falls = this.worst = 0;
+    this.time = this.peak = this.falls = this.worst = this.returns = 0;
+    this.flag = null;
+    this.showFlag();
     this.crest = this.sim.by; this.zone = 0;
     this.mountain.resetButton();
     this.storage.remove(SAVE(this.character));
@@ -210,8 +225,16 @@ export class Game {
 
   private save(): void {
     if (this.sim.won || this.frozen) return;
-    const s: Save = { level: LEVEL_ID, state: this.sim.save(), time: this.time, peak: this.peak, falls: this.falls, worst: this.worst };
+    const s: Save = { level: LEVEL_ID, state: this.sim.save(), time: this.time, peak: this.peak, falls: this.falls, worst: this.worst, flag: this.flag, returns: this.returns };
+    const was = this.storage.getJson<Save | null>(SAVE(this.character), null);
     this.storage.setJson(SAVE(this.character), s);
+    // Show the tick only when the climb actually moved, so it does not blink at you while you stand still
+    if (!was || Math.abs(was.state[1] - s.state[1]) > 0.05 || Math.abs(was.state[0] - s.state[0]) > 0.05) {
+      const tick = $('saved');
+      tick.classList.remove('on');
+      void tick.offsetWidth;
+      tick.classList.add('on');
+    }
   }
 
   // ------------------------------------------------------------------ simulation
@@ -263,7 +286,15 @@ export class Game {
       }
       this.crest = sim.by;
       const z = this.zoneAt(sim.by);
-      if (z > this.zone && sim.by > this.peak && !sim.won) { this.toast(ZONES[z].name, `${cm(sim.by)} cm`); this.sounds.chime(z); }
+      const cp = this.checkpointAt(sim.by);
+      if (cp > (this.flag?.cp ?? -1) && !sim.won) {
+        // First time at rest past a checkpoint: plant a flag here, so a fall never costs more than a few steps
+        this.flag = { state: sim.save(), zone: z, cp, x: sim.bx, y: sim.by };
+        this.showFlag();
+        this.toast(z > this.zone ? ZONES[z].name : 'Checkpoint', `${cm(sim.by)} cm · flag planted`);
+        this.sounds.chime(z);
+        this.save();
+      } else if (z > this.zone && sim.by > this.peak && !sim.won) { this.toast(ZONES[z].name, `${cm(sim.by)} cm`); this.sounds.chime(z); }
       this.zone = z;
       if (sim.by > this.peak) {
         this.peak = sim.by;
@@ -272,10 +303,43 @@ export class Game {
     }
   }
 
+  private checkpointAt(y: number): number {
+    let c = -1;
+    for (let i = 0; i < CHECKPOINTS.length; i++) if (y > CHECKPOINTS[i].y + 0.3) c = i;
+    return c;
+  }
+
   private zoneAt(y: number): number {
     let z = 0;
     for (let i = 0; i < ZONES.length; i++) if (y > ZONES[i].y) z = i;
     return z;
+  }
+
+  /** Puts the climber back exactly where the last flag was planted. */
+  private backToFlag(): void {
+    if (!this.flag || this.sim.won) return;
+    if (!this.sim.load(this.flag.state)) return;
+    this.returns += 1;
+    this.controls.sync(this.sim.aimX, this.sim.aimY);
+    this.crest = this.sim.by;
+    this.settled = 0;
+    this.zone = this.flag.zone;
+    this.sounds.chime(this.flag.zone);
+    this.puffs.dust(this.sim.bx, this.sim.by - T.bodyRadius, 3);
+    this.toast(ZONES[this.flag.zone].name, 'back at the flag');
+    this.placeCamera(0, true);
+    this.save();
+  }
+
+  private showFlag(): void {
+    this.flagView.visible = !!this.flag;
+    if (this.flag) this.flagView.position.set(this.flag.x - 0.15, this.flag.y - T.bodyRadius, -0.55);
+  }
+
+  private pauseFlag(): void {
+    const b = $('btn-flag-pause');
+    b.classList.toggle('hidden', !this.flag);
+    if (this.flag) b.textContent = `Back to flag: ${ZONES[this.flag.zone].name}`;
   }
 
   private win(): void {
@@ -294,7 +358,8 @@ export class Game {
     $('won-time').textContent = clock(this.time);
     $('won-falls').textContent = String(this.falls);
     $('won-worst').textContent = `${Math.round(this.worst * 4)} cm`;
-    $('won-note').textContent = `${CLIMBER_INFO[this.character].name}: ` + (faster ? 'new fastest climb.' : first ? 'it ships on Friday. What could go wrong?' : `fastest ${clock(this.record.fastest)}.`);
+    $('won-note').textContent = `${CLIMBER_INFO[this.character].name}: ` + (faster ? 'new fastest climb.' : first ? 'it ships on Friday. What could go wrong?' : `fastest ${clock(this.record.fastest)}.`)
+      + (this.returns ? ` Went back to a flag ${this.returns}×.` : ' No flags needed.');
     this.state = 'won';
     document.body.dataset.state = 'won';
     setTimeout(() => { if (this.state === 'won') this.enter('won'); }, 1700);
@@ -373,6 +438,9 @@ export class Game {
     if (this.toastIn > 0) { this.toastIn -= dt; if (this.toastIn <= 0) $('toast').classList.remove('on'); }
     if (this.state === 'play') {
       if (this.peak > 3) $('hint').classList.add('hidden');
+      // Offer the flag only once you have fallen clearly below it
+      const want = !!this.flag && this.sim.by < this.flag.y - 1.5;
+      if (want !== this.flagButton) { this.flagButton = want; $('btn-flag').classList.toggle('on', want); }
       this.saveIn -= dt;
       if (this.saveIn <= 0) { this.saveIn = 2; this.save(); }
     }
@@ -430,7 +498,23 @@ export class Game {
         this.placeCamera(0, true);
       },
       pick: (c) => this.setCharacter(c),
+      flag: () => this.flag && { zone: this.flag.zone, x: this.flag.x, y: this.flag.y, returns: this.returns, button: this.flagButton },
+      backToFlag: () => this.backToFlag(),
       freeze: (on) => { this.frozen = on; },
     };
   }
+}
+
+/** A sticky note on a pencil: the checkpoint flag. Built once, moved when a new flag is planted. */
+function makeFlag(): THREE.Group {
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.5, 8), new THREE.MeshStandardMaterial({ color: '#e2a93b', roughness: 0.6 }));
+  pole.position.y = 0.75;
+  const note = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.48), new THREE.MeshStandardMaterial({ color: '#ffd23f', roughness: 0.8, side: THREE.DoubleSide, emissive: '#5a4200', emissiveIntensity: 0.35 }));
+  note.position.set(0.33, 1.24, 0);
+  note.rotation.y = -0.25;
+  pole.castShadow = note.castShadow = true;
+  g.add(pole, note);
+  g.visible = false;
+  return g;
 }

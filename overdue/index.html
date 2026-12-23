@@ -11,7 +11,8 @@
     <canvas id="game" aria-label="Overdue: climb a messy desk"></canvas>
 
     <div id="hud">
-      <div class="meter"><span id="height">0</span><small>cm</small><span id="clock">0:00</span></div>
+      <div class="meter"><span id="height">0</span><small>cm</small><span id="clock">0:00</span><span id="saved" aria-hidden="true">✓ Saved</span></div>
+      <button id="btn-flag" type="button">⚑ Back to flag</button>
       <button id="btn-menu" type="button" aria-label="Pause"><i></i><i></i></button>
     </div>
     <div id="rail" aria-hidden="true"><b id="rail-goal"></b><b id="rail-best"></b><b id="rail-now"></b></div>
@@ -30,7 +31,7 @@
       <p id="title-sub">Somewhere above this mess is the button that ships it. Pick your climber.</p>
       <div id="picker" role="group" aria-label="Choose a climber">
         <button type="button" data-character="noodle" aria-pressed="true"><b>Noodle cup</b><span>Climbs with a fork. Push, hook, pull.</span><em class="best"></em></button>
-        <button type="button" data-character="hamster" aria-pressed="false"><b>Hamster ball</b><span>Rolls and jumps. No steering in the air. Hardest.</span><em class="best"></em></button>
+        <button type="button" data-character="hamster" aria-pressed="false"><b>Hamster ball</b><span>Rolls and jumps like a slingshot. Hardest.</span><em class="best"></em></button>
         <button type="button" data-character="mouse" aria-pressed="false"><b>Computer mouse</b><span>Fires its cable, reels in and swings.</span><em class="best"></em></button>
       </div>
       <div class="row">
@@ -43,10 +44,13 @@
     <section id="pause" class="sheet hidden">
       <h2>On a break</h2>
       <p id="pause-stats"></p>
+      <p class="fine">Your climb saves itself every few seconds, and when you leave. Checkpoints along the way plant a flag, so a fall never costs you more than a few steps.</p>
       <div class="col">
         <button id="btn-resume" class="main" type="button">Back to it</button>
         <button id="btn-mute" type="button">Sound: on</button>
         <button id="btn-haptics" type="button">Vibration: on</button>
+        <button id="btn-flag-pause" class="hidden" type="button">Back to flag</button>
+        <button id="btn-save-exit" type="button">Save and exit</button>
         <button id="btn-switch" type="button">Change climber</button>
         <button id="btn-quit" type="button">Start over</button>
       </div>

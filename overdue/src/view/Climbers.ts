@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ClimbSim } from '../sim/ClimbSim.ts';
-import { MOUSE, TUNING as T, type Character } from '../data/tuning.ts';
+import { HAMSTER, MOUSE, TUNING as T, type Character } from '../data/tuning.ts';
 import { Parts } from './MountainView.ts';
 
 const FRONT_Z = 0.68;
@@ -155,6 +155,7 @@ class HamsterView implements ClimberView {
   private readonly legs: THREE.Mesh[] = [];
   private readonly arrow: THREE.Group;
   private readonly arrowBody: THREE.Mesh;
+  private readonly dots: THREE.Mesh[] = [];
   private readonly squash = new Squash();
   private stride = 0;
   private face = 1;
@@ -203,6 +204,14 @@ class HamsterView implements ClimberView {
     this.arrowBody.renderOrder = head.renderOrder = 9;
     this.arrow.add(this.arrowBody, head);
     this.group.add(this.arrow);
+    // Where the jump would go if nothing were in the way, so a pull can be judged before letting go
+    const dotGeo = new THREE.CircleGeometry(0.075, 10), dotMat = new THREE.MeshBasicMaterial({ color: '#fff4dc', transparent: true, opacity: 0.9, depthTest: false });
+    for (let i = 0; i < 12; i++) {
+      const d = new THREE.Mesh(dotGeo, dotMat);
+      d.renderOrder = 9;
+      this.dots.push(d);
+      this.group.add(d);
+    }
   }
 
   land(speed: number): void { this.squash.kick(speed); }
@@ -230,6 +239,16 @@ class HamsterView implements ClimberView {
       (this.arrowBody.material as THREE.MeshBasicMaterial).color.copy(c);
       ((this.arrow.getObjectByName('head') as THREE.Mesh).material as THREE.MeshBasicMaterial).color.copy(c);
     }
+    const arc = this.arrow.visible && power >= HAMSTER.minPower;
+    const vx = arc ? (sim.aimX / pull) * power * HAMSTER.jumpSpeed : 0, vy = arc ? (sim.aimY / pull) * power * HAMSTER.jumpSpeed : 0;
+    (this.dots[0].material as THREE.MeshBasicMaterial).opacity = sim.grounded ? 0.9 : 0.3;
+    this.dots.forEach((d, i) => {
+      d.visible = arc;
+      if (!arc) return;
+      const t = (i + 1) * 0.06;
+      d.position.set(sim.bx + vx * t, sim.by + vy * t - 0.5 * T.gravity * t * t, FRONT_Z + 0.3);
+      d.scale.setScalar(1 - i * 0.05);
+    });
   }
 
   dispose(): void { disposeGroup(this.group); }
@@ -376,8 +395,8 @@ export const CLIMBER_INFO: Record<Character, { name: string; line: string; hintM
   },
   hamster: {
     name: 'Hamster ball',
-    line: 'Rolls, and jumps like a slingshot. No steering in the air.',
-    hintMouse: 'A and D roll the ball.<br />Drag back and let go to jump.',
+    line: 'Rolls, and jumps like a slingshot. A little steering in the air.',
+    hintMouse: 'A and D roll the ball, and steer a little in the air.<br />Drag back and let go to jump.',
     hintTouch: 'The arrow buttons roll the ball.<br />Drag back and let go to jump.',
   },
   mouse: {

@@ -7,6 +7,8 @@ interface Window {
     play(moves: number[], until?: number): void;
     playInputs(moves: number[], until?: number): void;
     pick(c: import('./data/tuning').Character): void;
+    flag(): { zone: number; x: number; y: number; returns: number; button: boolean } | null;
+    backToFlag(): void;
     freeze(on: boolean): void;
   };
 }

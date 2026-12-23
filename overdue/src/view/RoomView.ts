@@ -20,7 +20,7 @@ export class RoomView {
           // pools of light: desk lamp, coffee corner, summit
           c += vec3(0.42,0.21,0.08) * exp(-dot(vP.xy-vec2(6.0,3.0), vP.xy-vec2(6.0,3.0)) / 110.0);
           c += vec3(0.30,0.14,0.05) * exp(-dot(vP.xy-vec2(4.0,31.0), vP.xy-vec2(4.0,31.0)) / 46.0);
-          c += vec3(0.42,0.08,0.09) * exp(-dot(vP.xy-vec2(7.6,43.5), vP.xy-vec2(7.6,43.5)) / 40.0);
+          c += vec3(0.42,0.08,0.09) * exp(-dot(vP.xy-vec2(7.6,42.2), vP.xy-vec2(7.6,42.2)) / 40.0);
           float line = smoothstep(0.03, 0.0, abs(fract(vP.x / 3.4) - 0.5) * 3.4 - 0.0);
           c *= 1.0 - 0.18 * line;
           c += (h(gl_FragCoord.xy) - 0.5) / 160.0;

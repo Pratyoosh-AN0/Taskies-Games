@@ -331,6 +331,8 @@ export class ClimbSim {
     const I = H.inertia * T.bodyMass * T.bodyRadius * T.bodyRadius, top = H.maxRoll / T.bodyRadius;
     if (this.mx !== 0) this.bw = Math.max(-top, Math.min(top, this.bw - (this.mx * H.torque * DT) / I));
     else this.bw *= 1 - 1.5 * DT;
+    // A little steering in the air, never faster than the ball can roll
+    if (this.airTime >= H.coyote && this.mx !== 0 && this.bvx * this.mx < H.maxRoll) this.bvx += this.mx * H.airAccel * DT;
     // Releasing the pull jumps, if the ball touched something a moment ago
     if (this.prevAct && !this.act && this.airTime < H.coyote) {
       const L = len(this.aimX, this.aimY), power = Math.min(1, L / T.armMax);
@@ -364,7 +366,7 @@ export class ClimbSim {
    */
   castCable(aimX: number, aimY: number): number {
     const r = this.cast(aimX, aimY);
-    return r.hit < 0 ? -1 : r.t + T.bodyRadius - 0.05;
+    return r.hit < 0 || SOLIDS[r.hit].look === 'wall' ? -1 : r.t + T.bodyRadius - 0.05;
   }
 
   private cast(aimX: number, aimY: number): { t: number; hit: number; ox: number; oy: number; dx: number; dy: number } {
@@ -396,7 +398,8 @@ export class ClimbSim {
   private fireCable(): void {
     if (len(this.aimX, this.aimY) < 1e-6) return;
     const { t: best, hit, ox, oy, dx, dy } = this.cast(this.aimX, this.aimY);
-    if (hit < 0) { this.event = 'miss'; return; }
+    // The room's walls are painted plaster: the cable slips off them
+    if (hit < 0 || SOLIDS[hit].look === 'wall') { this.event = 'miss'; return; }
     const px = ox + dx * best, py = oy + dy * best, rot = SOLIDS[hit].rotor;
     if (rot >= 0) {
       // Store the anchor in the solid's own frame, so it rides along when the solid swings
