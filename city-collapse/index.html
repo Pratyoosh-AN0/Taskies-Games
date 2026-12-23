@@ -21,29 +21,33 @@
           <span class="hud-label">Time</span>
           <strong id="timer-value">90s</strong>
         </div>
-        <div class="hud-pill hud-score-pill">
-          <span class="hud-label">$ Damage</span>
-          <strong id="score-value">$0</strong>
-        </div>
-        <div class="hud-pill hud-combo">
-          <span class="hud-label">Combo</span>
-          <strong id="combo-value">x1.0</strong>
-        </div>
-        <div class="hud-pill hud-meter-pill">
-          <div class="hud-meter-head">
-            <span class="hud-label">Meter</span>
-            <span id="meter-next" class="hud-meter-next">Next: Wooden Hammer (40)</span>
+        <div class="hud-centre">
+          <div class="hud-pill hud-score-pill">
+            <span class="hud-label">$ Damage</span>
+            <strong id="score-value">$0</strong>
           </div>
-          <div class="meter-track"><div id="meter-fill" class="meter-fill"></div></div>
+          <div class="hud-pill hud-combo hidden">
+            <span class="hud-label">Combo</span>
+            <strong id="combo-value">x1.0</strong>
+          </div>
         </div>
-        <div class="hud-pill">
+        <div class="hud-bottom">
+          <button id="tool-pill" class="hud-pill hud-btn" type="button" data-ui-control="true" aria-label="Switch unlocked tool">
+            <span class="hud-label">Tool</span>
+            <strong id="tool-name">Fists (T1)</strong>
+          </button>
+          <div class="hud-pill hud-meter-pill">
+            <div class="hud-meter-head">
+              <span class="hud-label">Meter</span>
+              <span id="meter-next" class="hud-meter-next">Next: Wooden Hammer (40)</span>
+            </div>
+            <div class="meter-track"><div id="meter-fill" class="meter-fill"></div></div>
+          </div>
+        </div>
+        <div class="hud-pill hud-wrecked">
           <span class="hud-label">Wrecked</span>
           <strong id="demo-pct">0%</strong>
         </div>
-        <button id="tool-pill" class="hud-pill hud-btn" type="button" data-ui-control="true" aria-label="Switch unlocked tool">
-          <span class="hud-label">Tool</span>
-          <strong id="tool-name">Fists (T1)</strong>
-        </button>
         <div class="hud-pill hud-meta">
           <span class="hud-label" id="mode-badge">Seed</span>
           <strong id="seed-value">1</strong>
