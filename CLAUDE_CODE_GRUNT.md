@@ -179,7 +179,7 @@ A Pocket Tanks style artillery game in a Tank Stars style cartoon look: grassy n
 1. `git switch city-collapse/new-look`. In `city-collapse`, run `npx playwright test tests/ui/phase3.spec.ts --project=desktop-chrome --headed`, twice.
 2. If it passes headed, the graphics chip copes: say so and tick this task. If it fails, report the exact assertion and the frame times. Change nothing.
 
-### [ ] Task G5. Overdue: tune the feel (blocked until Pratyoosh writes his notes)
+### [x] Task G5. Overdue: tune the feel (closed 23 Dec: Pratyoosh played it and says everything feels fine; no changes)
 
 Pratyoosh's notes after playing on his phone: _not written yet_
 
