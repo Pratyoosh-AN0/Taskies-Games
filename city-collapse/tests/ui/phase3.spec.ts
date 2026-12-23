@@ -49,14 +49,14 @@ test.describe('Phase 3 Run Loop UI (Desktop + Mobile-First)', () => {
           }
         }
       }
-      const muteBox = document.getElementById('mute-btn')!.getBoundingClientRect();
+      const menuBox = document.getElementById('pause-btn')!.getBoundingClientRect();
       const toolBox = document.getElementById('tool-pill')!.getBoundingClientRect();
-      return { vw, vh, hudBottom: hud.bottom, overlap, muteBox, toolBox };
+      return { vw, vh, hudBottom: hud.bottom, overlap, menuBox, toolBox };
     });
 
     expect(layoutMetrics.overlap).toBe(false);
     expect(layoutMetrics.hudBottom).toBeLessThan(layoutMetrics.vh * 0.35);
-    expect(layoutMetrics.muteBox.height).toBeGreaterThanOrEqual(44);
+    expect(layoutMetrics.menuBox.height).toBeGreaterThanOrEqual(48);
     expect(layoutMetrics.toolBox.height).toBeGreaterThanOrEqual(44);
 
     // Smash nearby props/shopfront with Fists until Sledgehammer unlocks, then fire

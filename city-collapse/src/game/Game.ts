@@ -791,6 +791,8 @@ export class Game {
     this.scoreValueEl.textContent = `$${this.sim.run.score.toLocaleString()}`;
     this.comboValueEl.textContent = `x${this.sim.run.comboMult.toFixed(1)}`;
     this.demoPctEl.textContent = `${this.sim.run.getDemolitionPct()}%`;
+    this.demoPctEl.parentElement!.style.setProperty('--wrecked', this.demoPctEl.textContent);
+    this.comboValueEl.parentElement!.classList.toggle('hidden', this.sim.run.comboMult.toFixed(1) === '1.0');
     this.muteLabelEl.textContent = this.sfx.muted ? 'OFF' : 'ON';
 
     const next = this.sim.run.getNextToolInfo();

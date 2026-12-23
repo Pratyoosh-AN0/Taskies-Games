@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { disposeObject3D } from '@shell/three';
 import { LOT_BOUNDS } from '../data/buildings';
 import { CELL_BUDGET, CITY_GRID } from '../data/city';
@@ -6,13 +7,21 @@ import { FIRE } from '../data/fire';
 import { MATERIALS, MaterialId } from '../data/materials';
 import { NPC } from '../data/npcs';
 import { COLLAPSE, PALETTE, SOLVER } from '../data/physics';
-import { MAX_PROPS } from '../data/props';
+import { MAX_PROPS, type PropKind } from '../data/props';
 import type { CitySim } from '../sim/CitySim';
 import { LotGroundKind } from '../sim/CityGenerator';
 import { NpcState, RAGDOLL_NODES } from '../sim/NpcSim';
 import { ART, CAR_COLORS, FACADES, GLASS_HEX } from './look/artDirection';
 import { createCellMaterial, createKindBox } from './look/cellMaterial';
-import { createCarGeometry, createTreeGeometry } from './look/propGeometry';
+import {
+  createBinGeometry,
+  createCarGeometry,
+  createChairGeometry,
+  createCrateGeometry,
+  createLampGeometry,
+  createMailboxGeometry,
+  createTreeGeometry,
+} from './look/propGeometry';
 import { SkyDome } from './look/SkyDome';
 import { SoftParticles } from './look/SoftParticles';
 
@@ -45,7 +54,8 @@ export class CityView {
   private readonly streetDetailsMesh: THREE.InstancedMesh;
   private readonly horizonMesh: THREE.InstancedMesh;
   private readonly chunkMeshes: THREE.InstancedMesh[] = [];
-  private readonly propsMesh: THREE.InstancedMesh;
+  private readonly propMeshes: Record<Exclude<PropKind, 'car'>, THREE.InstancedMesh>;
+  private readonly propMeshList: THREE.InstancedMesh[];
   private readonly debrisMesh: THREE.InstancedMesh;
   private readonly projectilesMesh: THREE.InstancedMesh;
   private readonly npcsMesh: THREE.InstancedMesh;
@@ -192,13 +202,22 @@ export class CityView {
     }
 
     // 3. Street & plaza props InstancedMesh
-    const propCap = MAX_PROPS * 2;
-    this.propsMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, propCap);
-    this.propsMesh.count = 0;
-    this.propsMesh.frustumCulled = false;
-    this.propsMesh.castShadow = !isMobile;
-    this.initInstanceColors(this.propsMesh, propCap);
-    this.scene.add(this.propsMesh);
+    this.propMeshes = {
+      trash_can: new THREE.InstancedMesh(createBinGeometry(), this.paintedMat, MAX_PROPS),
+      crate: new THREE.InstancedMesh(createCrateGeometry(), this.paintedMat, MAX_PROPS),
+      cafe_chair: new THREE.InstancedMesh(createChairGeometry(), this.paintedMat, MAX_PROPS),
+      mailbox: new THREE.InstancedMesh(createMailboxGeometry(), this.paintedMat, MAX_PROPS),
+      streetlamp: new THREE.InstancedMesh(createLampGeometry(), this.paintedMat, MAX_PROPS),
+    };
+    this.propMeshList = Object.values(this.propMeshes);
+    for (const m of this.propMeshList) {
+      m.count = 0;
+      m.frustumCulled = false;
+      m.castShadow = !isMobile;
+      m.receiveShadow = !isMobile;
+      this.initInstanceColors(m, MAX_PROPS);
+      this.scene.add(m);
+    }
 
     this.carsMesh = new THREE.InstancedMesh(createCarGeometry(), this.paintedMat, MAX_PROPS);
     this.treesMesh = new THREE.InstancedMesh(createTreeGeometry(), this.paintedMat, TREE_CAP);
@@ -232,7 +251,7 @@ export class CityView {
 
     // 4d. Walking & Verlet Ragdoll NPCs InstancedMesh (9 boxes per NPC: 6 limbs + 3 face features, 1 draw call)
     const npcCap = (isMobile ? NPC.maxMobile : NPC.maxDesktop) * NPC_BOXES_PER_NPC;
-    this.npcsMesh = new THREE.InstancedMesh(this.unitBoxGeo, this.cellMat, npcCap);
+    this.npcsMesh = new THREE.InstancedMesh(new RoundedBoxGeometry(1, 1, 1, 2, 0.15), this.cellMat, npcCap);
     this.npcsMesh.count = 0;
     this.npcsMesh.frustumCulled = false;
     this.npcsMesh.castShadow = !isMobile;
@@ -1040,7 +1059,7 @@ export class CityView {
   }
 
   private syncProps(sim: CitySim): void {
-    let pCount = 0;
+    for (const m of this.propMeshList) m.count = 0;
     let cars = 0;
     for (let i = 0; i < sim.props.activeCount; i += 1) {
       const p = sim.props.props[i];
@@ -1056,25 +1075,18 @@ export class CityView {
         cars += 1;
         continue;
       }
+      const mesh = this.propMeshes[p.kind as Exclude<PropKind, 'car'>];
       this.dummy.position.set(p.x, p.y, p.z);
       this.dummy.rotation.set(p.rx, p.rotY, p.rz);
-      this.dummy.scale.set(p.sx, p.sy, p.sz);
+      this.dummy.scale.setScalar(1);
       this.dummy.updateMatrix();
-      this.propsMesh.setMatrixAt(pCount, this.dummy.matrix);
-      this.tmpColor.setHex(p.colorHex);
-      this.propsMesh.setColorAt(pCount, this.tmpColor);
-      pCount += 1;
+      mesh.setMatrixAt(mesh.count, this.dummy.matrix);
+      mesh.count += 1;
     }
     this.carsMesh.count = cars;
     this.carsMesh.instanceMatrix.needsUpdate = true;
     if (this.carsMesh.instanceColor) this.carsMesh.instanceColor.needsUpdate = true;
-    this.propsMesh.count = pCount;
-    if (pCount > 0) {
-      this.propsMesh.instanceMatrix.needsUpdate = true;
-      if (this.propsMesh.instanceColor) {
-        this.propsMesh.instanceColor.needsUpdate = true;
-      }
-    }
+    for (const m of this.propMeshList) m.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {
