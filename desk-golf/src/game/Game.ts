@@ -11,9 +11,9 @@ import { AimInput, type AimInputState } from '../input/AimInput';
 import { getUtcDateKey, pickDailyHoleIndex } from '../sim/DailySeed';
 import { GhostRecorder, sampleGhost } from '../sim/GhostRecorder';
 import { GolfSim, type Club } from '../sim/GolfSim';
+import { remixHole, shuffleRound } from '../sim/HoleRemixer';
 import {
   computeHoleFingerprint,
-  generateProceduralHole,
   type GeneratedHole,
   type HoleArchetype,
 } from '../sim/HoleGenerator';
@@ -68,6 +68,7 @@ function freshEntropySeed(): number {
 }
 
 const ROUND_LENGTH = 9;
+const ROUND_OPENER_KEY = 'desk-golf:v1:last-round-opener';
 
 function isClassicUrlRequested(): boolean {
   if (typeof window === 'undefined') return false;
@@ -200,10 +201,13 @@ export class Game {
 
   private mode: DeskGolfMode = 'infinite';
   private club: Club = 'putter';
+  private orbitHold: -1 | 0 | 1 = 0;
   private readonly clubView = new ClubView();
   /** The current random round: nine holes that have never existed before. */
   private roundHoles: Array<GeneratedHole | null> = Array(ROUND_LENGTH).fill(null);
   private roundScores: Array<HoleScoreEntry | null> = Array(ROUND_LENGTH).fill(null);
+  private roundOrder: number[] = [];
+  private nextDealt: { slot: number; hole: GeneratedHole } | null = null;
   private runSeed = freshEntropySeed();
   private infiniteHoleNumber = 1;
   private activeGenerated: GeneratedHole | null = null;
@@ -421,6 +425,20 @@ export class Game {
       this.soundFx.playUiClick();
       this.nextRandomHole(true); // the dice deals a whole new round
     });
+    // Hold to turn the camera: the phone version of right-drag on a PC
+    for (const [id, dir] of [['btn-orbit-left', -1], ['btn-orbit-right', 1]] as const) {
+      const btn = document.getElementById(id);
+      if (!btn) continue;
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.orbitHold = dir;
+        try { btn.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+      });
+      for (const end of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+        btn.addEventListener(end, () => { if (this.orbitHold === dir) this.orbitHold = 0; });
+      }
+      btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
     const clubBtn = document.getElementById('btn-club');
     clubBtn?.addEventListener('click', () => {
       clubBtn.blur();
@@ -660,6 +678,10 @@ export class Game {
       }
       if (this.lastInput.orbitDeltaX !== 0) {
         this.cameraRig.applyOrbit(this.lastInput.orbitDeltaX);
+      }
+      if (this.orbitHold !== 0) {
+        // About 80 degrees a second, the same as a brisk right-drag
+        this.cameraRig.applyOrbit(this.orbitHold * 255 * dt);
       }
       if (this.lastInput.cameraTogglePressed) {
         this.toggleCamera();
@@ -941,20 +963,30 @@ export class Game {
   private dealHole(): void {
     const n = this.infiniteHoleNumber - 1;
     if (n === 0) {
+      // A new round: crypto-shuffled order of the nine designed holes
       this.roundHoles.fill(null);
       this.roundScores.fill(null);
+      const last = this.storage.getJson<number>(ROUND_OPENER_KEY, -1);
+      this.roundOrder = shuffleRound(freshEntropySeed(), last);
+      this.storage.setJson(ROUND_OPENER_KEY, this.roundOrder[0]);
+      this.nextDealt = null;
     }
-    const before = this.roundHoles.slice(0, n).map((h) => h?.archetype);
-    let pick: GeneratedHole | null = null;
-    for (let tries = 0; tries < 8; tries++) {
-      this.runSeed = freshEntropySeed();
-      pick = generateProceduralHole(this.runSeed, this.infiniteHoleNumber);
-      const kind = pick.archetype;
-      if (kind !== before[n - 1] && before.filter((a) => a === kind).length < 2) break;
-    }
-    this.activeGenerated = pick!;
+    const pick = this.nextDealt?.slot === n ? this.nextDealt.hole : remixHole(freshEntropySeed(), n, this.roundOrder);
+    this.nextDealt = null;
+    this.runSeed = pick.seed;
+    this.activeGenerated = pick;
     this.roundHoles[n] = pick;
-    this.activeHoleDef = pick!.hole;
+    this.activeHoleDef = pick.hole;
+    // Remix the next hole while this one is being played, so Next Hole never waits on the solver
+    if (n + 1 < ROUND_LENGTH) {
+      const slot = n + 1;
+      const order = this.roundOrder;
+      setTimeout(() => {
+        if (this.roundOrder === order && this.infiniteHoleNumber - 1 === slot - 1) {
+          this.nextDealt = { slot, hole: remixHole(freshEntropySeed(), slot, order) };
+        }
+      }, 1200);
+    }
   }
 
   nextRandomHole(resetNumber = false): void {
@@ -1224,7 +1256,7 @@ export class Game {
     this.renderedBallY = ballY;
     this.renderedBallZ = ballZ;
 
-    this.cameraRig.update(rawDt, ballX, ballY, ballZ, this.currentHole);
+    this.cameraRig.update(rawDt, ballX, ballY, ballZ, this.currentHole, Math.hypot(this.sim.vx, this.sim.vy, this.sim.vz));
 
     this.lastAim = this.computeAimVisual();
     const groundY = sampleSurface(this.currentHole, ballX, ballZ, ballY).y;
@@ -1390,6 +1422,15 @@ export class Game {
         this.cameraRig.skipIntro();
         this.cameraRig.snapToFollow(this.sim.x, this.sim.y, this.sim.z, this.currentHole);
       },
+      shoot: (dirX: number, dirZ: number, speed: number, club: Club = 'putter') => {
+        if (this.state !== 'aiming') return false;
+        this.sim.shoot(dirX, dirZ, speed, club);
+        this.strokes += 1;
+        this.state = 'rolling';
+        this.syncHud();
+        return true;
+      },
+      ballOnScreen: () => this.screenPointOf(this.sim.x, this.sim.z, this.sim.y),
       sinkBall: () => {
         this.sim.reset();
         this.strokes = 1;

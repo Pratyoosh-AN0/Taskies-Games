@@ -25,16 +25,19 @@ export const HOLE_ARCHETYPES: readonly HoleArchetype[] = [
   'island-moat',
 ];
 
+/** A remix of one of the nine designed holes, by its id: `remix-3` is built on hole 3. */
+export type RemixKind = `remix-${number}`;
+
 export interface GeneratedHole {
   hole: HoleDef;
-  archetype: HoleArchetype;
+  archetype: HoleArchetype | RemixKind;
   seed: number;
   seedTag: string;
   fingerprint: string;
   usedFallback: boolean;
 }
 
-function makeRng(seed: number): () => number {
+export function makeRng(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -94,7 +97,7 @@ function zRamp(
   };
 }
 
-export function computeHoleFingerprint(hole: HoleDef, archetype: HoleArchetype): string {
+export function computeHoleFingerprint(hole: HoleDef, archetype: HoleArchetype | RemixKind): string {
   const walls = hole.walls
     .map((w) => `${round2(w.ax)},${round2(w.az)}-${round2(w.bx)},${round2(w.bz)}`)
     .join('|');
@@ -110,7 +113,7 @@ export function computeHoleFingerprint(hole: HoleDef, archetype: HoleArchetype):
   return `${archetype}|T:${round2(hole.tee.x)},${round2(hole.tee.z)}|C:${round2(hole.cup.x)},${round2(hole.cup.z)}|W:${walls}|B:${bumpers}|Z:${zones}|G:${gates}`;
 }
 
-function mirrorHole(hole: HoleDef, mx: number, mz: number): HoleDef {
+export function mirrorHole(hole: HoleDef, mx: number, mz: number): HoleDef {
   const flipX = (v: number) => round2(v * mx);
   const flipZ = (v: number) => round2(v * mz);
   return {
@@ -147,6 +150,9 @@ function mirrorHole(hole: HoleDef, mx: number, mz: number): HoleDef {
       ...g,
       cx: flipX(g.cx),
       cz: flipZ(g.cz),
+      // A mirror image spins the other way
+      omega: g.omega * mx * mz,
+      phase0: mx * mz < 0 ? -g.phase0 : g.phase0,
     })),
   };
 }
@@ -380,7 +386,7 @@ function buildArchetypeHole(
   return mirrorHole(base, mx, mz);
 }
 
-function isGeometrySafe(hole: HoleDef): boolean {
+export function isGeometrySafe(hole: HoleDef): boolean {
   const hw = hole.halfWidth - 0.5;
   const hd = hole.halfDepth - 0.5;
   const pts = [hole.tee, hole.cup];

@@ -108,6 +108,9 @@ interface ThreeGameTestHooks {
   nextRandomHole(): void;
   /** Rolls the ball into the cup as one stroke. */
   sinkBall(): void;
+  /** A shot without the pointer. Returns false unless the game is waiting for a shot. */
+  shoot(dirX: number, dirZ: number, speed: number, club?: 'putter' | 'chip'): boolean;
+  ballOnScreen(): { x: number; y: number };
   getModeState(): {
     mode: DeskGolfMode;
     survivalBank: number;

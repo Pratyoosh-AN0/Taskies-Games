@@ -131,7 +131,8 @@ export class CameraRig {
     const qx = Math.sin(this.yawOffset) * 0.9, qz = Math.cos(this.yawOffset) * 0.9;
     this.points[2].set(bx + px + qx, by, bz + pz + qz);
     this.points[3].set(bx - px + qx, by, bz - pz + qz);
-    this.frame(this.points, this.yawOffset, 0.83, 8.2, 24, hole);
+    // An upright phone needs more room: the course is wider than the screen
+    this.frame(this.points, this.yawOffset, 0.83, 8.2, this.camera.aspect < 1 ? 36 : 24, hole);
   }
 
   private computeOverviewDesired(hole: HoleDef): void {
@@ -145,7 +146,7 @@ export class CameraRig {
     this.frame(this.points, portrait ? Math.PI / 2 : 0, 1.05, 8, 34);
   }
 
-  update(dt: number, bx: number, by: number, bz: number, hole: HoleDef): void {
+  update(dt: number, bx: number, by: number, bz: number, hole: HoleDef, ballSpeed = 0): void {
     if (this.introTimer > 0) {
       this.introTimer = Math.max(0, this.introTimer - dt);
       const t = 1 - this.introTimer / INTRO_DURATION;
@@ -160,7 +161,9 @@ export class CameraRig {
       this.computeFollowDesired(bx, by, bz, hole);
     }
 
-    const alpha = 1 - Math.exp(-(this.introTimer > 0 ? 7.5 : 4.2) * dt);
+    // Keeps up with a fast ball, then settles gently once it slows
+    const rate = this.introTimer > 0 ? 7.5 : 4.2 + Math.min(1, ballSpeed / 9) * 5;
+    const alpha = 1 - Math.exp(-rate * dt);
     this.currentPos.lerp(this.desiredPos, alpha);
     this.currentTarget.lerp(this.desiredTarget, alpha);
     this.camera.position.copy(this.currentPos);
