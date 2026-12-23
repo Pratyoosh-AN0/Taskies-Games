@@ -1,0 +1,358 @@
+import * as THREE from 'three';
+import { FixedLoop, SafeStorage } from '@shell/headless';
+import { AdaptiveDpr, GestureGuards, Haptics, LifecyclePause } from '@shell/platform';
+import { createRenderer, resizeRenderer } from '@shell/three';
+import { Sounds } from '../audio/Sounds.ts';
+import { GOAL, SOLIDS, START, ZONES } from '../data/level.ts';
+import { TUNING as T } from '../data/tuning.ts';
+import { ClimbSim, len } from '../sim/ClimbSim.ts';
+import { DuckView } from '../view/DuckView.ts';
+import { MountainView } from '../view/MountainView.ts';
+import { Puffs } from '../view/Puffs.ts';
+import { RoomView } from '../view/RoomView.ts';
+import { Aim } from './Aim.ts';
+import { fallLine } from './lines.ts';
+
+const SAVE = 'overdue:v1:run';
+const RECORD = 'overdue:v1:record';
+/** Changes when the mountain does, so an old save can never drop the duck inside a wall. */
+const LEVEL_ID = SOLIDS.reduce((h, s) => (s.pts ?? s.c!).reduce((a, v) => (Math.imul(a, 31) + Math.round(v * 100)) | 0, h), 7);
+
+interface Save { level: number; state: number[]; time: number; peak: number; falls: number; worst: number }
+interface Record_ { best: number; wins: number; fastest: number }
+type State = 'title' | 'play' | 'pause' | 'won';
+
+const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
+/** One unit is about 4 cm of desk. */
+const cm = (y: number) => Math.max(0, Math.round((y - T.bodyRadius) * 4));
+const clock = (s: number) => {
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = Math.floor(s) % 60;
+  return `${h ? `${h}:` : ''}${h ? String(m).padStart(2, '0') : m}:${String(ss).padStart(2, '0')}`;
+};
+
+export class Game {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(30, 1, 1, 90);
+  private readonly sun = new THREE.DirectionalLight('#ffdcae', 3.1);
+  private readonly sim = new ClimbSim();
+  private readonly mountain = new MountainView();
+  private readonly room = new RoomView();
+  private readonly duck = new DuckView();
+  private readonly puffs = new Puffs();
+  private readonly storage = new SafeStorage();
+  private readonly sounds = new Sounds(this.storage);
+  private readonly haptics = new Haptics({ storage: this.storage, storageKey: 'overdue:v1:haptics' });
+  private readonly dpr = new AdaptiveDpr({ maxDpr: Math.min(2, window.devicePixelRatio || 1), minDpr: 1 });
+  private readonly aim: Aim;
+  private readonly loop: FixedLoop;
+  private readonly focus = new THREE.Vector2(START.x, START.y + 0.5);
+  private readonly calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  private state: State = 'title';
+  private time = 0;
+  private peak = 0;
+  private falls = 0;
+  private worst = 0;
+  private record: Record_;
+  private zone = 0;
+  private wall = 0;
+  private distance = 20;
+  private zoom = 0;
+  private lift = 0;
+  private shake = 0;
+  private saveIn = 2;
+  private toastIn = 0;
+  /** Highest point since the last landing: how far a fall really was. */
+  private crest = 0;
+  private settled = 0;
+  private frozen = false;
+  private shown = '';
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    this.renderer = createRenderer(canvas, { toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.05, shadows: true });
+    this.scene.background = new THREE.Color('#0d1220');
+    this.scene.add(this.room.group, this.mountain.group, this.duck.group, this.puffs.mesh);
+    this.scene.add(new THREE.HemisphereLight('#9fb6ff', '#6b3f2c', 1.15));
+    this.sun.castShadow = true;
+    const size = Math.min(window.innerWidth, window.innerHeight) < 600 ? 1024 : 2048;
+    this.sun.shadow.mapSize.set(size, size);
+    Object.assign(this.sun.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, near: 1, far: 50 });
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.03;
+    this.scene.add(this.sun, this.sun.target);
+    const rim = new THREE.DirectionalLight('#7fa8ff', 0.9);
+    rim.position.set(-8, 3, 6);
+    this.scene.add(rim);
+
+    new GestureGuards(canvas);
+    this.aim = new Aim(canvas, (x, y) => this.pointerOffset(x, y), () => this.state === 'play');
+    this.record = this.storage.getJson<Record_>(RECORD, { best: 0, wins: 0, fastest: 0 });
+
+    const save = this.storage.getJson<Save | null>(SAVE, null);
+    if (save && save.level === LEVEL_ID && this.sim.load(save.state)) {
+      this.time = save.time; this.peak = save.peak; this.falls = save.falls; this.worst = save.worst;
+      this.aim.sync(this.sim.aimX, this.sim.aimY);
+      $('btn-play').textContent = `Continue at ${cm(this.sim.by)} cm`;
+      $('btn-new').classList.remove('hidden');
+    }
+    this.crest = this.sim.by;
+    this.zone = this.zoneAt(this.sim.by);
+    this.focus.set(this.sim.bx, this.sim.by + 0.6);
+
+    this.loop = new FixedLoop(() => this.tick(), (_a, dt) => this.render(dt), { fixedHz: T.hz, maxFrameDeltaSeconds: 0.05, maxSubSteps: 12 });
+    this.bind();
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.resize();
+    this.placeCamera(0, true);
+    this.hud();
+    this.expose();
+  }
+
+  start(): void { this.loop.start(); }
+
+  // ------------------------------------------------------------------ flow
+
+  private bind(): void {
+    const tap = (id: string, fn: () => void) => $(id).addEventListener('click', () => { this.sounds.click(); fn(); });
+    tap('btn-play', () => this.enter('play'));
+    tap('btn-new', () => { this.restart(); this.enter('play'); });
+    tap('btn-menu', () => this.enter('pause'));
+    tap('btn-resume', () => this.enter('play'));
+    tap('btn-again', () => { this.restart(); this.enter('play'); });
+    tap('btn-mute', () => { $('btn-mute').textContent = this.sounds.toggle() ? 'Sound: off' : 'Sound: on'; });
+    tap('btn-haptics', () => { $('btn-haptics').textContent = this.haptics.toggle() ? 'Vibration: on' : 'Vibration: off'; });
+    // Giving up needs two taps. The climb is the only thing you have.
+    let armed = 0;
+    tap('btn-quit', () => {
+      const b = $('btn-quit');
+      if (performance.now() - armed < 3000) { b.textContent = 'Start over'; armed = 0; this.restart(); this.enter('play'); return; }
+      armed = performance.now();
+      b.textContent = 'Tap again to lose it all';
+      setTimeout(() => { b.textContent = 'Start over'; }, 3000);
+    });
+    $('btn-mute').textContent = this.sounds.muted ? 'Sound: off' : 'Sound: on';
+    $('btn-haptics').textContent = this.haptics.isEnabled() ? 'Vibration: on' : 'Vibration: off';
+    if (!this.haptics.isSupported()) $('btn-haptics').classList.add('hidden');
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (this.state === 'play') this.enter('pause'); else if (this.state === 'pause') this.enter('play');
+    });
+    new LifecyclePause({ onPause: () => { this.save(); if (this.state === 'play') this.enter('pause'); }, onResume: () => {} });
+    window.addEventListener('pagehide', () => this.save());
+  }
+
+  private enter(s: State): void {
+    this.state = s;
+    document.body.dataset.state = s;
+    for (const [id, on] of [['title', s === 'title'], ['pause', s === 'pause'], ['won', s === 'won']] as const) $(id).classList.toggle('hidden', !on);
+    if (s === 'pause') { this.save(); $('pause-stats').textContent = `${cm(this.sim.by)} cm up · ${clock(this.time)} · ${this.falls} ${this.falls === 1 ? 'fall' : 'falls'}`; }
+    $('hint').classList.toggle('hidden', s !== 'play' || this.peak > 4);
+  }
+
+  private restart(): void {
+    this.sim.reset();
+    this.aim.sync(this.sim.aimX, this.sim.aimY);
+    this.time = this.peak = this.falls = this.worst = 0;
+    this.crest = this.sim.by; this.zone = 0;
+    this.mountain.resetButton();
+    this.storage.remove(SAVE);
+    this.placeCamera(0, true);
+  }
+
+  private save(): void {
+    if (this.sim.won || this.frozen) return;
+    const s: Save = { level: LEVEL_ID, state: this.sim.save(), time: this.time, peak: this.peak, falls: this.falls, worst: this.worst };
+    this.storage.setJson(SAVE, s);
+  }
+
+  // ------------------------------------------------------------------ simulation
+
+  private tick(): void {
+    if (this.frozen || this.state === 'pause' || this.state === 'title') return;
+    const sim = this.sim, won = sim.won;
+    if (this.state === 'play') { sim.aim(this.aim.x, this.aim.y); this.time += 1 / T.hz; }
+    sim.step();
+    this.events();
+    if (sim.won && !won) this.win();
+    if (sim.by < -4) { sim.reset(); this.crest = sim.by; }
+  }
+
+  private events(): void {
+    const sim = this.sim;
+    for (const h of sim.hits) {
+      const look = SOLIDS[h.solid].look;
+      if (h.tip) {
+        this.sounds.tap(h.speed, look);
+        if (h.speed > 4) this.puffs.dust(h.x, h.y, h.speed * 0.4);
+      } else {
+        this.sounds.thud(h.speed, look === 'cactus');
+        this.duck.land(h.speed);
+        if (h.speed > 3) this.puffs.dust(h.x, h.y, h.speed);
+        if (h.speed > 8) { this.haptics.vibrate(Math.min(45, h.speed * 2)); if (!this.calm) this.shake = Math.min(0.5, h.speed * 0.022); }
+      }
+    }
+    if (sim.tipTouching && sim.tipSlip > 2 && Math.random() < 0.05) this.puffs.crumb(sim.tx, sim.ty);
+
+    // A fall is counted once you have come to rest well below where you were
+    this.crest = Math.max(this.crest, sim.by);
+    const still = sim.grounded && Math.abs(sim.bvy) < 0.6 && Math.abs(sim.bvx) < 1.5;
+    this.settled = still ? this.settled + 1 : 0;
+    if (this.settled > T.hz * 0.25) {
+      const drop = this.crest - sim.by;
+      if (drop > 4.2) {
+        this.falls += 1;
+        this.worst = Math.max(this.worst, drop);
+        this.toast(fallLine(drop), `-${Math.round(drop * 4)} cm`);
+      }
+      this.crest = sim.by;
+      const z = this.zoneAt(sim.by);
+      if (z > this.zone && sim.by > this.peak && !sim.won) { this.toast(ZONES[z].name, `${cm(sim.by)} cm`); this.sounds.chime(z); }
+      this.zone = z;
+      if (sim.by > this.peak) {
+        this.peak = sim.by;
+        if (cm(this.peak) > this.record.best) { this.record.best = cm(this.peak); this.storage.setJson(RECORD, this.record); }
+      }
+    }
+  }
+
+  private zoneAt(y: number): number {
+    let z = 0;
+    for (let i = 0; i < ZONES.length; i++) if (y > ZONES[i].y) z = i;
+    return z;
+  }
+
+  private win(): void {
+    $('toast').classList.remove('on');
+    this.toastIn = 0;
+    this.mountain.pressButton();
+    this.sounds.win();
+    this.puffs.confetti(GOAL.x, GOAL.y);
+    this.haptics.vibrate([30, 40, 30, 40, 80]);
+    const first = this.record.fastest === 0, faster = !first && this.time < this.record.fastest;
+    this.record.wins += 1;
+    this.record.fastest = first ? this.time : Math.min(this.time, this.record.fastest);
+    this.record.best = Math.max(this.record.best, cm(this.sim.by));
+    this.storage.setJson(RECORD, this.record);
+    this.storage.remove(SAVE);
+    $('won-time').textContent = clock(this.time);
+    $('won-falls').textContent = String(this.falls);
+    $('won-worst').textContent = `${Math.round(this.worst * 4)} cm`;
+    $('won-note').textContent = faster ? 'New fastest climb.' : first ? 'It ships on Friday. What could go wrong?' : `Fastest: ${clock(this.record.fastest)}`;
+    this.state = 'won';
+    document.body.dataset.state = 'won';
+    setTimeout(() => { if (this.state === 'won') this.enter('won'); }, 1700);
+  }
+
+  // ------------------------------------------------------------------ view
+
+  private toast(big: string, small: string): void {
+    $('toast-big').textContent = big;
+    $('toast-small').textContent = small;
+    $('toast').classList.add('on');
+    this.toastIn = 3.4;
+  }
+
+  private hud(): void {
+    const text = `${cm(this.sim.by)}|${clock(this.time)}|${this.record.best}`;
+    if (text === this.shown) return;
+    this.shown = text;
+    $('height').textContent = String(cm(this.sim.by));
+    $('clock').textContent = clock(this.time);
+    const top = cm(GOAL.y);
+    $('rail-now').style.bottom = `${Math.min(100, (cm(this.sim.by) / top) * 100)}%`;
+    $('rail-best').style.bottom = `${Math.min(100, (this.record.best / top) * 100)}%`;
+  }
+
+  private pointerOffset(px: number, py: number): { x: number; y: number } {
+    const r = this.canvas.getBoundingClientRect();
+    const h = 2 * this.distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const ax = (this.sim.bx - this.focus.x) * 0.5, ay = (this.sim.by - this.focus.y) * 0.5;
+    return {
+      x: ((px - r.left) / r.width - 0.5) * h * this.camera.aspect - ax,
+      y: (0.5 - (py - r.top) / r.height) * h - ay + this.lift,
+    };
+  }
+
+  private resize(): void {
+    resizeRenderer(this.renderer, this.dpr.getMaxDpr());
+    this.camera.aspect = Math.max(1, this.canvas.clientWidth) / Math.max(1, this.canvas.clientHeight);
+    this.camera.updateProjectionMatrix();
+  }
+
+  private placeCamera(dt: number, snap = false): void {
+    const sim = this.sim, k = snap ? 1 : 1 - Math.exp(-dt * 5.5), ky = snap ? 1 : 1 - Math.exp(-dt * (sim.bvy < -8 ? 11 : 5.5));
+    this.focus.x += (sim.bx + sim.aimX * 0.22 - this.focus.x) * k;
+    this.focus.y += (sim.by + 0.6 + sim.aimY * 0.18 - this.focus.y) * ky;
+    const fast = THREE.MathUtils.clamp((-sim.bvy - 9) / 14, 0, 1);
+    this.zoom += (fast * 4 - this.zoom) * (1 - Math.exp(-dt * 2.5));
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    // Never less than 10.5 units tall or 8.6 wide, so phones held upright still see the next ledge
+    this.distance = Math.max(10.5 / (2 * tan), 8.6 / (2 * tan * this.camera.aspect)) + this.zoom;
+    this.shake = Math.max(0, this.shake - dt * 1.6);
+    const sx = Math.sin(this.wall * 61) * this.shake * 0.5, sy = Math.cos(this.wall * 73) * this.shake * 0.5;
+    // On the title screen the duck sits low, clear of the words. Upright phones look further up the climb.
+    const lift = this.state === 'title' ? 2.6 * Math.max(1, 0.62 / this.camera.aspect) : this.camera.aspect < 1 ? 2 : 0;
+    this.lift += (lift - this.lift) * (snap ? 1 : 1 - Math.exp(-dt * 3.5));
+    this.camera.position.set(this.focus.x + sx, this.focus.y + this.lift + this.distance * 0.075 + sy, this.distance);
+    this.camera.lookAt(this.focus.x + sx, this.focus.y + this.lift + sy, 0);
+    this.sun.target.position.set(this.focus.x, this.focus.y, 0);
+    this.sun.position.set(this.focus.x + 7, this.focus.y + 15, 13);
+  }
+
+  private render(dt: number): void {
+    this.wall += dt;
+    if (this.dpr.sample(this.loop.getPerfMetrics().fps, dt)) this.resize();
+    this.placeCamera(dt);
+    this.mountain.update(this.sim, this.wall, dt);
+    this.room.update(this.wall);
+    this.duck.update(this.sim, dt, this.state === 'play' && this.aim.touch);
+    this.puffs.update(dt);
+    this.sounds.bed(-this.sim.bvy, this.sim.tipTouching ? this.sim.tipSlip : 0, this.state === 'pause' || this.state === 'title');
+    this.renderer.render(this.scene, this.camera);
+    this.hud();
+    if (this.toastIn > 0) { this.toastIn -= dt; if (this.toastIn <= 0) $('toast').classList.remove('on'); }
+    if (this.state === 'play') {
+      if (this.peak > 3) $('hint').classList.add('hidden');
+      this.saveIn -= dt;
+      if (this.saveIn <= 0) { this.saveIn = 2; this.save(); }
+    }
+  }
+
+  private expose(): void {
+    if (!import.meta.env.DEV) return;
+    window.__OVERDUE__ = {
+      sim: this.sim,
+      stats: () => ({
+        height: cm(this.sim.by), best: this.record.best, falls: this.falls, time: this.time, state: this.state,
+        calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, fps: this.loop.getPerfMetrics().fps,
+      }),
+      teleport: (x, y) => {
+        const s = this.sim.save();
+        s[0] = x; s[1] = y; s[2] = s[3] = s[6] = s[7] = 0; s[4] = x + 1; s[5] = y + 0.6;
+        this.sim.load(s);
+        this.crest = y;
+        this.placeCamera(0, true);
+      },
+      play: (moves, until = Infinity) => {
+        this.sim.reset();
+        for (let i = 0; i < 120; i++) this.sim.step();
+        for (let m = 0; m < moves.length && this.sim.time < until; m += 4) {
+          let ax = this.sim.aimX, ay = this.sim.aimY;
+          for (let i = 0; i < moves[m + 3] && this.sim.time < until; i++) {
+            const dx = moves[m] - ax, dy = moves[m + 1] - ay, d = len(dx, dy), s = moves[m + 2] / T.hz;
+            if (d > s) { ax += (dx / d) * s; ay += (dy / d) * s; } else { ax = moves[m]; ay = moves[m + 1]; }
+            this.sim.aim(ax, ay);
+            this.sim.step();
+          }
+        }
+        this.aim.sync(this.sim.aimX, this.sim.aimY);
+        this.crest = this.sim.by;
+        this.peak = Math.max(this.peak, 5); $('hint').classList.add('hidden');
+        if (this.sim.won) this.win();
+        this.placeCamera(0, true);
+      },
+      freeze: (on) => { this.frozen = on; },
+    };
+  }
+}
