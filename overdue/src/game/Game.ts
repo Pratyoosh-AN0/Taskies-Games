@@ -4,17 +4,19 @@ import { AdaptiveDpr, GestureGuards, Haptics, LifecyclePause } from '@shell/plat
 import { createRenderer, resizeRenderer } from '@shell/three';
 import { Sounds } from '../audio/Sounds.ts';
 import { GOAL, SOLIDS, START, ZONES } from '../data/level.ts';
-import { TUNING as T } from '../data/tuning.ts';
+import { CHARACTERS, TUNING as T, type Character } from '../data/tuning.ts';
 import { ClimbSim, len } from '../sim/ClimbSim.ts';
-import { DuckView } from '../view/DuckView.ts';
+import { CLIMBER_INFO, createClimber, type ClimberView } from '../view/Climbers.ts';
 import { MountainView } from '../view/MountainView.ts';
 import { Puffs } from '../view/Puffs.ts';
 import { RoomView } from '../view/RoomView.ts';
-import { Aim } from './Aim.ts';
+import { Controls } from './Controls.ts';
 import { fallLine } from './lines.ts';
 
-const SAVE = 'overdue:v1:run';
-const RECORD = 'overdue:v1:record';
+/** Each climber has its own climb in progress and its own records. */
+const SAVE = (c: Character) => `overdue:v2:run:${c}`;
+const RECORD = (c: Character) => `overdue:v2:record:${c}`;
+const PICK = 'overdue:v2:character';
 /** Changes when the mountain does, so an old save can never drop the duck inside a wall. */
 const LEVEL_ID = SOLIDS.reduce((h, s) => (s.pts ?? s.c!).reduce((a, v) => (Math.imul(a, 31) + Math.round(v * 100)) | 0, h), 7);
 
@@ -35,16 +37,17 @@ export class Game {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(30, 1, 1, 90);
   private readonly sun = new THREE.DirectionalLight('#ffdcae', 3.1);
-  private readonly sim = new ClimbSim();
+  private sim: ClimbSim;
+  private character: Character;
   private readonly mountain = new MountainView();
   private readonly room = new RoomView();
-  private readonly duck = new DuckView();
+  private climber: ClimberView;
   private readonly puffs = new Puffs();
   private readonly storage = new SafeStorage();
   private readonly sounds = new Sounds(this.storage);
   private readonly haptics = new Haptics({ storage: this.storage, storageKey: 'overdue:v1:haptics' });
   private readonly dpr = new AdaptiveDpr({ maxDpr: Math.min(2, window.devicePixelRatio || 1), minDpr: 1 });
-  private readonly aim: Aim;
+  private readonly controls: Controls;
   private readonly loop: FixedLoop;
   private readonly focus = new THREE.Vector2(START.x, START.y + 0.5);
   private readonly calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -54,7 +57,7 @@ export class Game {
   private peak = 0;
   private falls = 0;
   private worst = 0;
-  private record: Record_;
+  private record: Record_ = { best: 0, wins: 0, fastest: 0 };
   private zone = 0;
   private wall = 0;
   private distance = 20;
@@ -72,7 +75,11 @@ export class Game {
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = createRenderer(canvas, { toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.05, shadows: true });
     this.scene.background = new THREE.Color('#0d1220');
-    this.scene.add(this.room.group, this.mountain.group, this.duck.group, this.puffs.mesh);
+    const picked = this.storage.getJson<Character>(PICK, 'noodle');
+    this.character = CHARACTERS.includes(picked) ? picked : 'noodle';
+    this.sim = new ClimbSim(this.character);
+    this.climber = createClimber(this.character);
+    this.scene.add(this.room.group, this.mountain.group, this.climber.group, this.puffs.mesh);
     this.scene.add(new THREE.HemisphereLight('#9fb6ff', '#6b3f2c', 1.15));
     this.sun.castShadow = true;
     const size = Math.min(window.innerWidth, window.innerHeight) < 600 ? 1024 : 2048;
@@ -86,19 +93,10 @@ export class Game {
     this.scene.add(rim);
 
     new GestureGuards(canvas);
-    this.aim = new Aim(canvas, (x, y) => this.pointerOffset(x, y), () => this.state === 'play');
-    this.record = this.storage.getJson<Record_>(RECORD, { best: 0, wins: 0, fastest: 0 });
-
-    const save = this.storage.getJson<Save | null>(SAVE, null);
-    if (save && save.level === LEVEL_ID && this.sim.load(save.state)) {
-      this.time = save.time; this.peak = save.peak; this.falls = save.falls; this.worst = save.worst;
-      this.aim.sync(this.sim.aimX, this.sim.aimY);
-      $('btn-play').textContent = `Continue at ${cm(this.sim.by)} cm`;
-      $('btn-new').classList.remove('hidden');
-    }
-    this.crest = this.sim.by;
-    this.zone = this.zoneAt(this.sim.by);
-    this.focus.set(this.sim.bx, this.sim.by + 0.6);
+    this.controls = new Controls(canvas, (x, y) => this.pointerOffset(x, y), () => this.state === 'play', () => this.character);
+    this.controls.pad($('btn-left'), -1);
+    this.controls.pad($('btn-right'), 1);
+    this.loadClimb();
 
     this.loop = new FixedLoop(() => this.tick(), (_a, dt) => this.render(dt), { fixedHz: T.hz, maxFrameDeltaSeconds: 0.05, maxSubSteps: 12 });
     this.bind();
@@ -111,6 +109,49 @@ export class Game {
 
   start(): void { this.loop.start(); }
 
+  /** Loads the chosen climber's climb in progress (or a fresh one) and its records. */
+  private loadClimb(): void {
+    const c = this.character;
+    this.record = this.storage.getJson<Record_>(RECORD(c), { best: 0, wins: 0, fastest: 0 });
+    this.time = this.peak = this.falls = this.worst = 0;
+    this.sim.reset();
+    const save = this.storage.getJson<Save | null>(SAVE(c), null);
+    const resumed = !!save && save.level === LEVEL_ID && this.sim.load(save.state);
+    if (resumed) { this.time = save!.time; this.peak = save!.peak; this.falls = save!.falls; this.worst = save!.worst; }
+    else this.sim.reset();
+    this.controls.sync(this.sim.aimX, this.sim.aimY);
+    $('btn-play').textContent = resumed ? `Continue at ${cm(this.sim.by)} cm` : 'Start climbing';
+    $('btn-new').classList.toggle('hidden', !resumed);
+    this.crest = this.sim.by;
+    this.zone = this.zoneAt(this.sim.by);
+    this.mountain.resetButton();
+    this.focus.set(this.sim.bx, this.sim.by + 0.6);
+    const info = CLIMBER_INFO[c];
+    document.body.dataset.climber = c;
+    $('hint').querySelector('.mouse')!.innerHTML = info.hintMouse;
+    $('hint').querySelector('.finger')!.innerHTML = info.hintTouch;
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#picker button')) {
+      const ch = b.dataset.character as Character;
+      b.setAttribute('aria-pressed', String(ch === c));
+      const best = this.storage.getJson<Record_>(RECORD(ch), { best: 0, wins: 0, fastest: 0 });
+      b.querySelector('.best')!.textContent = best.wins ? `Shipped ${best.wins}× · best ${clock(best.fastest)}` : best.best ? `Best ${best.best} cm` : 'Not tried yet';
+    }
+  }
+
+  private setCharacter(c: Character): void {
+    if (c === this.character) return;
+    this.save();
+    this.character = c;
+    this.storage.setJson(PICK, c);
+    this.scene.remove(this.climber.group);
+    this.climber.dispose();
+    this.climber = createClimber(c);
+    this.scene.add(this.climber.group);
+    this.sim = new ClimbSim(c);
+    this.loadClimb();
+    this.placeCamera(0, true);
+  }
+
   // ------------------------------------------------------------------ flow
 
   private bind(): void {
@@ -120,6 +161,11 @@ export class Game {
     tap('btn-menu', () => this.enter('pause'));
     tap('btn-resume', () => this.enter('play'));
     tap('btn-again', () => { this.restart(); this.enter('play'); });
+    tap('btn-switch', () => { this.save(); this.loadClimb(); this.enter('title'); });
+    tap('btn-switch-won', () => { this.restart(); this.enter('title'); });
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#picker button')) {
+      b.addEventListener('click', () => { this.sounds.click(); this.setCharacter(b.dataset.character as Character); });
+    }
     tap('btn-mute', () => { $('btn-mute').textContent = this.sounds.toggle() ? 'Sound: off' : 'Sound: on'; });
     tap('btn-haptics', () => { $('btn-haptics').textContent = this.haptics.toggle() ? 'Vibration: on' : 'Vibration: off'; });
     // Giving up needs two taps. The climb is the only thing you have.
@@ -152,18 +198,20 @@ export class Game {
 
   private restart(): void {
     this.sim.reset();
-    this.aim.sync(this.sim.aimX, this.sim.aimY);
+    this.controls.sync(this.sim.aimX, this.sim.aimY);
     this.time = this.peak = this.falls = this.worst = 0;
     this.crest = this.sim.by; this.zone = 0;
     this.mountain.resetButton();
-    this.storage.remove(SAVE);
+    this.storage.remove(SAVE(this.character));
+    $('btn-play').textContent = 'Start climbing';
+    $('btn-new').classList.add('hidden');
     this.placeCamera(0, true);
   }
 
   private save(): void {
     if (this.sim.won || this.frozen) return;
     const s: Save = { level: LEVEL_ID, state: this.sim.save(), time: this.time, peak: this.peak, falls: this.falls, worst: this.worst };
-    this.storage.setJson(SAVE, s);
+    this.storage.setJson(SAVE(this.character), s);
   }
 
   // ------------------------------------------------------------------ simulation
@@ -171,7 +219,11 @@ export class Game {
   private tick(): void {
     if (this.frozen || this.state === 'pause' || this.state === 'title') return;
     const sim = this.sim, won = sim.won;
-    if (this.state === 'play') { sim.aim(this.aim.x, this.aim.y); this.time += 1 / T.hz; }
+    if (this.state === 'play') {
+      sim.aim(this.controls.aimX, this.controls.aimY);
+      sim.drive(this.controls.mx, this.controls.act);
+      this.time += 1 / T.hz;
+    } else sim.drive(0, false);
     sim.step();
     this.events();
     if (sim.won && !won) this.win();
@@ -187,11 +239,15 @@ export class Game {
         if (h.speed > 4) this.puffs.dust(h.x, h.y, h.speed * 0.4);
       } else {
         this.sounds.thud(h.speed, look === 'cactus');
-        this.duck.land(h.speed);
+        this.climber.land(h.speed);
         if (h.speed > 3) this.puffs.dust(h.x, h.y, h.speed);
         if (h.speed > 8) { this.haptics.vibrate(Math.min(45, h.speed * 2)); if (!this.calm) this.shake = Math.min(0.5, h.speed * 0.022); }
       }
     }
+    if (sim.event === 'hit') { this.sounds.tap(9, 'nail'); this.haptics.vibrate(12); }
+    else if (sim.event === 'miss') this.sounds.tap(2.5, 'eraser');
+    else if (sim.event === 'release') this.sounds.click();
+    else if (sim.event === 'jump') { this.sounds.squeak(9); this.puffs.dust(sim.bx, sim.by - T.bodyRadius, 3); }
     if (sim.tipTouching && sim.tipSlip > 2 && Math.random() < 0.05) this.puffs.crumb(sim.tx, sim.ty);
 
     // A fall is counted once you have come to rest well below where you were
@@ -211,7 +267,7 @@ export class Game {
       this.zone = z;
       if (sim.by > this.peak) {
         this.peak = sim.by;
-        if (cm(this.peak) > this.record.best) { this.record.best = cm(this.peak); this.storage.setJson(RECORD, this.record); }
+        if (cm(this.peak) > this.record.best) { this.record.best = cm(this.peak); this.storage.setJson(RECORD(this.character), this.record); }
       }
     }
   }
@@ -233,12 +289,12 @@ export class Game {
     this.record.wins += 1;
     this.record.fastest = first ? this.time : Math.min(this.time, this.record.fastest);
     this.record.best = Math.max(this.record.best, cm(this.sim.by));
-    this.storage.setJson(RECORD, this.record);
-    this.storage.remove(SAVE);
+    this.storage.setJson(RECORD(this.character), this.record);
+    this.storage.remove(SAVE(this.character));
     $('won-time').textContent = clock(this.time);
     $('won-falls').textContent = String(this.falls);
     $('won-worst').textContent = `${Math.round(this.worst * 4)} cm`;
-    $('won-note').textContent = faster ? 'New fastest climb.' : first ? 'It ships on Friday. What could go wrong?' : `Fastest: ${clock(this.record.fastest)}`;
+    $('won-note').textContent = `${CLIMBER_INFO[this.character].name}: ` + (faster ? 'new fastest climb.' : first ? 'it ships on Friday. What could go wrong?' : `fastest ${clock(this.record.fastest)}.`);
     this.state = 'won';
     document.body.dataset.state = 'won';
     setTimeout(() => { if (this.state === 'won') this.enter('won'); }, 1700);
@@ -306,7 +362,10 @@ export class Game {
     this.placeCamera(dt);
     this.mountain.update(this.sim, this.wall, dt);
     this.room.update(this.wall);
-    this.duck.update(this.sim, dt, this.state === 'play' && this.aim.touch);
+    const playing = this.state === 'play';
+    this.climber.update(this.sim, dt, {
+      show: playing && (this.character === 'noodle' ? this.controls.touch : this.character === 'hamster' ? true : !this.controls.touch),
+    });
     this.puffs.update(dt);
     this.sounds.bed(-this.sim.bvy, this.sim.tipTouching ? this.sim.tipSlip : 0, this.state === 'pause' || this.state === 'title');
     this.renderer.render(this.scene, this.camera);
@@ -321,8 +380,10 @@ export class Game {
 
   private expose(): void {
     if (!import.meta.env.DEV) return;
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const game = this;
     window.__OVERDUE__ = {
-      sim: this.sim,
+      get sim() { return game.sim; },
       stats: () => ({
         height: cm(this.sim.by), best: this.record.best, falls: this.falls, time: this.time, state: this.state,
         calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, fps: this.loop.getPerfMetrics().fps,
@@ -346,12 +407,29 @@ export class Game {
             this.sim.step();
           }
         }
-        this.aim.sync(this.sim.aimX, this.sim.aimY);
+        this.controls.sync(this.sim.aimX, this.sim.aimY);
         this.crest = this.sim.by;
         this.peak = Math.max(this.peak, 5); $('hint').classList.add('hidden');
         if (this.sim.won) this.win();
         this.placeCamera(0, true);
       },
+      playInputs: (moves, until = Infinity) => {
+        this.sim.reset();
+        for (let i = 0; i < 120; i++) this.sim.step();
+        for (let m = 0; m < moves.length && this.sim.time < until && !this.sim.won; m += 5) {
+          for (let i = 0; i < moves[m + 4] && this.sim.time < until && !this.sim.won; i++) {
+            this.sim.aim(moves[m], moves[m + 1]);
+            this.sim.drive(moves[m + 2], moves[m + 3] === 1);
+            this.sim.step();
+          }
+        }
+        this.controls.sync(this.sim.aimX, this.sim.aimY);
+        this.crest = this.sim.by;
+        this.peak = Math.max(this.peak, 5); $('hint').classList.add('hidden');
+        if (this.sim.won) this.win();
+        this.placeCamera(0, true);
+      },
+      pick: (c) => this.setCharacter(c),
       freeze: (on) => { this.frozen = on; },
     };
   }

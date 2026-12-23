@@ -9,9 +9,13 @@
     "preview": "vite preview",
     "climb": "node tools/explore.ts",
     "single": "node tools/single.mjs overdue.html",
-    "test": "node tools/check.ts"
+    "test": "node tools/check.ts",
+    "climb:hamster": "node tools/explore2.ts hamster 300",
+    "climb:mouse": "node tools/explore2.ts mouse 300"
   },
-  "dependencies": { "three": "0.184.0" },
+  "dependencies": {
+    "three": "0.184.0"
+  },
   "devDependencies": {
     "@types/node": "25.9.0",
     "@types/three": "0.184.1",

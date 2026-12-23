@@ -8,7 +8,7 @@
     <title>Overdue</title>
   </head>
   <body data-state="title">
-    <canvas id="game" aria-label="Overdue: a rubber duck climbing a messy desk"></canvas>
+    <canvas id="game" aria-label="Overdue: climb a messy desk"></canvas>
 
     <div id="hud">
       <div class="meter"><span id="height">0</span><small>cm</small><span id="clock">0:00</span></div>
@@ -19,11 +19,20 @@
       <span class="mouse">Move the mouse. The pencil follows.<br />Push off things. Hook ledges. Pull.</span>
       <span class="finger">Drag anywhere to swing the pencil.<br />Push off things. Hook ledges. Pull.</span>
     </div>
+    <div id="pad" aria-label="Roll or swing">
+      <button id="btn-left" type="button" aria-label="Left (hold)"><i></i></button>
+      <button id="btn-right" type="button" aria-label="Right (hold)"><i></i></button>
+    </div>
     <div id="toast" role="status" aria-live="polite"><span id="toast-big"></span><span id="toast-small"></span></div>
 
     <section id="title" class="sheet">
       <h1>Overdue</h1>
-      <p id="title-sub">You are a rubber duck. You have a pencil. Somewhere above this mess is the button that ships it.</p>
+      <p id="title-sub">Somewhere above this mess is the button that ships it. Pick your climber.</p>
+      <div id="picker" role="group" aria-label="Choose a climber">
+        <button type="button" data-character="noodle" aria-pressed="true"><b>Noodle cup</b><span>Climbs with a fork. Push, hook, pull.</span><em class="best"></em></button>
+        <button type="button" data-character="hamster" aria-pressed="false"><b>Hamster ball</b><span>Rolls and jumps. No steering in the air. Hardest.</span><em class="best"></em></button>
+        <button type="button" data-character="mouse" aria-pressed="false"><b>Computer mouse</b><span>Fires its cable, reels in and swings.</span><em class="best"></em></button>
+      </div>
       <div class="row">
         <button id="btn-play" class="main" type="button">Start climbing</button>
         <button id="btn-new" class="hidden" type="button">New climb</button>
@@ -38,6 +47,7 @@
         <button id="btn-resume" class="main" type="button">Back to it</button>
         <button id="btn-mute" type="button">Sound: on</button>
         <button id="btn-haptics" type="button">Vibration: on</button>
+        <button id="btn-switch" type="button">Change climber</button>
         <button id="btn-quit" type="button">Start over</button>
       </div>
     </section>
@@ -50,7 +60,7 @@
         <div><dt>Worst fall</dt><dd id="won-worst"></dd></div>
       </dl>
       <p id="won-note"></p>
-      <button id="btn-again" class="main" type="button">Climb again</button>
+      <div class="row"><button id="btn-again" class="main" type="button">Climb again</button><button id="btn-switch-won" type="button">Try another climber</button></div>
     </section>
     <script type="module" src="/src/main.ts"></script>
   </body>

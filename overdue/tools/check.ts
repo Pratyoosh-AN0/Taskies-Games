@@ -2,8 +2,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { SOLIDS, START } from '../src/data/level.ts';
 import { TUNING as T } from '../src/data/tuning.ts';
-import { ClimbSim, sin } from '../src/sim/ClimbSim.ts';
-import { replay } from './replay.ts';
+import { ClimbSim, len, sin } from '../src/sim/ClimbSim.ts';
+import { replay, replayInputs } from './replay.ts';
+import type { Character } from '../src/data/tuning.ts';
 
 let bad = 0;
 const ok = (name: string, pass: boolean, note = '') => { console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}${note ? `  (${note})` : ''}`); if (!pass) bad++; };
@@ -93,5 +94,24 @@ if (existsSync('tools/route.json')) {
   const end = replay(moves), again = replay(moves);
   ok('the recorded route reaches the button', end.won, `${end.time.toFixed(0)}s, y ${end.by.toFixed(1)}`);
   ok('the same inputs give the same result', end.bx === again.bx && end.by === again.by);
+}
+// The hamster and the mouse: random play stays sane, and each recorded route still wins
+for (const ch of ['hamster', 'mouse'] as Character[]) {
+  const w = new ClimbSim(ch);
+  let low = 0, fast = 0;
+  for (let i = 0; i < T.hz * 180; i++) {
+    if (i % 60 === 0) { w.aim((rnd() - 0.5) * 12, rnd() * 8); w.drive(Math.floor(rnd() * 3) - 1, rnd() < 0.5); }
+    w.step();
+    low = Math.max(low, T.bodyRadius - w.by);
+    fast = Math.max(fast, len(w.bvx, w.bvy));
+  }
+  ok(`${ch}: three minutes of random play stays finite and above the desk`, Number.isFinite(w.bx + w.by + w.bw) && low < 0.1 && fast <= T.maxSpeed + 1e-9, `deepest ${low.toFixed(3)}, fastest ${fast.toFixed(1)}`);
+  const file = `tools/route-${ch}.json`;
+  if (existsSync(file)) {
+    const moves = JSON.parse(readFileSync(file, 'utf8')) as number[];
+    const a = replayInputs(ch, moves), b = replayInputs(ch, moves);
+    ok(`${ch}: the recorded route reaches the button`, a.won, `${a.time.toFixed(0)}s`);
+    ok(`${ch}: the same inputs give the same result`, a.bx === b.bx && a.by === b.by);
+  }
 }
 process.exit(bad ? 1 : 0);

@@ -50,3 +50,29 @@ dd { margin: 0; font-size: 28px; font-weight: 800; font-variant-numeric: tabular
   #pause .col { display: grid; grid-template-columns: 1fr 1fr; width: min(460px, 90vw); }
 }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+
+#picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: min(720px, 94vw); }
+#picker button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; height: auto; min-height: 104px; padding: 12px 14px; border-radius: 16px; font-weight: 600; }
+#picker button b { font-size: 17px; font-weight: 800; }
+#picker button span { font-size: 13.5px; line-height: 1.3; opacity: 0.85; }
+#picker button em { font-style: normal; font-size: 12.5px; color: var(--duck); margin-top: auto; }
+#picker button[aria-pressed='true'] { border: 2px solid var(--duck); background: rgba(255, 201, 31, 0.16); }
+#pad { display: none; position: fixed; left: max(16px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom)); gap: 12px; }
+#pad button { width: 66px; height: 66px; min-height: 0; padding: 0; border-radius: 50%; background: var(--glass); display: flex; align-items: center; justify-content: center; touch-action: none; }
+#pad button:active { background: rgba(255, 201, 31, 0.85); }
+#pad i { width: 0; height: 0; border-top: 13px solid transparent; border-bottom: 13px solid transparent; }
+#btn-left i { border-right: 20px solid var(--cream); margin-right: 4px; }
+#btn-right i { border-left: 20px solid var(--cream); margin-left: 4px; }
+@media (pointer: coarse) {
+  body[data-state='play']:not([data-climber='noodle']) #pad { display: flex; }
+  body:not([data-climber='noodle']) #hint { bottom: max(100px, calc(env(safe-area-inset-bottom) + 96px)); }
+}
+@media (max-width: 620px) {
+  #picker { grid-template-columns: 1fr; gap: 7px; }
+  #picker button { min-height: 0; padding: 9px 12px; }
+  #picker button span { font-size: 12.5px; }
+}
+@media (max-height: 480px) {
+  #picker button { min-height: 0; padding: 8px 10px; }
+  #picker button span { display: none; }
+}

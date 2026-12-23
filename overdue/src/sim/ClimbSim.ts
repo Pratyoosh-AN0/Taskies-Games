@@ -1,11 +1,15 @@
 import { GOAL, ROTORS, SOLIDS, START } from '../data/level.ts';
-import { TUNING as T } from '../data/tuning.ts';
+import { HAMSTER as H, MOUSE as M, TUNING as T, type Character } from '../data/tuning.ts';
 
 /**
- * Deterministic 2D physics. Two bodies, the duck and the pencil tip, joined by a force-limited arm.
+ * Deterministic 2D physics for three climbers that share one round body.
  *
- * There is no jump and no climb code. The arm pulls the tip towards where you point and the duck
- * feels the equal and opposite push. If the tip is wedged on a ledge, the duck is what moves.
+ * noodle:  the cup and its fork (the original pencil). A force-limited arm pulls the fork tip
+ *          towards where you point; the cup feels the equal and opposite push. No jump, no climb code.
+ * hamster: a rolling ball with spin and rolling friction. Rolls under its own torque and jumps from
+ *          the ground like a slingshot. Nothing steers it in the air.
+ * mouse:   drives on wheels (friction pulls it towards wheel speed), fires a cable that sticks to
+ *          the first thing it hits, reels in or out, and swings on it.
  * No three.js or DOM imports, so it runs headless in tools/.
  */
 interface Contact {
@@ -21,6 +25,7 @@ interface Contact {
 }
 
 export interface HitEvent { solid: number; speed: number; tip: boolean; x: number; y: number }
+export type CableEvent = '' | 'hit' | 'miss' | 'release' | 'jump';
 
 const DT = 1 / T.hz;
 const MARGIN = 0.12;
@@ -38,6 +43,22 @@ export function sin(a: number): number {
 const cos = (a: number): number => sin(a + TAU / 4);
 
 export class ClimbSim {
+  readonly character: Character;
+  /** Wheel or roll input, -1 to 1. Hamster rolls, mouse drives or swings. */
+  mx = 0;
+  /** Button held: hamster pulling back a jump, mouse holding its cable. */
+  act = false;
+  private prevAct = false;
+  /** Hamster ball spin and angle (counter-clockwise positive). */
+  bw = 0; bang = 0;
+  private airTime = 0;
+  /** Mouse cable: attached solid (-1 if none), its anchor in the solid's unrotated frame, length. */
+  cableSolid = -1; cableLX = 0; cableLY = 0; cableLen = 0;
+  /** World position of the cable's plug while attached. */
+  plugX = 0; plugY = 0;
+  /** What the special move did this step, for sound and effects. */
+  event: CableEvent = '';
+  private ropeJ = 0;
   bx = START.x; by = START.y; bvx = 0; bvy = 0;
   tx = START.x + 1.2; ty = START.y + 0.4; tvx = 0; tvy = 0;
   /** Where the player points, relative to the duck. */
@@ -58,7 +79,8 @@ export class ClimbSim {
   private readonly contacts: Contact[] = [];
   private count = 0;
 
-  constructor() {
+  constructor(character: Character = 'noodle') {
+    this.character = character;
     for (const s of SOLIDS) this.world.push(new Float64Array(s.pts ?? s.c!));
     for (let i = 0; i < SOLIDS.length; i++) this.place(i);
   }
@@ -69,28 +91,42 @@ export class ClimbSim {
     this.aimX = 1.2; this.aimY = 0.4;
     this.angle.fill(0); this.omega.fill(0);
     this.time = 0; this.won = false;
+    this.mx = 0; this.act = this.prevAct = false; this.bw = this.bang = this.airTime = 0;
+    this.cableSolid = -1; this.cableLen = 0; this.event = '';
+    if (this.character !== 'noodle') { this.tx = this.bx; this.ty = this.by; }
     for (let i = 0; i < SOLIDS.length; i++) this.place(i);
   }
 
   save(): number[] {
-    return [this.bx, this.by, this.bvx, this.bvy, this.tx, this.ty, this.tvx, this.tvy, this.aimX, this.aimY, this.time, ...this.angle, ...this.omega];
+    return [this.bx, this.by, this.bvx, this.bvy, this.tx, this.ty, this.tvx, this.tvy, this.aimX, this.aimY, this.time, ...this.angle, ...this.omega,
+      this.bw, this.bang, this.airTime, this.cableSolid, this.cableLX, this.cableLY, this.cableLen, this.mx, this.act ? 1 : 0, this.prevAct ? 1 : 0, this.grounded ? 1 : 0];
   }
 
   load(s: readonly number[]): boolean {
     const n = ROTORS.length;
-    if (s.length !== 11 + 2 * n || !s.every(Number.isFinite)) return false;
+    if (s.length !== 22 + 2 * n || !s.every(Number.isFinite)) return false;
     [this.bx, this.by, this.bvx, this.bvy, this.tx, this.ty, this.tvx, this.tvy, this.aimX, this.aimY, this.time] = s;
     for (let i = 0; i < n; i++) { this.angle[i] = s[11 + i]; this.omega[i] = s[11 + n + i]; }
+    const e = 11 + 2 * n;
+    [this.bw, this.bang, this.airTime, this.cableSolid, this.cableLX, this.cableLY, this.cableLen, this.mx] = s.slice(e, e + 8);
+    this.act = s[e + 8] === 1; this.prevAct = s[e + 9] === 1; this.grounded = s[e + 10] === 1;
+    if (this.cableSolid >= SOLIDS.length) this.cableSolid = -1;
     for (let i = 0; i < SOLIDS.length; i++) this.place(i);
+    if (this.cableSolid >= 0) this.updatePlug();
     this.won = false;
     return true;
   }
 
-  /** Point the pencil. Any vector is fine; it is clamped to the arm's reach. */
+  /**
+   * Point. Noodle: where the fork goes (clamped to the arm's reach). Hamster: the jump, length is
+   * power (full at armMax). Mouse: where the cable flies, and how long you want it while attached.
+   */
   aim(x: number, y: number): void {
     const L = len(x, y);
     if (L < 1e-6) return;
-    const k = Math.min(T.armMax, Math.max(T.armMin, L)) / L;
+    const max = this.character === 'mouse' ? M.cableMax : T.armMax;
+    const min = this.character === 'noodle' ? T.armMin : 0;
+    const k = Math.min(max, Math.max(min, L)) / L;
     this.aimX = x * k;
     this.aimY = y * k;
   }
@@ -146,8 +182,9 @@ export class ClimbSim {
       const c = (this.contacts[this.count] ??= {} as Contact);
       this.count += 1;
       c.body = body; c.nx = nx; c.ny = ny; c.px = px; c.py = py; c.gap = gap;
-      c.mu = s.grip * (body === 0 ? T.bodyFriction : T.tipFriction);
-      c.bounce = body === 0 ? Math.max(T.bodyBounce, s.bounce) : 0;
+      const own = this.character === 'hamster' ? H.friction : this.character === 'mouse' ? M.friction : T.bodyFriction;
+      c.mu = s.grip * (body === 0 ? own : T.tipFriction);
+      c.bounce = body === 0 ? Math.max(this.character === 'hamster' ? H.bounce : T.bodyBounce, s.bounce) : 0;
       c.rotor = s.rotor; c.solid = i; c.jn = 0; c.jt = 0; c.vn0 = 0;
     }
   }
@@ -163,11 +200,15 @@ export class ClimbSim {
       this.omega[i] /= (1 + (r.damping / r.inertia) * DT * 4);
     }
 
+    this.event = '';
+    const noodle = this.character === 'noodle';
     this.count = 0;
     this.collide(0, this.bx, this.by, T.bodyRadius);
-    this.collide(1, this.tx, this.ty, T.tipRadius);
+    if (noodle) this.collide(1, this.tx, this.ty, T.tipRadius);
     const cs = this.contacts, n = this.count;
     for (let i = 0; i < n; i++) cs[i].vn0 = this.normalSpeed(cs[i]);
+    if (this.character === 'hamster') this.hamsterPre();
+    if (this.character === 'mouse') this.mousePre();
 
     // Arm: a velocity motor on the tip-to-duck offset with a limited force
     let wx = (this.aimX - (this.tx - this.bx)) * T.armGain, wy = (this.aimY - (this.ty - this.by)) * T.armGain;
@@ -177,6 +218,11 @@ export class ClimbSim {
     let jx = 0, jy = 0;
 
     for (let it = 0; it < T.iterations; it++) {
+      if (!noodle) {
+        for (let i = 0; i < n; i++) this.solve(cs[i]);
+        if (this.cableSolid >= 0) this.solveCable();
+        continue;
+      }
       let nxj = jx + mu * (wx - (this.tvx - this.bvx)), nyj = jy + mu * (wy - (this.tvy - this.bvy));
       const m = len(nxj, nyj);
       if (m > cap) { nxj *= cap / m; nyj *= cap / m; }
@@ -201,9 +247,16 @@ export class ClimbSim {
     if (v > T.maxSpeed) { this.bvx *= T.maxSpeed / v; this.bvy *= T.maxSpeed / v; }
     this.bx += this.bvx * DT; this.by += this.bvy * DT;
     this.tx += this.tvx * DT; this.ty += this.tvy * DT;
+    if (!noodle) {
+      this.tx = this.bx; this.ty = this.by; this.tvx = this.bvx; this.tvy = this.bvy;
+      this.armX = this.armY = 0;
+      this.bang += this.bw * DT;
+      this.airTime = this.grounded ? 0 : this.airTime + DT;
+      this.prevAct = this.act;
+    }
     // The pencil has a fixed length, whatever the forces did
     const ax = this.tx - this.bx, ay = this.ty - this.by, L = len(ax, ay), max = T.armMax + 0.12;
-    if (L > max) {
+    if (noodle && L > max) {
       const e = (L - max) / L, share = T.tipMass / (T.tipMass + T.bodyMass);
       this.tx -= ax * e * (1 - share); this.ty -= ay * e * (1 - share);
       this.bx += ax * e * share; this.by += ay * e * share;
@@ -215,6 +268,7 @@ export class ClimbSim {
       if (this.angle[i] > r.max) { this.angle[i] = r.max; this.omega[i] = Math.min(0, this.omega[i]); }
     }
     for (let i = 0; i < SOLIDS.length; i++) if (SOLIDS[i].rotor >= 0) this.place(i);
+    if (this.cableSolid >= 0) this.updatePlug();
     if (this.grounded && len(this.bx - GOAL.x, this.by - GOAL.y) < GOAL.r) this.won = true;
   }
 
@@ -233,7 +287,9 @@ export class ClimbSim {
       const r = ROTORS[c.rotor], o = this.omega[c.rotor];
       vx += o * (c.py - r.y); vy -= o * (c.px - r.x);
     }
-    return -vx * c.ny + vy * c.nx;
+    // A spinning ball's contact point moves with its spin
+    const spin = c.body === 0 && this.character === 'hamster' ? -this.bw * T.bodyRadius : 0;
+    return -vx * c.ny + vy * c.nx + spin;
   }
 
   private push(c: Contact, dx: number, dy: number, j: number): void {
@@ -260,9 +316,125 @@ export class ClimbSim {
     this.push(c, c.nx, c.ny, jn - c.jn);
     c.jn = jn;
     const lim = c.mu * c.jn;
-    const jt = Math.min(lim, Math.max(-lim, c.jt - this.tangentSpeed(c) / kt));
+    const rolling = c.body === 0 && this.character === 'hamster';
+    if (rolling) kt += (T.bodyRadius * T.bodyRadius) / (H.inertia * T.bodyMass * T.bodyRadius * T.bodyRadius);
+    // Wheels: friction pulls the mouse towards wheel speed on anything it can stand on
+    const wheel = c.body === 0 && this.character === 'mouse' && c.ny > 0.3 ? -this.mx * M.driveSpeed : 0;
+    const jt = Math.min(lim, Math.max(-lim, c.jt - (this.tangentSpeed(c) - wheel) / kt));
     this.push(c, -c.ny, c.nx, jt - c.jt);
+    if (rolling) this.bw -= (T.bodyRadius * (jt - c.jt)) / (H.inertia * T.bodyMass * T.bodyRadius * T.bodyRadius);
     c.jt = jt;
+  }
+
+  private hamsterPre(): void {
+    // Running inside the ball spins it; friction turns spin into rolling. Spinning in the air does nothing.
+    const I = H.inertia * T.bodyMass * T.bodyRadius * T.bodyRadius, top = H.maxRoll / T.bodyRadius;
+    if (this.mx !== 0) this.bw = Math.max(-top, Math.min(top, this.bw - (this.mx * H.torque * DT) / I));
+    else this.bw *= 1 - 1.5 * DT;
+    // Releasing the pull jumps, if the ball touched something a moment ago
+    if (this.prevAct && !this.act && this.airTime < H.coyote) {
+      const L = len(this.aimX, this.aimY), power = Math.min(1, L / T.armMax);
+      if (power >= H.minPower) {
+        const s = (power * H.jumpSpeed) / L;
+        this.bvx += this.aimX * s;
+        this.bvy = Math.max(0, this.bvy) + this.aimY * s;
+        this.airTime = 1;
+        this.event = 'jump';
+      }
+    }
+  }
+
+  private mousePre(): void {
+    if (this.act && !this.prevAct) this.fireCable();
+    if (!this.act && this.cableSolid >= 0) { this.cableSolid = -1; this.event = 'release'; }
+    if (this.cableSolid < 0) return;
+    // The cable tends towards the length you are pointing at
+    const want = Math.max(M.cableMin, Math.min(M.cableMax, len(this.aimX, this.aimY)));
+    const step = M.reelSpeed * DT;
+    this.cableLen += Math.max(-step, Math.min(step, want - this.cableLen));
+    this.cableLen = Math.max(M.cableMin, this.cableLen);
+    // Swinging: push sideways while hanging
+    if (!this.grounded && this.mx !== 0) this.bvx += this.mx * M.swingAccel * DT;
+    this.ropeJ = 0;
+  }
+
+  /**
+   * Where a cable fired along (dx, dy) would stick: distance from the mouse's centre, or -1 for a miss.
+   * Also used by the view to preview the shot.
+   */
+  castCable(aimX: number, aimY: number): number {
+    const r = this.cast(aimX, aimY);
+    return r.hit < 0 ? -1 : r.t + T.bodyRadius - 0.05;
+  }
+
+  private cast(aimX: number, aimY: number): { t: number; hit: number; ox: number; oy: number; dx: number; dy: number } {
+    const L = len(aimX, aimY) || 1e-9;
+    const dx = aimX / L, dy = aimY / L;
+    let best: number = M.cableMax, hit = -1;
+    const ox = this.bx + dx * (T.bodyRadius - 0.05), oy = this.by + dy * (T.bodyRadius - 0.05);
+    for (let i = 0; i < SOLIDS.length; i++) {
+      const w = this.world[i];
+      if (SOLIDS[i].c) {
+        const fx = ox - w[0], fy = oy - w[1], b = fx * dx + fy * dy, c = fx * fx + fy * fy - w[2] * w[2], d = b * b - c;
+        if (d < 0) continue;
+        const t = -b - Math.sqrt(d);
+        if (t > 0 && t < best) { best = t; hit = i; }
+        continue;
+      }
+      for (let k = 0; k < w.length; k += 2) {
+        const j = (k + 2) % w.length, ax = w[k], ay = w[k + 1], ex = w[j] - ax, ey = w[j + 1] - ay;
+        const den = dx * ey - dy * ex;
+        if (Math.abs(den) < 1e-12) continue;
+        const t = ((ax - ox) * ey - (ay - oy) * ex) / den, u = ((ax - ox) * dy - (ay - oy) * dx) / den;
+        if (t > 0 && t < best && u >= 0 && u <= 1) { best = t; hit = i; }
+      }
+    }
+    return { t: best, hit, ox, oy, dx, dy };
+  }
+
+  /** First solid along the aim, up to the cable's length. Sticks to anything it hits. */
+  private fireCable(): void {
+    if (len(this.aimX, this.aimY) < 1e-6) return;
+    const { t: best, hit, ox, oy, dx, dy } = this.cast(this.aimX, this.aimY);
+    if (hit < 0) { this.event = 'miss'; return; }
+    const px = ox + dx * best, py = oy + dy * best, rot = SOLIDS[hit].rotor;
+    if (rot >= 0) {
+      // Store the anchor in the solid's own frame, so it rides along when the solid swings
+      const r = ROTORS[rot], c = cos(-this.angle[rot]), sn = sin(-this.angle[rot]), qx = px - r.x, qy = py - r.y;
+      this.cableLX = r.x + qx * c - qy * sn; this.cableLY = r.y + qx * sn + qy * c;
+    } else { this.cableLX = px; this.cableLY = py; }
+    this.cableSolid = hit;
+    this.plugX = px; this.plugY = py;
+    this.cableLen = Math.max(M.cableMin, len(px - this.bx, py - this.by));
+    this.event = 'hit';
+  }
+
+  private updatePlug(): void {
+    const rot = SOLIDS[this.cableSolid].rotor;
+    if (rot < 0) { this.plugX = this.cableLX; this.plugY = this.cableLY; return; }
+    const r = ROTORS[rot], c = cos(this.angle[rot]), sn = sin(this.angle[rot]), qx = this.cableLX - r.x, qy = this.cableLY - r.y;
+    this.plugX = r.x + qx * c - qy * sn; this.plugY = r.y + qx * sn + qy * c;
+  }
+
+  /** A cable only pulls: it stops the mouse getting further from the plug than its length. */
+  private solveCable(): void {
+    const dx = this.bx - this.plugX, dy = this.by - this.plugY, d = len(dx, dy);
+    if (d < 1e-6) return;
+    const nx = dx / d, ny = dy / d, gap = this.cableLen - d;
+    const want = gap > 0 ? gap / DT : gap * 12;
+    const vn = this.bvx * nx + this.bvy * ny;
+    if (vn <= want && this.ropeJ === 0) return;
+    const j = Math.max(0, this.ropeJ + (vn - want) * T.bodyMass);
+    const dj = j - this.ropeJ;
+    this.ropeJ = j;
+    this.bvx -= (nx * dj) / T.bodyMass;
+    this.bvy -= (ny * dj) / T.bodyMass;
+  }
+
+  /** Input for the hamster and the mouse. */
+  drive(mx: number, act: boolean): void {
+    this.mx = Math.max(-1, Math.min(1, mx));
+    this.act = act;
   }
 
   /** World-space polygon or circle of a solid, for the view and the tools. */
