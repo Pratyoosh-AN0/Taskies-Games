@@ -246,7 +246,7 @@ Once it's written:
 Done when: the game behaves exactly as before.
 Commit: `chore(city-collapse): opening scaffold`.
 
-### [ ] Task 6. Update the docs
+### [x] Task 6. Update the docs
 
 Naming (Pratyoosh, 23 Dec): **City Collapse and Block Buster are the same game.** The folder, code and branches are `city-collapse`; players see "Block Buster" (page title, Vercel project `block-buster`, https://block-buster-beta.vercel.app/). Say this once near the top of the City Collapse docs, and keep the folder name as it is.
 
