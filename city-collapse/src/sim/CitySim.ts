@@ -43,6 +43,9 @@ export class CitySim {
     toolId: 'fists',
     glassBroken: 0,
     woodBroken: 0,
+    brickBroken: 0,
+    cellsBroken: 0,
+    unlocked: new Set(),
   };
   readonly lotGroundKinds = new Uint8Array(CITY_GRID.maxLots);
 
@@ -173,6 +176,7 @@ export class CitySim {
     this.opening.reset();
     this.openingOut.promptText = null;
     this.openingOut.grantTool = null;
+    this.openingIn.glassBroken = this.openingIn.woodBroken = this.openingIn.brickBroken = this.openingIn.cellsBroken = 0;
   }
 
   drainEvents(out: SimEvent[] = []): SimEvent[] {
@@ -360,11 +364,23 @@ export class CitySim {
       return;
     }
 
-    this.openingIn.dt = dt;
-    this.openingIn.elapsedSec = this.run.elapsedSec;
-    this.openingIn.toolId = this.player.toolId;
-    // TODO(Pratyoosh): count glassBroken / woodBroken and act on openingOut.
-    this.opening.step(this.openingIn, this.openingOut);
+    // The opening's tutorial ladder: only in a real city, never in the two-tower test slice
+    if (!this.sliceMode) {
+      this.openingIn.dt = dt;
+      this.openingIn.elapsedSec = this.run.elapsedSec;
+      this.openingIn.toolId = this.player.toolId;
+      this.openingIn.unlocked = this.run.unlockedTools;
+      this.opening.step(this.openingIn, this.openingOut);
+      const grant = this.openingOut.grantTool;
+      if (grant && !this.run.unlockedTools.has(grant)) {
+        this.run.unlockedTools.add(grant);
+        this.run.newlyUnlockedQueue.push(grant);
+        this.run.pushBanner(`${getToolSpec(grant).name.toUpperCase()} UNLOCKED!`, 'unlock', 2.0);
+      }
+      this.openingOut.grantTool = null;
+      // Keep the current prompt on screen while it applies; old wording fades within a moment
+      if (this.openingOut.promptText) this.run.pushBanner(this.openingOut.promptText, 'bonus', 0.6);
+    }
 
     this.player.stepCharge(dt);
     this.player.stepSalvo(dt);
@@ -546,6 +562,10 @@ export class CitySim {
       }
       const res = g.applyRadialDamage(wx, wy, wz, radius, damage, tier);
       totalDestroyed += res.destroyedCount;
+      this.openingIn.glassBroken += res.glassDestroyed;
+      this.openingIn.woodBroken += res.woodDestroyed;
+      this.openingIn.brickBroken += res.brickDestroyed;
+      this.openingIn.cellsBroken += res.destroyedCount;
       if (res.clinked) anyClink = true;
       this.run.recordDestruction(
         res.scoreGained,

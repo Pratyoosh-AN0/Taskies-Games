@@ -3,6 +3,10 @@ import { getSphereOffsets, SOLVER } from '../data/physics';
 
 export interface DamageResult {
   destroyedCount: number;
+  /** How many of the destroyed cells were glass, wood or brick (the opening counts these). */
+  glassDestroyed: number;
+  woodDestroyed: number;
+  brickDestroyed: number;
   loadBearingDestroyed: number;
   clinked: boolean;
   scoreGained: number;
@@ -267,6 +271,9 @@ export class VoxelGrid {
     let loadBearingDestroyed = 0;
     let clinked = false;
     let scoreGained = 0;
+    let glassDestroyed = 0;
+    let woodDestroyed = 0;
+    let brickDestroyed = 0;
 
     for (let i = 0; i < table.count; i += 1) {
       const lx = cx + table.dx[i];
@@ -296,6 +303,9 @@ export class VoxelGrid {
         this.destroyCellByIndex(idx);
         destroyedCount += 1;
         scoreGained += spec.score;
+        if (mat === MaterialId.GLASS) glassDestroyed += 1;
+        else if (mat === MaterialId.WOOD) woodDestroyed += 1;
+        else if (mat === MaterialId.BRICK) brickDestroyed += 1;
         if (spec.loadBearing) {
           loadBearingDestroyed += 1;
         }
@@ -306,7 +316,7 @@ export class VoxelGrid {
       this.dirtyStructure = true;
     }
 
-    return { destroyedCount, loadBearingDestroyed, clinked, scoreGained };
+    return { destroyedCount, loadBearingDestroyed, clinked, scoreGained, glassDestroyed, woodDestroyed, brickDestroyed };
   }
 
   applyHeatDamage(
