@@ -1,6 +1,7 @@
 import { FixedLoop, SafeStorage } from '@shell/headless';
 import { GestureGuards, Haptics, OrientationGate } from '@shell/platform';
 import { createRenderer, resizeRenderer } from '@shell/three';
+import { ART } from '../view/look/artDirection';
 import * as THREE from 'three';
 import { SoundFx } from '../audio/SoundFx';
 import { REBUILD_BUDGET } from '../data/city';
@@ -196,7 +197,8 @@ export class Game {
     this.renderer = createRenderer(canvas, {
       antialias: !this.mobileProfile,
       shadows: !this.mobileProfile,
-      toneMapping: THREE.NoToneMapping,
+      toneMapping: THREE.NeutralToneMapping,
+      toneMappingExposure: ART.exposure,
     });
     this.renderer.setClearColor(PALETTE.skyHex, 1);
 

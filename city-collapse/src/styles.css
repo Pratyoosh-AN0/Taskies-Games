@@ -540,3 +540,10 @@ body {
     margin-bottom: 8px;
   }
 }
+
+/* Look pass: hide debug readouts, let the city own the screen */
+.hud-meta { display: none; }
+#hud { gap: 8px; justify-content: center; flex-wrap: nowrap; }
+.hud-pill { background: rgba(43, 28, 34, 0.62); border: 0; border-radius: 14px; backdrop-filter: blur(6px); }
+.hud-timer strong, .hud-score-pill strong { font-size: 1.5rem; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.hud-score-pill strong { color: #fff3dc; }

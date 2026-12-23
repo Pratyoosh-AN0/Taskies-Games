@@ -50,8 +50,8 @@ export class ViewmodelView {
   private count = 0;
 
   constructor() {
-    const hemi = new THREE.HemisphereLight(0xfff8ee, 0x4c5d70, 1.08);
-    const key = new THREE.DirectionalLight(0xfff3dc, 1.25);
+    const hemi = new THREE.HemisphereLight(0xcfe2ff, 0xb98a72, 1.7);
+    const key = new THREE.DirectionalLight(0xffd9a0, 3.0);
     key.position.set(1.5, 2.5, 2.0);
     this.scene.add(hemi, key);
 
