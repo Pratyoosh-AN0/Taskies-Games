@@ -4,17 +4,27 @@ Resume protocol: start at the first unchecked `[ ]` below. Work one phase at a
 time; do not start the next phase until told. Numbers live in data files; ideas
 that are not in a spec go in that game's `IDEAS.md`.
 
-Status updated: 2026-12-17.
+Status updated: 2026-12-23. Taken from the code and commits on `main`; tests were
+not re-run for this update.
+
+**City Collapse and Block Buster are the same game.** Folder, code and branches are
+`city-collapse`; players see "Block Buster".
 
 ## Roster
 
-| # | Game | Spec | Folder | Status |
-|---|---|---|---|---|
-| 1 | (already published) | — | n/a | Live |
-| 2 | Tabletop Siege | — | `tabletop-siege` | Built & Pushed (V1 on `main` `fb0b68c`, V2 tagged `tabletop-siege-v2`) |
-| 3 | Jelly Drop *(replaces Desktop Dash)* | Part A | `jelly-drop` | All 5 phases done (`22/22` checks + PWA pass) |
-| 4 | Desk Golf | Part B | `desk-golf` | Phase 1 done (`59402c6`) |
-| 5 | Cursor Clash | Part C | `cursor-clash` | Not started |
+| Game | Folder | Status |
+|---|---|---|
+| (first game, already published) | n/a | Live |
+| Tabletop Siege | `tabletop-siege` | V1 built (`fb0b68c`); V2 tagged `tabletop-siege-v2` |
+| Jelly Drop | `jelly-drop` | All 5 phases done |
+| Desk Golf | `desk-golf` | Phases 1-5 done, plus golf-feel rework and Random 9 remix; deployed |
+| City Collapse (Block Buster) | `city-collapse` | Golden-hour look, props, HUD done; opening scaffolded only; live at https://block-buster-beta.vercel.app/ |
+| Sky Surf | `sky-surf` | Phases 1-6 done |
+| Monolith Drop *(replaces Cursor Clash)* | `monolith-drop` | Built, including special tiles, audio and PWA |
+| Overdue *(replaces Desktop Dash)* | `overdue` | Three climbers with checkpoints; deployed; feel tuning waits on notes |
+| Tank Hills | `sandbox-tanks` | Built and merged; Pratyoosh deploys it |
+| Desktop Dash | `desktop-dash` | Phases 1-6 done; replaced, folder kept |
+| Cursor Clash | n/a | Dropped |
 
 ## Shared shell (`shared/shell/`)
 
@@ -35,20 +45,19 @@ Status updated: 2026-12-17.
 
 ## Desk Golf (`desk-golf/`, Part B)
 
-- [x] Phase 1 — Feel: flat rectangle drag-aim, shoot, rolling, wall bounces, cup, stroke count. Build + 12/12 tests + report + screenshots.
-- [ ] Phase 2 — Hole system: hole data format, three holes, bumpers, sticky notes, ink reset, restart, scorecard.
-- [ ] Phase 3 — Content: all nine holes, moving obstacles, ramps, boost pad, par solver, stars.
-- [ ] Phase 4 — Phone shell: full screen, touch input, pause, audio unlock, loading bar.
-- [ ] Phase 5 — Modes & polish: survival mode, daily hole, ghost shot, models, sound, effects.
+- [x] Phase 1 - Feel: drag-aim, shoot, rolling, wall bounces, cup, stroke count.
+- [x] Phase 2 - Hole system.
+- [x] Phase 3 - Content: nine holes, par solver, stars.
+- [x] Phase 4 - Phone shell.
+- [x] Phase 5 - Modes and polish.
+- [x] Golf-feel rework: chip shots, grass physics, Random 9 remix, phone camera.
 
-## Cursor Clash (`cursor-clash/`, Part C)
+## City Collapse / Block Buster (`city-collapse/`)
 
-- [ ] Phase 1 — Core simulation: three types (flat circles), chase/flee, conversion, round end.
-- [ ] Phase 2 — Player power: pointer magnet, energy, random team, scoring, instant retry.
-- [ ] Phase 3 — All six types: relation table in data file, unlock schedule.
-- [ ] Phase 4 — Phone shell: full screen, touch input, pause, audio unlock, loading bar.
-- [ ] Phase 5 — Models & polish: toy models, effects, sound, daily seed, sandbox.
+- [x] Phases 1-6 (collapse, seeded city, run loop, tools, fire and ragdolls, polish).
+- [x] Golden-hour look, sky cost fix, prop geometry, HUD layout, one-file phone build.
+- [x] Opening scaffold (`src/sim/OpeningDirector.ts`).
+- [ ] Opening logic (Pratyoosh).
+- [ ] Topple payoff (Pratyoosh).
+- [ ] `phase3` desktop test fails on CPU drawing; check frame rate on a real phone.
 
-## Open items
-
-- [ ] `cursor-clash/` folder does not exist yet — not started.
