@@ -1,0 +1,26 @@
+{
+  "name": "overdue",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "climb": "node tools/explore.ts",
+    "single": "node tools/single.mjs overdue.html",
+    "test": "node tools/check.ts",
+    "climb:hamster": "node tools/explore2.ts hamster 300",
+    "climb:mouse": "node tools/explore2.ts mouse 300"
+  },
+  "dependencies": {
+    "three": "0.184.0"
+  },
+  "devDependencies": {
+    "@types/node": "25.9.0",
+    "@types/three": "0.184.1",
+    "typescript": "6.0.3",
+    "vite": "8.0.13",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}
