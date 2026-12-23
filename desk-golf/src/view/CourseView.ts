@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { HOLES, type HoleDef, type RotatingGateDef, type SurfaceDef } from '../data/holes';
 import { PALETTE } from '../data/palette';
 import { PHYSICS } from '../data/physics';
@@ -18,41 +19,136 @@ interface GateVisual {
   def: RotatingGateDef;
 }
 
-function createExactSurfaceGeometry(s: SurfaceDef): THREE.BufferGeometry {
-  const c = getSurfaceCorners(s);
-  const yb = DESK_BASE_Y;
+/** Smooth value noise, 32 cells across, baked once. Computing it per pixel cost a third of the frame. */
+function createNoiseTexture(): THREE.DataTexture {
+  const size = 128, cells = 32, data = new Uint8Array(size * size * 4), grid = new Float32Array(cells * cells);
+  let seed = 9173;
+  for (let i = 0; i < grid.length; i++) grid[i] = (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const at = (x: number, y: number) => grid[(y % cells) * cells + (x % cells)];
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * cells, v = (y / size) * cells, i = Math.floor(u), j = Math.floor(v), f = ease(u - i), g = ease(v - j);
+      const n = (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - g) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * g;
+      data.fill(Math.round(n * 255), (y * size + x) * 4, (y * size + x) * 4 + 4);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
 
-  const positions = new Float32Array([
-    // Top face (2 tris)
+/** Top face of a deck. UVs come from world position, so mowing stripes line up across every deck. */
+function createDeckTop(s: SurfaceDef): THREE.BufferGeometry {
+  const c = getSurfaceCorners(s);
+  const u0 = c.x0 / 12, u1 = c.x1 / 12, v0 = c.z0 / 9, v1 = c.z1 / 9;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
     c.x0, c.yNW, c.z0,  c.x0, c.ySW, c.z1,  c.x1, c.yNE, c.z0,
     c.x1, c.yNE, c.z0,  c.x0, c.ySW, c.z1,  c.x1, c.ySE, c.z1,
-    // North face (z0)
-    c.x0, yb, c.z0,     c.x0, c.yNW, c.z0,  c.x1, yb, c.z0,
-    c.x1, yb, c.z0,     c.x0, c.yNW, c.z0,  c.x1, c.yNE, c.z0,
-    // South face (z1)
-    c.x0, c.ySW, c.z1,  c.x0, yb, c.z1,     c.x1, c.ySE, c.z1,
-    c.x1, c.ySE, c.z1,  c.x0, yb, c.z1,     c.x1, yb, c.z1,
-    // West face (x0)
-    c.x0, yb, c.z0,     c.x0, yb, c.z1,     c.x0, c.yNW, c.z0,
-    c.x0, c.yNW, c.z0,  c.x0, yb, c.z1,     c.x0, c.ySW, c.z1,
-    // East face (x1)
-    c.x1, c.yNE, c.z0,  c.x1, yb, c.z1,     c.x1, yb, c.z0,
-    c.x1, c.yNE, c.z0,  c.x1, c.ySE, c.z1,  c.x1, yb, c.z1,
-  ]);
-
-  const uvs = new Float32Array([
-    0, 0,  0, 1,  1, 0,   1, 0,  0, 1,  1, 1,
-    0, 0,  0, 1,  1, 0,   1, 0,  0, 1,  1, 1,
-    0, 0,  0, 1,  1, 0,   1, 0,  0, 1,  1, 1,
-    0, 0,  0, 1,  1, 0,   1, 0,  0, 1,  1, 1,
-    0, 0,  0, 1,  1, 0,   1, 0,  0, 1,  1, 1,
-  ]);
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  ]), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([
+    u0, v0,  u0, v1,  u1, v0,   u1, v0,  u0, v1,  u1, v1,
+  ]), 2));
   geo.computeVertexNormals();
   return geo;
+}
+
+/** A thin sheet that follows the ground under it, for sticky notes and pads lying across a slope. */
+function createDrape(hole: HoleDef, x: number, z: number, w: number, d: number, lift: number): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(w, d, Math.ceil(w / 0.2), Math.ceil(d / 0.2)).rotateX(-Math.PI / 2);
+  const pos = geo.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const px = x + pos.getX(i), pz = z + pos.getZ(i);
+    pos.setXYZ(i, px, sampleSurface(hole, px, pz).y + lift, pz);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Vertical sides of a deck, down to the desk. */
+function createDeckSides(s: SurfaceDef): THREE.BufferGeometry {
+  const c = getSurfaceCorners(s);
+  const yb = DESK_BASE_Y;
+  const pos = new Float32Array([
+    c.x0, yb, c.z0,     c.x0, c.yNW, c.z0,  c.x1, yb, c.z0,
+    c.x1, yb, c.z0,     c.x0, c.yNW, c.z0,  c.x1, c.yNE, c.z0,
+    c.x0, c.ySW, c.z1,  c.x0, yb, c.z1,     c.x1, c.ySE, c.z1,
+    c.x1, c.ySE, c.z1,  c.x0, yb, c.z1,     c.x1, yb, c.z1,
+    c.x0, yb, c.z0,     c.x0, yb, c.z1,     c.x0, c.yNW, c.z0,
+    c.x0, c.yNW, c.z0,  c.x0, yb, c.z1,     c.x0, c.ySW, c.z1,
+    c.x1, c.yNE, c.z0,  c.x1, c.ySE, c.z1,  c.x1, yb, c.z0,
+    c.x1, yb, c.z0,     c.x1, c.ySE, c.z1,  c.x1, yb, c.z1,
+  ]);
+  const uv = new Float32Array((pos.length / 3) * 2);
+  for (let i = 0; i < uv.length / 2; i++) {
+    uv[i * 2] = (pos[i * 3] + pos[i * 3 + 2]) * 0.12;
+    uv[i * 2 + 1] = pos[i * 3 + 1] * 0.4;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * A rail whose top follows the ground beside it. The old rails were one box as tall as the highest
+ * deck, which put a blank brown wall between the camera and the green. Colliders are unchanged.
+ */
+function createRail(
+  hole: HoleDef, ax: number, az: number, bx: number, bz: number, half: number,
+): { body: THREE.BufferGeometry; cap: THREE.BufferGeometry } {
+  const len = Math.hypot(bx - ax, bz - az);
+  const tx = (bx - ax) / len, tz = (bz - az) / len, nx = -tz, nz = tx;
+  const n = Math.max(2, Math.ceil(len / 0.2));
+  const raw: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    const d = Math.min(len - 0.03, Math.max(0.03, (i / n) * len));
+    let y = 0;
+    for (const side of [-1, 1]) {
+      const px = ax + tx * d + nx * side * (half + 0.06), pz = az + tz * d + nz * side * (half + 0.06);
+      y = Math.max(y, sampleSurface(hole, px, pz).y);
+    }
+    raw.push(y);
+  }
+  // Widen steps by one sample so a rail never dips below the deck it guards.
+  const h = raw.map((y, i) => Math.max(y, raw[i - 1] ?? y, raw[i + 1] ?? y) + WORLD.wallHeight);
+
+  const strip = (halfW: number, y0: (i: number) => number, y1: (i: number) => number) => {
+    const pos: number[] = [], uv: number[] = [];
+    const vert = (i: number, side: number, y: number) => {
+      const d = (i / n) * len;
+      pos.push(ax + tx * d + nx * side * halfW, y, az + tz * d + nz * side * halfW);
+      uv.push(d * 0.22, y * 0.55 + side * 0.06);
+    };
+    const quad = (i: number, sA: number, yA: (k: number) => number, sB: number, yB: (k: number) => number) => {
+      vert(i, sA, yA(i)); vert(i + 1, sA, yA(i + 1)); vert(i, sB, yB(i));
+      vert(i, sB, yB(i)); vert(i + 1, sA, yA(i + 1)); vert(i + 1, sB, yB(i + 1));
+    };
+    for (let i = 0; i < n; i++) {
+      quad(i, 1, y0, 1, y1);
+      quad(i, 1, y1, -1, y1);
+      quad(i, -1, y1, -1, y0);
+    }
+    for (const [i, flip] of [[0, false], [n, true]] as const) {
+      const c: [number, number][] = [[-1, y0(i)], [1, y0(i)], [1, y1(i)], [-1, y0(i)], [1, y1(i)], [-1, y1(i)]];
+      for (const [side, y] of flip ? c.reverse() : c) vert(i, side, y);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    return g;
+  };
+  return {
+    body: strip(half, () => DESK_BASE_Y, (i) => h[i]),
+    cap: strip(half + 0.025, (i) => h[i] - 0.03, (i) => h[i] + 0.035),
+  };
 }
 
 /**
@@ -101,6 +197,8 @@ export class CourseView {
     this.group.clear();
   }
 
+  private readonly noise = createNoiseTexture();
+
   buildHole(hole: HoleDef): void {
     this.activeHole = hole;
     this.disposeHoleMeshes();
@@ -117,178 +215,137 @@ export class CourseView {
       bumpMap: bundle.turf.bumpMap,
       bumpScale: 0.018,
       roughnessMap: bundle.turf.roughnessMap,
-      roughness: 0.88,
-      metalness: 0.02,
+      roughness: 0.95,
+      metalness: 0,
     });
-    const baseSideMat = new THREE.MeshStandardMaterial({
-      color: theme.skirtColor,
-      roughness: 0.85,
-    });
-    const wallMaterial = new THREE.MeshStandardMaterial({
-      map: bundle.rail.map,
-      bumpMap: bundle.rail.bumpMap,
-      bumpScale: 0.024,
-      roughnessMap: bundle.rail.roughnessMap,
-      roughness: 0.48,
-      metalness: 0.06,
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: theme.railTrim,
-      roughness: 0.35,
-      metalness: 0.12,
-    });
+    // One turf material, four kinds of grass: rough at the edges, mown fairway, a tee box, and a
+    // tight putting green around the cup. This is what stops it reading as a pool table.
+    turfMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uHalf = { value: new THREE.Vector2(hw, hd) };
+      shader.uniforms.uCup = { value: new THREE.Vector2(hole.cup.x, hole.cup.z) };
+      shader.uniforms.uTee = { value: new THREE.Vector2(hole.tee.x, hole.tee.z) };
+      shader.uniforms.uNoise = { value: this.noise };
+      shader.uniforms.uRough = { value: hole.footprint === 'compound' ? 0 : 1 };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vCourse;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCourse = position.xz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform vec2 uHalf, uCup, uTee; uniform float uRough; varying vec2 vCourse;
+          uniform sampler2D uNoise;
+          float gn(vec2 p){ return texture2D(uNoise, p / 32.0).r; }`)
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          diffuseColor.rgb *= vec3(1.95, 1.12, 0.62);
+          vec2 e2 = uHalf - abs(vCourse);
+          float edge = min(e2.x, e2.y);
+          float wob = gn(vCourse * 1.5);
+          float rough = uRough * (1.0 - smoothstep(0.36, 0.46, edge - wob * 0.62));
+          float blades = gn(vCourse * vec2(34.0, 15.0));
+          vec3 roughCol = diffuseColor.rgb * vec3(0.62, 0.66, 0.55) * (0.62 + 0.72 * blades);
+          diffuseColor.rgb = mix(diffuseColor.rgb, roughCol, rough);
+          float dc = length(vCourse - uCup) + (gn(vCourse * 1.1 + 7.0) - 0.5) * 0.5;
+          float green = 1.0 - smoothstep(1.52, 1.58, dc);
+          float fringe = (1.0 - smoothstep(1.78, 1.86, dc)) - green;
+          vec2 ck = step(0.5, fract(vCourse / 0.62));
+          vec3 greenCol = vec3(0.30, 0.62, 0.17) * (0.93 + 0.1 * abs(ck.x - ck.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.74, fringe);
+          diffuseColor.rgb = mix(diffuseColor.rgb, greenCol, green);
+          vec2 td = abs(vCourse - uTee);
+          float tee = (1.0 - smoothstep(0.62, 0.66, td.x)) * (1.0 - smoothstep(0.46, 0.5, td.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, greenCol * 0.86, tee * (1.0 - green));
+          diffuseColor.rgb *= mix(1.0, mix(0.7, 1.0, smoothstep(0.0, 0.4, edge)), uRough);`);
+    };
+    turfMat.customProgramCacheKey = () => 'golf-turf-v2';
+    // A slice of earth with a painted kerb, not a varnished table with cushions
+    const baseSideMat = new THREE.MeshStandardMaterial({ color: '#7d5c3f', roughness: 0.95 });
+    const wallMaterial = new THREE.MeshStandardMaterial({ color: '#d9cfba', roughness: 0.75 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#f7f2e4', roughness: 0.6 });
 
-    // Retaining base & exact 3D turf surfaces (built directly from terrain.ts corners)
-    if (hole.surfaces && hole.surfaces.length > 0) {
-      for (const s of hole.surfaces) {
-        const sx = s.slopeX ?? 0;
-        const sz = s.slopeZ ?? 0;
-        if (Math.abs(sx) < 1e-6 && Math.abs(sz) < 1e-6) {
-          const height = Math.max(0.15, s.y - DESK_BASE_Y);
-          const slab = new THREE.Mesh(
-            new THREE.BoxGeometry(s.width, height, s.depth),
-            [baseSideMat, baseSideMat, turfMat, baseSideMat, baseSideMat, baseSideMat],
-          );
-          slab.position.set(s.x, DESK_BASE_Y + height * 0.5, s.z);
-          slab.receiveShadow = true;
-          slab.castShadow = true;
-          this.group.add(slab);
-        } else {
-          const rampMesh = new THREE.Mesh(createExactSurfaceGeometry(s), turfMat);
-          rampMesh.receiveShadow = true;
-          rampMesh.castShadow = true;
-          this.group.add(rampMesh);
+    // Decks, straight from terrain.ts corners so what you see is what the ball rolls on
+    const decks: readonly SurfaceDef[] =
+      hole.surfaces && hole.surfaces.length > 0
+        ? hole.surfaces
+        : [{ x: 0, z: 0, width: hw * 2, depth: hd * 2, y: 0 }];
+    for (const s of decks) {
+      const top = new THREE.Mesh(createDeckTop(s), turfMat);
+      top.receiveShadow = true;
+      this.group.add(top);
+      const sides = new THREE.Mesh(createDeckSides(s), baseSideMat);
+      sides.castShadow = true;
+      sides.receiveShadow = true;
+      this.group.add(sides);
+    }
+
+    const addRail = (ax: number, az: number, bx: number, bz: number, half: number) => {
+      if (Math.hypot(bx - ax, bz - az) > 1e-3) {
+        const rail = createRail(hole, ax, az, bx, bz, half);
+        for (const [geo, mat] of [[rail.body, wallMaterial], [rail.cap, trimMat]] as const) {
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          this.group.add(mesh);
         }
       }
-    } else {
-      const height = 0 - DESK_BASE_Y;
-      const slab = new THREE.Mesh(
-        new THREE.BoxGeometry(hw * 2, height, hd * 2),
-        [baseSideMat, baseSideMat, turfMat, baseSideMat, baseSideMat, baseSideMat],
-      );
-      slab.position.set(0, DESK_BASE_Y + height * 0.5, 0);
-      slab.receiveShadow = true;
-      this.group.add(slab);
-    }
+    };
+    const addPost = (x: number, z: number, r: number) => {
+      let y = 0;
+      for (const [ox, oz] of [[-0.2, -0.2], [0.2, -0.2], [0.2, 0.2], [-0.2, 0.2]]) {
+        y = Math.max(y, sampleSurface(hole, x + ox, z + oz).y);
+      }
+      const h = y + WORLD.wallHeight + 0.07 - DESK_BASE_Y;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 16), trimMat);
+      post.position.set(x, DESK_BASE_Y + h * 0.5, z);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      this.group.add(post);
+    };
 
-    // Beveled/layered outer rails ONLY for rectangular 'box' holes.
-    // Compound multi-deck holes draw their true L/U/Z/hourglass/island perimeter
-    // directly from hole.walls so empty desk space is visibly exposed around cutouts.
+    // Outer rails only for box holes; compound holes draw their true outline from hole.walls
     if (hole.footprint !== 'compound') {
-      const maxSurfY =
-        hole.surfaces && hole.surfaces.length > 0
-          ? Math.max(
-              ...hole.surfaces.map(
-                (s) =>
-                  s.y +
-                  Math.abs(s.slopeX ?? 0) * s.width * 0.5 +
-                  Math.abs(s.slopeZ ?? 0) * s.depth * 0.5,
-              ),
-            )
-          : 0;
-      const outerTopY = maxSurfY + WORLD.wallHeight;
-      const outerHeight = outerTopY - DESK_BASE_Y;
-      const outerCenterY = DESK_BASE_Y + outerHeight * 0.5;
-      const halfWall = WORLD.wallThickness * 0.5;
-      const wallLengthX = hw * 2 + WORLD.wallThickness * 2;
-      const wallLengthZ = hd * 2 + WORLD.wallThickness * 2;
-
-      const addOuterRail = (w: number, d: number, px: number, pz: number) => {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(w, outerHeight, d), wallMaterial);
-        rail.position.set(px, outerCenterY, pz);
-        rail.castShadow = true;
-        rail.receiveShadow = true;
-        this.group.add(rail);
-
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(w, 0.055, d), trimMat);
-        cap.position.set(px, outerTopY + 0.025, pz);
-        cap.castShadow = true;
-        cap.receiveShadow = true;
-        this.group.add(cap);
-      };
-      // Exact visual-to-physics parity: inner faces sit flush at x = ±hw and z = ±hd
-      addOuterRail(WORLD.wallThickness, wallLengthZ, -hw - halfWall, 0);
-      addOuterRail(WORLD.wallThickness, wallLengthZ, hw + halfWall, 0);
-      addOuterRail(wallLengthX, WORLD.wallThickness, 0, -hd - halfWall);
-      addOuterRail(wallLengthX, WORLD.wallThickness, 0, hd + halfWall);
-
-      // Flush rounded corner bumper posts aligned with outer rail centerlines
-      const cornerPostGeo = new THREE.CylinderGeometry(halfWall + 0.03, halfWall + 0.03, outerHeight + 0.09, 14);
-      const corners: readonly [number, number][] = [
-        [-hw - halfWall, -hd - halfWall],
-        [hw + halfWall, -hd - halfWall],
-        [hw + halfWall, hd + halfWall],
-        [-hw - halfWall, hd + halfWall],
-      ];
-      for (const [cx, cz] of corners) {
-        const post = new THREE.Mesh(cornerPostGeo, trimMat);
-        post.position.set(cx, outerCenterY + 0.045, cz);
-        post.castShadow = true;
-        this.group.add(post);
-      }
+      const t = WORLD.wallThickness * 0.5;
+      const x = hw + t, z = hd + t;
+      addRail(-x, -z, x, -z, t);
+      addRail(-x, z, x, z, t);
+      addRail(-x, -z, -x, z, t);
+      addRail(x, -z, x, z, t);
+      for (const [cx, cz] of [[-x, -z], [x, -z], [x, z], [-x, z]]) addPost(cx, cz, t + 0.04);
     }
-
-    // Interior wall segments with cylindrical endcaps matching swept capsule colliders
     for (const seg of hole.walls) {
-      const dx = seg.bx - seg.ax;
-      const dz = seg.bz - seg.az;
-      const segLen = Math.hypot(dx, dz);
-      const thick = seg.thickness ?? PHYSICS.wallSegmentHalfThickness * 2;
-      const halfThick = thick * 0.5;
-      const sA = sampleSurface(hole, seg.ax, seg.az);
-      const sB = sampleSurface(hole, seg.bx, seg.bz);
-      const baseTop = Math.max(sA.y, sB.y) + WORLD.wallHeight;
-      const wallH = Math.max(WORLD.wallHeight, baseTop - DESK_BASE_Y);
-      const wallCenterY = DESK_BASE_Y + wallH * 0.5;
-
-      if (segLen >= 1e-6) {
-        const wallMesh = new THREE.Mesh(
-          new THREE.BoxGeometry(segLen, wallH, thick),
-          wallMaterial,
-        );
-        wallMesh.position.set((seg.ax + seg.bx) * 0.5, wallCenterY, (seg.az + seg.bz) * 0.5);
-        wallMesh.rotation.y = -Math.atan2(dz, dx);
-        wallMesh.castShadow = true;
-        wallMesh.receiveShadow = true;
-        this.group.add(wallMesh);
-
-        const capStrip = new THREE.Mesh(
-          new THREE.BoxGeometry(segLen, 0.045, thick + 0.03),
-          trimMat,
-        );
-        capStrip.position.set((seg.ax + seg.bx) * 0.5, baseTop + 0.02, (seg.az + seg.bz) * 0.5);
-        capStrip.rotation.y = -Math.atan2(dz, dx);
-        capStrip.castShadow = true;
-        this.group.add(capStrip);
-      }
-
-      const capGeo = new THREE.CylinderGeometry(halfThick, halfThick, wallH + 0.04, 16);
-      const capA = new THREE.Mesh(capGeo, trimMat);
-      capA.position.set(seg.ax, wallCenterY + 0.02, seg.az);
-      capA.castShadow = true;
-      capA.receiveShadow = true;
-      this.group.add(capA);
-
-      const capB = new THREE.Mesh(capGeo, trimMat);
-      capB.position.set(seg.bx, wallCenterY + 0.02, seg.bz);
-      capB.castShadow = true;
-      capB.receiveShadow = true;
-      this.group.add(capB);
+      const half = (seg.thickness ?? PHYSICS.wallSegmentHalfThickness * 2) * 0.5;
+      addRail(seg.ax, seg.az, seg.bx, seg.bz, half);
+      addPost(seg.ax, seg.az, half + 0.03);
+      addPost(seg.bx, seg.bz, half + 0.03);
     }
 
     // Zones (sticky, ink/water, bridge, ramp, boost)
     if (hole.zones.length > 0) {
-      const stickyTopMat = new THREE.MeshStandardMaterial({ color: '#FFE066', roughness: 0.78 });
-      const stickyBaseMat = new THREE.MeshStandardMaterial({ color: '#E5B83B', roughness: 0.85 });
+      const sandMat = new THREE.MeshStandardMaterial({ color: '#ecd9a6', roughness: 1, alphaTest: 0.5 });
+      sandMat.defines = { USE_UV: '' };
+      sandMat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>
+            float sh(vec2 p){ return fract(sin(dot(p, vec2(12.98, 78.23))) * 43758.5); }`)
+          .replace('#include <map_fragment>', `
+            vec2 b = abs(vUv * 2.0 - 1.0);
+            float lip = pow(pow(b.x, 3.0) + pow(b.y, 3.0), 1.0 / 3.0);
+            diffuseColor.a = lip < 0.99 ? 1.0 : 0.0;
+            float rake = 0.5 + 0.5 * sin((vUv.x * 0.7 + vUv.y) * 74.0);
+            diffuseColor.rgb *= 0.9 + 0.08 * rake + 0.07 * sh(floor(vUv * 90.0));
+            diffuseColor.rgb *= mix(1.0, 0.6, smoothstep(0.8, 0.99, lip));`);
+      };
+      sandMat.customProgramCacheKey = () => 'golf-sand';
       const inkMat = new THREE.MeshStandardMaterial({
         map: bundle.water,
-        roughness: 0.05,
-        metalness: 0.38,
-        envMapIntensity: 1.75,
+        color: '#7cc4ff',
+        emissive: '#12507f',
+        emissiveIntensity: 0.9,
+        roughness: 0.42,
+        metalness: 0.2,
+        envMapIntensity: 2.4,
       });
       const bridgeMat = new THREE.MeshStandardMaterial({ color: theme.railBase, roughness: 0.55 });
       const bridgeTrimMat = new THREE.MeshStandardMaterial({ color: theme.skirtColor, roughness: 0.65 });
-      const rampMat = new THREE.MeshStandardMaterial({ color: '#9AA3AE', roughness: 0.38, metalness: 0.55 });
+      const rampMat = new THREE.MeshStandardMaterial({ color: '#7d8894', roughness: 0.7, metalness: 0.15 });
       const boostMat = new THREE.MeshStandardMaterial({ color: '#D95D39', roughness: 0.5 });
       const brassMat = new THREE.MeshStandardMaterial({
         color: theme.accentColor,
@@ -302,22 +359,9 @@ export class CourseView {
         const zy = surf.y;
 
         if (zone.kind === 'sticky') {
-          const base = new THREE.Mesh(
-            new THREE.BoxGeometry(zone.width, 0.04, zone.depth),
-            stickyBaseMat,
-          );
-          base.position.set(zone.x, zy + STICKY_ELEVATION, zone.z);
-          base.receiveShadow = true;
-          base.castShadow = true;
-          this.group.add(base);
-
-          const top = new THREE.Mesh(
-            new THREE.BoxGeometry(zone.width * 0.94, 0.02, zone.depth * 0.94),
-            stickyTopMat,
-          );
-          top.position.set(zone.x, zy + STICKY_ELEVATION + 0.025, zone.z);
-          top.receiveShadow = true;
-          this.group.add(top);
+          const sand = new THREE.Mesh(createDrape(hole, zone.x, zone.z, zone.width, zone.depth, STICKY_ELEVATION), sandMat);
+          sand.receiveShadow = true;
+          this.group.add(sand);
         } else if (zone.kind === 'ink') {
           const ink = new THREE.Mesh(new THREE.PlaneGeometry(zone.width, zone.depth), inkMat);
           ink.rotation.x = -Math.PI / 2;
@@ -351,11 +395,12 @@ export class CourseView {
           this.group.add(railBot);
         } else if (zone.kind === 'ramp' || zone.kind === 'boost') {
           const mat = zone.launch ? brassMat : zone.kind === 'ramp' ? rampMat : boostMat;
-          const pad = new THREE.Mesh(new THREE.BoxGeometry(zone.width, 0.03, zone.depth), mat);
-          pad.position.set(zone.x, zy + PROP_ELEVATION, zone.z);
+          const pad = zone.launch
+            ? new THREE.Mesh(new THREE.BoxGeometry(zone.width, 0.03, zone.depth), mat)
+            : new THREE.Mesh(createDrape(hole, zone.x, zone.z, zone.width, zone.depth, 0.03), mat);
           if (zone.launch) {
+            pad.position.set(zone.x, zy + PROP_ELEVATION + 0.08, zone.z);
             pad.rotation.z = 0.22;
-            pad.position.y += 0.08;
           }
           pad.receiveShadow = true;
           this.group.add(pad);
@@ -379,10 +424,15 @@ export class CourseView {
           arrowShape.lineTo(-0.18, -0.22);
           arrowShape.closePath();
 
-          const arrow = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), chevronMat);
-          arrow.rotation.x = -Math.PI / 2;
-          arrow.rotation.z = -Math.atan2(zone.dirZ ?? 0, zone.dirX ?? 1);
-          arrow.position.set(zone.x, zy + PROP_ELEVATION + 0.022, zone.z);
+          const arrowGeo = new THREE.ShapeGeometry(arrowShape)
+            .rotateX(-Math.PI / 2)
+            .rotateY(-Math.atan2(zone.dirZ ?? 0, zone.dirX ?? 1));
+          const arrow = new THREE.Mesh(arrowGeo, chevronMat);
+          arrow.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3(-surf.slopeX, 1, -surf.slopeZ).normalize(),
+          );
+          arrow.position.set(zone.x, zy + 0.06, zone.z);
           this.group.add(arrow);
         }
       }
@@ -460,7 +510,7 @@ export class CourseView {
     if (hole.bumpers.length > 0) {
       const ceramicMat = new THREE.MeshStandardMaterial({ color: '#FAF7F2', roughness: 0.2 });
       const coasterMat = new THREE.MeshStandardMaterial({ color: '#8d5b34', roughness: 0.8 });
-      const coffeeMat = new THREE.MeshStandardMaterial({ color: '#3b2114', roughness: 0.12 });
+      const coffeeMat = new THREE.MeshStandardMaterial({ color: '#3b2114', roughness: 0.5 });
 
       for (const b of hole.bumpers) {
         const bSurf = sampleSurface(hole, b.x, b.z);
@@ -550,6 +600,81 @@ export class CourseView {
 
     this.group.add(flagGrp);
     this.flagGroup = flagGrp;
+    flagGrp.scale.setScalar(1.45);
+    this.addTeeMarkers(hole);
+    this.mergeStatic();
+    if (hole.footprint !== 'compound') this.addRoughGrass(hole);
+  }
+
+  private addTeeMarkers(hole: HoleDef): void {
+    const mat = new THREE.MeshStandardMaterial({ color: '#e8452f', roughness: 0.4 });
+    // Either side of the line of play, not on it
+    const dx = hole.cup.x - hole.tee.x, dz = hole.cup.z - hole.tee.z, L = Math.hypot(dx, dz) || 1;
+    for (const side of [-0.46, 0.46]) {
+      const x = hole.tee.x - (dz / L) * side, z = hole.tee.z + (dx / L) * side;
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 10), mat);
+      m.position.set(x, sampleSurface(hole, x, z).y + 0.07, z);
+      m.castShadow = true;
+      this.group.add(m);
+    }
+  }
+
+  /** Tufts along the rails. They sit in the rough, clear of the tee, the cup and every hazard. */
+  private addRoughGrass(hole: HoleDef): void {
+    const blade = new THREE.ConeGeometry(0.03, 0.2, 3).translate(0, 0.1, 0);
+    const parts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 4; i++) {
+      const g = blade.clone().rotateZ((i - 1.5) * 0.3).rotateY(i * 1.9);
+      parts.push(g.translate(Math.cos(i * 1.9) * 0.05, 0, Math.sin(i * 1.9) * 0.05));
+    }
+    const geo = mergeGeometries(parts);
+    for (const g of [...parts, blade]) g.dispose();
+    const N = 230;
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1 }), N);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
+    let seed = 4242, count = 0;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let tries = 0; tries < N * 4 && count < N; tries++) {
+      const side = Math.floor(rnd() * 4), t = rnd() * 2 - 1, d = 0.08 + rnd() * rnd() * 0.5;
+      const x = side < 2 ? t * (hole.halfWidth - 0.1) : (side === 2 ? -1 : 1) * (hole.halfWidth - d);
+      const z = side < 2 ? (side === 0 ? -1 : 1) * (hole.halfDepth - d) : t * (hole.halfDepth - 0.1);
+      if (Math.hypot(x - hole.cup.x, z - hole.cup.z) < 1.9 || Math.hypot(x - hole.tee.x, z - hole.tee.z) < 0.9) continue;
+      if (hole.zones.some((k) => Math.abs(x - k.x) < k.width * 0.5 + 0.1 && Math.abs(z - k.z) < k.depth * 0.5 + 0.1)) continue;
+      const s = 0.7 + rnd() * 0.8;
+      m.compose(new THREE.Vector3(x, sampleSurface(hole, x, z).y, z), q.setFromAxisAngle(up, rnd() * 6.28), new THREE.Vector3(s, s * (0.7 + rnd() * 0.6), s));
+      mesh.setMatrixAt(count, m);
+      mesh.setColorAt(count, col.setHSL(0.25 + rnd() * 0.05, 0.5, 0.2 + rnd() * 0.12));
+      count += 1;
+    }
+    mesh.count = count;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+  }
+
+  /** Bakes everything that never moves into one mesh per material. */
+  private mergeStatic(): void {
+    const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean; receive: boolean }>();
+    for (const obj of [...this.group.children]) {
+      if (!(obj instanceof THREE.Mesh) || obj instanceof THREE.InstancedMesh || Array.isArray(obj.material)) continue;
+      obj.updateMatrix();
+      const geo = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+      geo.applyMatrix4(obj.matrix);
+      const b = buckets.get(obj.material) ?? { geos: [], cast: false, receive: false };
+      b.geos.push(geo);
+      b.cast ||= obj.castShadow;
+      b.receive ||= obj.receiveShadow;
+      buckets.set(obj.material, b);
+      obj.geometry.dispose();
+      this.group.remove(obj);
+    }
+    for (const [mat, b] of buckets) {
+      const merged = mergeGeometries(b.geos);
+      for (const g of b.geos) g.dispose();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = b.cast;
+      mesh.receiveShadow = b.receive;
+      this.group.add(mesh);
+    }
   }
 
   updateDynamicProps(

@@ -1,9 +1,21 @@
 import { HOLES, type HoleDef, type RotatingGateDef } from '../data/holes';
 import { PHYSICS, type PhysicsConfig } from '../data/physics';
+import { WORLD } from '../data/world';
 import { isPointInRect, sweepCircleCircle, sweepCircleSegment, type SweepHit } from './collision';
 import { sampleSurface, type SurfaceKind } from './terrain';
 
 const WALL_EPSILON = 1e-5;
+/** After this many seconds pads stop boosting and the grass grips harder and harder. */
+const SHOT_TIRES_AFTER = 9;
+
+export type Club = 'putter' | 'chip';
+
+/** True while there is course under the point. Compound holes have gaps between their decks. */
+function onCourse(h: HoleDef, x: number, z: number): boolean {
+  if (Math.abs(x) > h.halfWidth || Math.abs(z) > h.halfDepth) return false;
+  if (h.footprint !== 'compound' || !h.surfaces) return true;
+  return h.surfaces.some((s) => Math.abs(x - s.x) <= s.width * 0.5 + 1e-3 && Math.abs(z - s.z) <= s.depth * 0.5 + 1e-3);
+}
 
 export function getGateSegment(
   gate: RotatingGateDef,
@@ -46,7 +58,9 @@ export class GolfSim {
   inSticky = false;
   inRamp = false;
   rampStrength = 0;
+  /** Every penalty: water and out of bounds. */
   inkHazardCount = 0;
+  lastHazard: 'ink' | 'out' = 'ink';
   bouncedThisStep = false;
   lastImpactKind: 'wall' | 'bumper' | 'gate' | 'boost' | 'ink' | null = null;
   lastImpactSpeed = 0;
@@ -59,6 +73,14 @@ export class GolfSim {
   cupY = 0;
   cupRattleJustTriggered = false;
 
+  /** Set by a chip until it first lands. */
+  private checkOnLanding = false;
+  private offCourse = false;
+  /** Push from the pads under the ball this step, so the settle check can weigh it against the slope. */
+  private padX = 0;
+  private padZ = 0;
+  /** Seconds this shot has been running. Ends the rare endless loop between a boost pad and a rail. */
+  private shotTime = 0;
   private sinkTimer = 0;
   private sinkRattleFired = false;
   private sinkStartAngle = 0;
@@ -128,9 +150,12 @@ export class GolfSim {
     this.activeBoostZoneIndex = -1;
     this.activeLaunchZoneIndex = -1;
     this.simTime = 0;
+    this.checkOnLanding = false;
+    this.offCourse = false;
   }
 
-  shoot(dirX: number, dirZ: number, speed: number): void {
+  /** Putter rolls. Chip flies over rails, mugs and water, then checks up when it lands. */
+  shoot(dirX: number, dirZ: number, speed: number, club: Club = 'putter'): void {
     if (this.holed || this.sinking) return;
     const length = Math.hypot(dirX, dirZ);
     if (!Number.isFinite(length) || length <= 0) return;
@@ -143,133 +168,90 @@ export class GolfSim {
     this.lastShotZ = this.z;
     this.vx = (dirX / length) * clamped;
     this.vz = (dirZ / length) * clamped;
+    this.checkOnLanding = false;
+    this.shotTime = 0;
+    if (club === 'chip') {
+      const power = Math.min(this.config.chipMaxSpeed, clamped);
+      this.vx = (dirX / length) * power * this.config.chipForward;
+      this.vz = (dirZ / length) * power * this.config.chipForward;
+      this.vy = power * this.config.chipLift;
+      this.y += 0.03;
+      this.grounded = false;
+      this.checkOnLanding = true;
+    }
     this.moving = true;
   }
 
+  /** High enough to pass over a rail here. Rails stand a fixed height above the ground beside them. */
+  private clearsRail(x: number, y: number, z: number): boolean {
+    return y > sampleSurface(this.activeHole, x, z).y + WORLD.wallHeight;
+  }
+
+  /** First landing of a chip: a livelier bounce, but backspin takes most of the run out of it. */
+  private land(): number {
+    if (!this.checkOnLanding) return this.config.bounceDampingY;
+    this.checkOnLanding = false;
+    this.vx *= this.config.chipCheck;
+    this.vz *= this.config.chipCheck;
+    return this.config.chipBounceY;
+  }
+
+  private takePenalty(kind: 'ink' | 'out'): void {
+    this.x = this.lastShotX;
+    this.y = this.lastShotY;
+    this.z = this.lastShotZ;
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevZ = this.z;
+    this.vx = 0;
+    this.vy = 0;
+    this.vz = 0;
+    this.moving = false;
+    this.grounded = true;
+    this.offCourse = false;
+    this.checkOnLanding = false;
+    this.inSticky = false;
+    this.inRamp = false;
+    this.rampStrength = 0;
+    this.activeBoostZoneIndex = -1;
+    this.activeLaunchZoneIndex = -1;
+    this.inkHazardCount += 1;
+    this.lastHazard = kind;
+    this.lastImpactKind = 'ink';
+    this.lastImpactSpeed = 0;
+  }
+
   /**
-   * Predicts the first-bounce 3D trajectory dots along the turf/ramps for the
-   * Miniclip aim preview.
+   * Aim preview. A putt shows its line up to the first thing it touches and no further: reading the
+   * bank is the player's job. A chip shows its whole arc; the last dot is where it lands.
    */
   predictAimPath(
     dirX: number,
     dirZ: number,
     speed: number,
     dotCount = 18,
+    club: Club = 'putter',
   ): Array<{ x: number; y: number; z: number }> {
     const len = Math.hypot(dirX, dirZ);
     if (!Number.isFinite(len) || len <= 1e-6 || speed <= 0) return [];
-
-    let px = this.x;
-    let py = this.y;
-    let pz = this.z;
-    let vx = (dirX / len) * Math.min(this.config.maxLaunchSpeed, speed);
-    let vy = 0;
-    let vz = (dirZ / len) * Math.min(this.config.maxLaunchSpeed, speed);
-    let launchedIdx = -1;
-    const dt = 0.032;
-    const h = this.activeHole;
-    const radius = this.config.ballRadius;
-    const hw = h.halfWidth;
-    const hd = h.halfDepth;
-    const hit: SweepHit = { t: 2, nx: 0, nz: 0 };
-    let bounced = false;
+    const ghost = new GolfSim(this.config, this.activeHole);
+    ghost.x = this.x;
+    ghost.y = this.y;
+    ghost.z = this.z;
+    ghost.simTime = this.simTime;
+    ghost.shoot(dirX, dirZ, speed, club);
+    const dt = 1 / this.config.fixedHz;
+    const every = club === 'chip' ? 5 : 4;
     const out: Array<{ x: number; y: number; z: number }> = [];
-
-    for (let i = 0; i < dotCount; i++) {
-      const sp = Math.hypot(vx, vz);
-      if (sp < 0.25 && Math.abs(vy) < 0.1) break;
-      const stepDx = vx * dt;
-      const stepDz = vz * dt;
-      let bestT = 2;
-      let bestNx = 0;
-      let bestNz = 0;
-
-      const outerWalls: readonly [number, number, number, number][] = [
-        [-hw, -hd, hw, -hd],
-        [hw, -hd, hw, hd],
-        [hw, hd, -hw, hd],
-        [-hw, hd, -hw, -hd],
-      ];
-      for (let j = 0; j < 4; j++) {
-        const ow = outerWalls[j];
-        if (sweepCircleSegment(px, pz, stepDx, stepDz, radius, ow[0], ow[1], ow[2], ow[3], hit) && hit.t < bestT) {
-          bestT = hit.t;
-          bestNx = hit.nx;
-          bestNz = hit.nz;
-        }
+    for (let i = 1; out.length < dotCount && i < 400; i++) {
+      ghost.step(dt);
+      if (ghost.inkHazardCount > 0 || !ghost.moving) break;
+      const hit = ghost.lastImpactKind === 'wall' || ghost.lastImpactKind === 'bumper' || ghost.lastImpactKind === 'gate';
+      if (hit || (club === 'chip' && !ghost.checkOnLanding)) {
+        out.push({ x: ghost.x, y: ghost.y, z: ghost.z });
+        break;
       }
-      for (let j = 0; j < h.walls.length; j++) {
-        const w = h.walls[j];
-        if (w.maxY !== undefined && py > w.maxY) continue;
-        if (w.minY !== undefined && py + radius * 2 < w.minY) continue;
-        const halfThick = w.thickness !== undefined ? w.thickness * 0.5 : this.config.wallSegmentHalfThickness;
-        if (sweepCircleSegment(px, pz, stepDx, stepDz, radius + halfThick, w.ax, w.az, w.bx, w.bz, hit) && hit.t < bestT) {
-          bestT = hit.t;
-          bestNx = hit.nx;
-          bestNz = hit.nz;
-        }
-      }
-      for (let j = 0; j < h.bumpers.length; j++) {
-        const b = h.bumpers[j];
-        if (b.maxY !== undefined && py > b.maxY) continue;
-        if (b.minY !== undefined && py + radius * 2 < b.minY) continue;
-        if (sweepCircleCircle(px, pz, stepDx, stepDz, radius + b.radius, b.x, b.z, hit) && hit.t < bestT) {
-          bestT = hit.t;
-          bestNx = hit.nx;
-          bestNz = hit.nz;
-        }
-      }
-
-      if (bestT <= 1) {
-        px += stepDx * bestT + bestNx * WALL_EPSILON;
-        pz += stepDz * bestT + bestNz * WALL_EPSILON;
-        const vDotN = vx * bestNx + vz * bestNz;
-        if (vDotN < 0) {
-          vx -= (1 + this.config.wallBounceRestitution) * vDotN * bestNx;
-          vz -= (1 + this.config.wallBounceRestitution) * vDotN * bestNz;
-        }
-        if (bounced) break;
-        bounced = true;
-      } else {
-        px += stepDx;
-        pz += stepDz;
-      }
-
-      // Check launch ramps during 3D preview
-      for (let j = 0; j < h.zones.length; j++) {
-        const z = h.zones[j];
-        if (z.kind === 'ramp' && z.launch && launchedIdx !== j && isPointInRect(px, pz, z.x, z.z, z.width, z.depth)) {
-          const dLen = Math.hypot(z.dirX ?? 1, z.dirZ ?? 0) || 1;
-          const forwardSp = (vx * (z.dirX ?? 1) + vz * (z.dirZ ?? 0)) / dLen;
-          if (forwardSp > 1.8) {
-            vy = Math.min(9.5, (z.launchVy ?? 6.0) * Math.min(1.2, Math.max(0.65, forwardSp / 6.0)));
-            py += 0.03;
-            launchedIdx = j;
-          }
-        }
-      }
-
-      const surf = sampleSurface(h, px, pz, py);
-      if (py <= surf.y + 0.02 && vy <= 0) {
-        py = surf.y;
-        vy = 0;
-        vx -= this.config.slopeGravity * surf.slopeX * dt;
-        vz -= this.config.slopeGravity * surf.slopeZ * dt;
-        const nextSp = Math.max(0, Math.hypot(vx, vz) - this.config.rollingSlowdown * dt);
-        if (nextSp <= 0) break;
-        const curSp = Math.hypot(vx, vz) || 1;
-        vx = (vx / curSp) * nextSp;
-        vz = (vz / curSp) * nextSp;
-      } else {
-        vy -= this.config.airGravity * dt;
-        py += vy * dt;
-        if (py <= surf.y) {
-          py = surf.y;
-          vy = Math.abs(vy) > 1.5 ? Math.abs(vy) * this.config.bounceDampingY : 0;
-        }
-      }
-
-      out.push({ x: px, y: py, z: pz });
+      if (i % every === 0) out.push({ x: ghost.x, y: ghost.y, z: ghost.z });
     }
     return out;
   }
@@ -370,24 +352,7 @@ export class GolfSim {
       const inkSurfaceY = z.minY ?? 0;
       if (this.y > inkSurfaceY + 0.08) continue;
       if (isPointInRect(this.x, this.z, z.x, z.z, z.width, z.depth)) {
-        this.x = this.lastShotX;
-        this.y = this.lastShotY;
-        this.z = this.lastShotZ;
-        this.prevX = this.x;
-        this.prevY = this.y;
-        this.prevZ = this.z;
-        this.vx = 0;
-        this.vy = 0;
-        this.vz = 0;
-        this.moving = false;
-        this.inSticky = false;
-        this.inRamp = false;
-        this.rampStrength = 0;
-        this.activeBoostZoneIndex = -1;
-        this.activeLaunchZoneIndex = -1;
-        this.inkHazardCount += 1;
-        this.lastImpactKind = 'ink';
-        this.lastImpactSpeed = Math.hypot(this.vx, this.vz);
+        this.takePenalty('ink');
         return true;
       }
     }
@@ -399,6 +364,8 @@ export class GolfSim {
     this.inSticky = false;
     this.inRamp = false;
     this.rampStrength = 0;
+    this.padX = 0;
+    this.padZ = 0;
     let currentBoostIdx = -1;
     let currentLaunchIdx = -1;
 
@@ -418,6 +385,8 @@ export class GolfSim {
           const dx = z.dirX ?? 0;
           const dz = z.dirZ ?? 1;
           const len = Math.hypot(dx, dz) || 1;
+          this.padX += (dx / len) * strength;
+          this.padZ += (dz / len) * strength;
           this.vx += (dx / len) * strength * dt;
           this.vz += (dz / len) * strength * dt;
 
@@ -437,7 +406,7 @@ export class GolfSim {
       } else if (z.kind === 'boost') {
         if (!this.grounded && this.y > (z.maxY ?? 0.2) + 0.15) continue;
         currentBoostIdx = i;
-        if (this.activeBoostZoneIndex !== i) {
+        if (this.activeBoostZoneIndex !== i && this.shotTime < SHOT_TIRES_AFTER) {
           this.activeBoostZoneIndex = i;
           const dx = z.dirX ?? 1;
           const dz = z.dirZ ?? 0;
@@ -549,6 +518,21 @@ export class GolfSim {
     this.prevY = this.y;
     this.prevZ = this.z;
     this.simTime += dt;
+    this.shotTime += dt;
+
+    // Flying past the edge of the course: nothing to hit until it comes back over a deck or drops
+    if (this.offCourse) {
+      this.x += this.vx * dt;
+      this.z += this.vz * dt;
+      this.vy -= c.airGravity * dt;
+      this.y += this.vy * dt;
+      this.grounded = false;
+      if (onCourse(h, this.x, this.z)) {
+        if (this.y < sampleSurface(h, this.x, this.z).y) this.takePenalty('out');
+        else this.offCourse = false;
+      } else if (this.y < -0.6) this.takePenalty('out');
+      return;
+    }
 
     let remFraction = 1.0;
     const maxSubSteps = c.maxCollisionSubSteps;
@@ -576,7 +560,8 @@ export class GolfSim {
         [hw, hd, -hw, hd],
         [-hw, hd, -hw, -hd],
       ];
-      for (let i = 0; i < 4; i++) {
+      const overRail = !this.grounded && this.clearsRail(this.x, this.y, this.z);
+      for (let i = 0; i < 4 && !overRail; i++) {
         const ow = outerWalls[i];
         if (
           sweepCircleSegment(
@@ -605,6 +590,7 @@ export class GolfSim {
       // 2. Check interior wall segments (3D [minY, maxY] hitbox)
       for (let i = 0; i < h.walls.length; i++) {
         const w = h.walls[i];
+        if (overRail && w.maxY === undefined) continue;
         if (w.maxY !== undefined && this.y > w.maxY) continue;
         if (w.minY !== undefined && this.y + radius * 2 < w.minY) continue;
         const halfThick = w.thickness !== undefined ? w.thickness * 0.5 : c.wallSegmentHalfThickness;
@@ -717,6 +703,12 @@ export class GolfSim {
           if (vDotN < 0) {
             this.vx -= (1 + bestRestitution) * vDotN * bestNx;
             this.vz -= (1 + bestRestitution) * vDotN * bestNz;
+            if (bestKind === 'wall') {
+              // The ball also scrubs along the rail, so it leaves flatter and slower
+              const along = this.vx * -bestNz + this.vz * bestNx;
+              this.vx -= along * (1 - c.wallGrip) * -bestNz;
+              this.vz -= along * (1 - c.wallGrip) * bestNx;
+            }
             this.bouncedThisStep = true;
             this.lastImpactKind = bestKind;
             this.lastImpactSpeed = Math.abs(vDotN);
@@ -736,13 +728,21 @@ export class GolfSim {
       }
     }
 
+    if (!this.grounded && !onCourse(h, this.x, this.z)) {
+      this.offCourse = true;
+      return;
+    }
+
     // Final safety containment clamp inside outer felt rails
     const minX = -hw + radius;
     const maxX = hw - radius;
     const minZ = -hd + radius;
     const maxZ = hd - radius;
 
-    if (this.x < minX) {
+    const flyingOver = !this.grounded && this.clearsRail(this.x, this.y, this.z);
+    if (flyingOver) {
+      // still above the rail: let it leave
+    } else if (this.x < minX) {
       this.x = minX;
       if (this.vx < 0) this.vx = -this.vx * c.wallBounceRestitution;
     } else if (this.x > maxX) {
@@ -750,7 +750,9 @@ export class GolfSim {
       if (this.vx > 0) this.vx = -this.vx * c.wallBounceRestitution;
     }
 
-    if (this.z < minZ) {
+    if (flyingOver) {
+      // as above
+    } else if (this.z < minZ) {
       this.z = minZ;
       if (this.vz < 0) this.vz = -this.vz * c.wallBounceRestitution;
     } else if (this.z > maxZ) {
@@ -778,16 +780,18 @@ export class GolfSim {
       this.bouncedThisStep = true;
       surf = sampleSurface(h, this.x, this.z, prevGroundY);
     }
-    const grounded = this.y <= surf.y + 0.02;
+    // Rising means it has just bounced or launched, even if it is still within touching distance
+    const grounded = this.y <= surf.y + 0.02 && this.vy <= 0;
     this.grounded = grounded;
     this.currentSurfaceKind = surf.surfaceKind;
 
     if (grounded) {
       this.y = surf.y;
       if (this.vy < 0) {
+        const bounce = this.land();
         if (Math.abs(this.vy) > 1.2) {
           this.landingImpactSpeed = Math.abs(this.vy);
-          this.vy = -this.vy * c.bounceDampingY;
+          this.vy = -this.vy * bounce;
         } else {
           this.vy = 0;
         }
@@ -816,9 +820,10 @@ export class GolfSim {
       if (this.y <= surf.y) {
         this.y = surf.y;
         this.grounded = true;
+        const bounce = this.land();
         if (Math.abs(this.vy) > 1.2) {
           this.landingImpactSpeed = Math.abs(this.vy);
-          this.vy = -this.vy * c.bounceDampingY;
+          this.vy = -this.vy * bounce;
         } else {
           this.vy = 0;
         }
@@ -827,10 +832,12 @@ export class GolfSim {
 
     this.applyZones(dt);
 
-    const decelRate = grounded
-      ? c.rollingSlowdown * (this.inSticky ? c.stickySlowdownMultiplier : 1)
-      : 0;
     let speed = Math.hypot(this.vx, this.vz);
+    const decelRate = grounded
+      ? c.rollingSlowdown * (this.inSticky ? c.stickySlowdownMultiplier : 1) +
+        Math.max(0, speed - c.grassDragAbove) * c.grassDrag +
+        Math.max(0, this.shotTime - SHOT_TIRES_AFTER) * 3
+      : 0;
     if (speed > 0 && decelRate > 0) {
       const nextSpeed = Math.max(0, speed - decelRate * dt);
       if (nextSpeed <= 0) {
@@ -845,10 +852,11 @@ export class GolfSim {
       }
     }
 
-    const slopeAccel = Math.hypot(surf.slopeX, surf.slopeZ) * c.slopeGravity;
-    const onSteepSlope = grounded && slopeAccel > c.rollingSlowdown;
-    const canSnapStop =
-      grounded && !onSteepSlope && !(this.inRamp && this.rampStrength > c.rollingSlowdown);
+    // The ball rests when friction beats everything pushing it: slope and pads together, and sand
+    // holds a ball that bare grass would let roll. Comparing them one by one left balls "moving"
+    // at zero speed for ever, with no way to take the next shot.
+    const push = Math.hypot(this.padX - c.slopeGravity * surf.slopeX, this.padZ - c.slopeGravity * surf.slopeZ);
+    const canSnapStop = grounded && push <= decelRate;
 
     if (canSnapStop && speed < c.stopSpeed) {
       this.vx = 0;

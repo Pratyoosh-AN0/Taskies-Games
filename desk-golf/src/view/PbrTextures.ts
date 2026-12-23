@@ -12,6 +12,7 @@ export interface ThemeTextureBundle {
   rail: PbrMapSet;
   water: THREE.CanvasTexture;
   sky: THREE.CanvasTexture;
+  desk: THREE.CanvasTexture;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -47,8 +48,8 @@ function createTurfMaps(theme: ThemeDef, anisotropy: number): PbrMapSet {
   const [roughC, rCtx] = makeCanvas(size, size);
 
   // Subtle ~8% tonal mowing stripes (classic Miniclip fairway)
-  const stripeW = size / 4;
-  for (let i = 0; i < 4; i++) {
+  const stripeW = size / 2;
+  for (let i = 0; i < 2; i++) {
     aCtx.fillStyle = i % 2 === 0 ? theme.turfLight : theme.turfDark;
     aCtx.fillRect(i * stripeW, 0, stripeW, size);
   }
@@ -154,6 +155,41 @@ function createWaterMap(theme: ThemeDef, anisotropy: number): THREE.CanvasTextur
   return configureTexture(c, 2, 4, anisotropy, true);
 }
 
+/** Wide wood planks with long wandering grain, tinted by the theme's desk colour. */
+function createDeskTexture(theme: ThemeDef, anisotropy: number): THREE.CanvasTexture {
+  const size = 1024;
+  const [c, ctx] = makeCanvas(size, size);
+  ctx.fillStyle = theme.groundColor;
+  ctx.fillRect(0, 0, size, size);
+  let seed = 90210;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const planks = 4;
+  const ph = size / planks;
+  for (let k = 0; k < planks; k++) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, k * ph, size, ph);
+    ctx.clip();
+    ctx.fillStyle = rnd() > 0.5 ? `rgba(255,235,205,${0.03 + rnd() * 0.07})` : `rgba(20,8,0,${0.03 + rnd() * 0.1})`;
+    ctx.fillRect(0, k * ph, size, ph);
+    for (let i = 0; i < 70; i++) {
+      const y = k * ph + rnd() * ph, amp = 2 + rnd() * 9, phase = rnd() * 6.28, w = 1 + Math.floor(rnd() * 2);
+      ctx.strokeStyle = rnd() > 0.35 ? `rgba(25,10,2,${0.05 + rnd() * 0.16})` : `rgba(255,228,190,${0.03 + rnd() * 0.08})`;
+      ctx.lineWidth = 0.6 + rnd() * 2.2;
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 16) {
+        const yy = y + Math.sin((x / size) * 6.2832 * w + phase) * amp;
+        if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(15,6,0,0.5)';
+    ctx.fillRect(0, k * ph, size, 2.5);
+    ctx.restore();
+  }
+  return configureTexture(c, 7, 7, anisotropy, true);
+}
+
 function createSkyTexture(theme: ThemeDef): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(64, 256);
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
@@ -210,6 +246,7 @@ export class PbrTextureLibrary {
         rail: createRailMaps(theme, this.anisotropy),
         water: createWaterMap(theme, this.anisotropy),
         sky: createSkyTexture(theme),
+        desk: createDeskTexture(theme, this.anisotropy),
       };
       this.cache.set(theme.id, bundle);
     }
@@ -227,6 +264,7 @@ export class PbrTextureLibrary {
       bundle.rail.roughnessMap.dispose();
       bundle.water.dispose();
       bundle.sky.dispose();
+      bundle.desk.dispose();
     }
     this.cache.clear();
   }
