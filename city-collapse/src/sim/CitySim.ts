@@ -7,6 +7,7 @@ import { generateSeededCity, hashCity } from './CityGenerator';
 import { CollapseSim } from './CollapseSim';
 import { FireSim } from './FireSim';
 import { NpcSim } from './NpcSim';
+import { OpeningDirector, type OpeningInput, type OpeningOutput } from './OpeningDirector';
 import { PlayerSim } from './PlayerSim';
 import { PropSim } from './PropSim';
 import { RunSim } from './RunSim';
@@ -34,6 +35,15 @@ export class CitySim {
   readonly throwables = new ThrowableSim();
   readonly fire: FireSim;
   readonly npcs: NpcSim;
+  opening!: OpeningDirector;
+  readonly openingOut: OpeningOutput = { promptText: null, grantTool: null };
+  private readonly openingIn: OpeningInput = {
+    dt: 0,
+    elapsedSec: 0,
+    toolId: 'fists',
+    glassBroken: 0,
+    woodBroken: 0,
+  };
   readonly lotGroundKinds = new Uint8Array(CITY_GRID.maxLots);
 
   // Preallocated ring queue for structure solves (zero GC allocations)
@@ -159,6 +169,10 @@ export class CitySim {
     this.collapse.reset();
     this.throwables.reset();
     this.fire.reset(this.seed);
+    this.opening = new OpeningDirector();
+    this.opening.reset();
+    this.openingOut.promptText = null;
+    this.openingOut.grantTool = null;
   }
 
   drainEvents(out: SimEvent[] = []): SimEvent[] {
@@ -345,6 +359,12 @@ export class CitySim {
     if (this.run.paused || this.run.ended) {
       return;
     }
+
+    this.openingIn.dt = dt;
+    this.openingIn.elapsedSec = this.run.elapsedSec;
+    this.openingIn.toolId = this.player.toolId;
+    // TODO(Pratyoosh): count glassBroken / woodBroken and act on openingOut.
+    this.opening.step(this.openingIn, this.openingOut);
 
     this.player.stepCharge(dt);
     this.player.stepSalvo(dt);
