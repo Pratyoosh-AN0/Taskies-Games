@@ -49,6 +49,14 @@ function enter(s) {
   if (race) { me.loaded = false; send(me, raceMsg()); if (race.goAt) send(me, { t: 'go', at: race.goAt }); if (phase === 'results') send(me, race.results); }
   return true;
 }
+// Same page, new connection: it still has the tracks and the 3D world, so just carry on.
+function resume(s, raceId) {
+  const me = [...players.values()].find(p => p.token === s.token); if (!me) return enter(s);
+  me.ws = s.ws; clearTimeout(me.bye); s.player = me; send(me, { t: 'resumed' }); lobby();
+  if (race && race.id !== raceId) { me.loaded = false; send(me, raceMsg()); } else if (!race && raceId) send(me, { t: 'tolobby' });
+  if (race) { if (race.goAt) send(me, { t: 'go', at: race.goAt }); if (phase === 'results') send(me, race.results); }
+  return true;
+}
 // Lost connection: keep the seat warm. Left on purpose: free it.
 function leave(s, onPurpose) {
   const p = s.player; s.player = null; if (!p || p.ws !== s.ws) return; p.ws = null;
@@ -57,8 +65,8 @@ function leave(s, onPurpose) {
   if (!online().length) { race = null; phase = 'lobby'; emptyAt = now(); }
   lobby(); maybeGo();
 }
-let emptyAt = now();
-const api = { ...meta, enter, leave, tick, holds, full, message: (s, m) => s.player && handle(s.player, m), state: (s, d) => s.player && carState(s.player, d), rename: s => { if (s.player) { s.player.name = s.name; lobby(); } },
+let emptyAt = now(), raceNo = 0;
+const api = { ...meta, enter, resume, leave, tick, holds, full, message: (s, m) => s.player && handle(s.player, m), state: (s, d) => s.player && carState(s.player, d), rename: s => { if (s.player) { s.player.name = s.name; lobby(); } },
   invite: () => { set.grid = 0; }, get count() { return online().length; }, get phase() { return phase; }, get idle() { return online().length ? 0 : now() - emptyAt; }, close() { for (const p of players.values()) clearTimeout(p.bye); } };
 
 function handle(p, m) {
@@ -109,10 +117,10 @@ function startRace(force) {
   for (const p of order) { const c = newCar(p.id); c.name = p.name; c.color = p.color; c.bot = { pace: .9, lane: 0 }; c.human = true; cars.push(c); }
   cars.forEach((c, k) => { placeOnGrid(track, c, k); c.slot = k; c.auto = !c.human; c.stamp = c.at = 0; c.best = 0; c.last = 0; c.lap = 0; c.done = 0; c.stuck = 0; });
   for (const p of humans) p.loaded = false;
-  race = { wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [] };
+  race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [] };
   phase = 'race'; lobby(); all(raceMsg());
 }
-const raceMsg = () => ({ t: 'race', track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, laps: race.laps, time: race.time, cars: race.cars.map(c => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot })) });
+const raceMsg = () => ({ t: 'race', id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, laps: race.laps, time: race.time, cars: race.cars.map(c => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot })) });
 function maybeGo() {
   if (!race || race.goAt || phase !== 'race') return;
   const w = online().filter(p => race.cars.some(c => c.id === p.id) && !p.loaded);

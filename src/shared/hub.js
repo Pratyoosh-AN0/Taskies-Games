@@ -7,7 +7,8 @@
 import { createRoom, clean, now } from './room.js';
 
 const sessions = new Set(), rooms = new Map(), dirty = new Set();
-let opt = { urls: () => [], main: true }, nextId = 1;
+let opt = { urls: () => [], main: true, life: 0 }, nextId = 1;
+const inst = Math.random().toString(36).slice(2, 10);
 const tell = (s, o) => { if (s.ws.open) s.ws.send(JSON.stringify(o)); };
 const byToken = t => { for (const s of sessions) if (s.token === t) return s; };
 const byId = id => { for (const s of sessions) if (s.id === id) return s; };
@@ -60,6 +61,7 @@ export function join(ws, group) {
       let m; try { m = JSON.parse(data); } catch { return; }
       if (!m || typeof m !== 'object') return;
       if (m.t === 'ping') return ws.send(JSON.stringify({ t: 'pong', c: m.c, s: now() }));
+      if (m.t === 'probe') return ws.send(JSON.stringify({ t: 'inst', inst }));
       if (m.t === 'hello') { if (!me) me = hello(m); return; }
       if (me && sessions.has(me)) try { handle(me, m); } catch (e) { console.error('Ignored a bad message:', e.message); }
     },
@@ -68,12 +70,13 @@ export function join(ws, group) {
   function hello(m) {
     const token = clean(m.token, 60) || String(Math.random()), old = byToken(token);
     const s = { id: nextId++, token, group, ws, name: clean(m.name, 12) || 'Racer', color: Number.isInteger(m.color) ? m.color : nextId % 10, room: null, player: null, visible: m.visible !== false, seen: now(), asked: new Map(), mute: new Map() };
-    if (old) { sessions.delete(old); tell(old, { t: 'replaced' }); const r = old.room; old.room = null; if (r) r.leave(old, false); old.ws.close(); }
-    sessions.add(s); tell(s, { t: 'hi', id: s.id, main: opt.main }); dirty.add(group);
+    if (old) { sessions.delete(old); drop(old); if (!m.swap) tell(old, { t: 'replaced' }); const r = old.room; old.room = null; if (r && !m.resume) r.leave(old, false); old.player = null; old.ws.close(); }
+    sessions.add(s); tell(s, { t: 'hi', id: s.id, inst, life: opt.life }); dirty.add(group);
     // Back after a dropout? Same seat. Came by link or QR? That room. Otherwise the host's main room, or the hall.
     const want = String(m.room || '').toUpperCase(), seat = [...rooms.values()].find(r => r.holds(token)), r = seat || rooms.get(want) || (opt.main && mainRoom(group));
+    if (seat && m.resume === seat.code) { s.room = seat; seat.resume(s, m.race); hallFor(s); return s; }
     if (r && put(s, r)) return s;
-    if (r) tell(s, { t: 'full' }); hallFor(s); tell(s, { t: 'hallway', msg: r ? 'That room is full. Open another one.' : want ? 'That room has closed.' : '' }); return s;
+    if (r) tell(s, { t: 'full' }); hallFor(s); tell(s, { t: 'hallway', miss: !r && !!want, msg: r ? 'That room is full. Open another one.' : want ? 'That room has closed.' : '' }); return s;
   }
 }
 

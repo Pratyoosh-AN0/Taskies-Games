@@ -12,13 +12,12 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import net from 'node:net';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { WebSocketServer } from 'ws';
 import qrcode from 'qrcode-generator';
-import { join, startHub } from '../shared/hub.js';
+import { startHub } from '../shared/hub.js';
+import { attach } from './sockets.js';
 
 // `__EMBED__` is filled in by the exe build, which has no public folder beside it.
 const PACKED = typeof __EMBED__ === 'undefined' ? null : __EMBED__;
@@ -57,29 +56,7 @@ function addresses() {
 let port = WANT;
 const urls = () => { const a = addresses(); return (a.length ? a : ['localhost']).map(ip => `http://${ip}:${port}`); };
 
-/* ---------- who is on whose network ---------- */
-const PUBLIC = process.env.PUBLIC === '1', HOPS = +process.env.PROXY_HOPS || 0, IPH = (process.env.CLIENT_IP_HEADER || '').toLowerCase();
-function groupOf(q) {
-  if (!PUBLIC) return 'lan';
-  let ip = q.socket.remoteAddress || '';
-  // Only headers written by our own proxy count; anything a visitor sends is ignored.
-  if (IPH && q.headers[IPH]) ip = String(q.headers[IPH]);
-  else if (HOPS) { const l = String(q.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean); ip = l[l.length - HOPS] || ip; }
-  ip = ip.trim().replace(/^::ffff:/i, '');
-  if (net.isIPv6(ip)) { const [a, b = ''] = ip.split('%')[0].split('::'), h = a ? a.split(':') : [], t = b ? b.split(':') : []; ip = [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t].slice(0, 4).map(x => parseInt(x, 16).toString(16)).join(':'); }   // one home or campus subnet
-  return 'net:' + ip;
-}
-
-/* ---------- sockets ---------- */
-const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
-server.on('upgrade', (q, s, h) => {
-  if (q.url.split('?')[0] !== '/ws' || wss.clients.size >= 2000) return s.destroy();
-  s.setNoDelay(true);
-  wss.handleUpgrade(q, s, h, ws => {
-    const c = join({ send: d => ws.send(d), close: () => ws.close(), get open() { return ws.readyState === 1; }, get queued() { return ws.bufferedAmount; } }, groupOf(q));
-    ws.on('message', (d, bin) => c.message(bin ? d : d.toString(), bin)); ws.on('close', c.close); ws.on('error', () => {});
-  });
-});
+const { PUBLIC } = attach(server);
 
 /* ---------- go ---------- */
 function banner() {

@@ -28,6 +28,16 @@ PUBLIC=1 PROXY_HOPS=1 PORT=8080 node server.js
 - To serve the page from somewhere else, set `<meta name="chalk-server">` in `src/client/index.html` to `wss://your-host` and rebuild.
 - Large campuses can use several public addresses, and mobile carriers share one between strangers. Room codes work across networks, and players can hide themselves in My settings.
 
+### On Vercel (playtest)
+
+```
+npx vercel --prod
+```
+
+Needs no build step: `npm run build` already wrote `public/` and `api/ws.js`. Open the short project address, not the long per-deployment one, which asks for a Vercel login.
+
+Vercel closes each connection after 5 minutes on the free plan. The page moves to a new one just before that, without interrupting a race. Rooms live in one function instance, so if Vercel starts a second one, people on it get their own list. For real launch traffic use an always-on server.
+
 ## Code
 
 ```
@@ -35,7 +45,7 @@ src/shared/  const, track (drawing to circuit), sim (physics, bots), room, hub (
 src/client/  page, 3D world, cars, input, sound; host.js runs the hub inside the Android app
 src/server/  web server and sockets for Node and the exe
 android/     app shell and its small socket server (Relay.java)
-test/        lan.mjs (10-player race), hub.mjs (discovery), sim.mjs (tracks), *.py (browser checks)
+test/        lan.mjs (10-player race), hub.mjs (discovery), resume.mjs (reconnects), sim.mjs (tracks), *.py (browser checks)
 ```
 
 Your own car is simulated on your device, so steering never waits for the network. Other cars are moved forward to "now" from their last report. The host runs bots, laps and results.

@@ -28,21 +28,21 @@ document.addEventListener('dblclick', e => e.preventDefault());
 // Inside the Android app this phone is the host: run the room in a worker, next to the game.
 if (location.hostname === '127.0.0.1' && /[?&]host/.test(location.search)) window.__host = new Worker('host.js');
 
-let me = 0, joined = false, here = '', roomInfo = {}, hall = null, room = null, tracks = new Map(), G = null;
+let tries = 0, me = 0, joined = false, here = '', roomInfo = {}, hall = null, room = null, tracks = new Map(), G = null;
 const net = new Net(onMsg);
 snd.setMuted(!opt.snd);
 $('name').value = store.get('name', '');
-$('joinform').onsubmit = e => { e.preventDefault(); const n = $('name').value.trim(); if (!n) return; store.set('name', n); snd.unlock(); $('joinmsg').textContent = 'Connecting…'; $('name').blur(); if (joined) return; joined = true; net.connect(() => ({ name: store.get('name', n), token, color: store.get('color', null), visible: store.get('vis', true), room: here || new URLSearchParams(location.search).get('r') || '' })); };
+$('joinform').onsubmit = e => { e.preventDefault(); const n = $('name').value.trim(); if (!n) return; store.set('name', n); snd.unlock(); $('joinmsg').textContent = 'Connecting…'; $('name').blur(); if (joined) return; joined = true; net.connect(() => ({ name: store.get('name', n), token, color: store.get('color', null), visible: store.get('vis', true), room: here || new URLSearchParams(location.search).get('r') || '', resume: here, race: G?.m.id || 0 })); };
 addEventListener('pointerdown', () => joined && snd.unlock(), true);
 
 function onMsg(m) {
   switch (m.t) {
-    case 'hi': break;
+    case 'hi': case 'resumed': tries = m.t === 'resumed' ? 0 : tries; break;
     case 'hall': hall = m; renderHall(); break;
-    case 'hallway': here = ''; me = 0; room = null; endRace(true); for (const e of cards.values()) e.remove(); cards.clear(); screen('hall'); $('joinmsg').textContent = ''; if (m.msg) toast(m.msg); break;
+    case 'hallway': if (m.miss && tries++ < 5) { toast('Finding your room…'); net.retry(); break; } tries = 0; here = ''; me = 0; room = null; endRace(true); for (const e of cards.values()) e.remove(); cards.clear(); screen('hall'); $('joinmsg').textContent = ''; if (m.msg) toast(m.msg); break;
     case 'challenged': ask(m); break;
     case 'unask': asks.get(m.id)?.remove(); asks.delete(m.id); break;
-    case 'welcome': if (here !== m.room.code) { for (const e of cards.values()) e.remove(); cards.clear(); if (G) endRace(true); } here = m.room.code; roomInfo = m.room; me = m.id; tracks.clear(); if (!G) screen('lobby'); $('joinmsg').textContent = ''; break;
+    case 'welcome': tries = 0; if (here !== m.room.code) { for (const e of cards.values()) e.remove(); cards.clear(); if (G) endRace(true); } here = m.room.code; roomInfo = m.room; me = m.id; tracks.clear(); if (!G) screen('lobby'); $('joinmsg').textContent = ''; break;
     case 'down': if (body.dataset.screen === 'join') $('joinmsg').textContent = 'Cannot reach the host. Trying again…'; else toast('Lost the host. Reconnecting…'); break;
     case 'replaced': leave('You joined from another tab, so this one stopped.'); break;
     case 'toast': toast(m.msg); break;
