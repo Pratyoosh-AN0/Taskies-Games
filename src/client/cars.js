@@ -1,0 +1,88 @@
+// The open-wheel cars, their wheels, name tags, tyre marks and dust.
+import * as THREE from 'three';
+import { Geo, lin } from './world.js';
+import { COLORS, F_BRAKE, F_SLIDE, F_OFF } from '../shared/const.js';
+
+// Rounded tube through a list of [z, halfWidth, bottom, top] sections.
+function loft(sec, seg = 14, pow = .62, dx = 0) {
+  const p = [], idx = [];
+  sec.forEach(([z, w, b, t]) => { for (let k = 0; k < seg; k++) { const a = k / seg * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); p.push(dx + Math.sign(c) * Math.abs(c) ** pow * w, (b + t) / 2 + Math.sign(s) * Math.abs(s) ** pow * (t - b) / 2, z); } });
+  for (let i = 0; i < sec.length - 1; i++) for (let k = 0; k < seg; k++) { const a = i * seg + k, b = i * seg + (k + 1) % seg, c = a + seg, d = b + seg; idx.push(a, b, c, b, d, c); }
+  const cap = (i, f) => { const z = sec[i], c = p.length / 3; p.push(dx, (z[2] + z[3]) / 2, z[0]); for (let k = 0; k < seg; k++) { const a = i * seg + k, b = i * seg + (k + 1) % seg; f ? idx.push(c, b, a) : idx.push(c, a, b); } }; cap(0, true); cap(sec.length - 1, false);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+function body(hex, num) {
+  const g = new Geo(), paint = lin(hex), ink = lin('#23252c'), carbon = lin('#30333b'), pale = lin('#f3f1ea'), grey = lin('#7a7f89');
+  g.add(loft([[-2.0, .16, .28, .5], [-1.6, .3, .2, .72], [-.9, .42, .14, .82], [-.2, .42, .13, .72], [.35, .37, .14, .66], [1.1, .28, .2, .56], [1.9, .19, .24, .43], [2.5, .12, .22, .33]]), paint);      // tub and nose
+  g.add(loft([[-1.9, .06, .6, .7], [-1.3, .13, .6, .92], [-.75, .2, .6, 1.08], [-.5, .19, .66, 1.12], [-.42, .15, .75, 1.08]], 12), pale);                 // engine cover
+  g.add(loft([[-.47, .13, .84, 1.06], [-.4, .13, .84, 1.06]], 10), ink);
+  for (const s of [-1, 1]) { g.add(loft([[-1.45, .1, .16, .36], [-.9, .25, .13, .52], [-.2, .31, .13, .6], [.25, .28, .18, .58], [.3, .22, .24, .52]], 12, .55, s * .58), paint); g.box(s * .59, .39, .31, .36, .2, .03, ink); }
+  g.box(0, .1, -.3, 1.62, .05, 3, carbon);
+  g.add(new THREE.BoxGeometry(.52, .03, .8).translate(0, .69, .05), ink);                                                               // cockpit
+  g.add(new THREE.SphereGeometry(.17, 12, 9).translate(0, .82, -.12), lin(num % 2 ? '#f3f1ea' : '#23252c')); g.box(0, .84, .03, .24, .08, .06, lin('#4a5b78'));
+  { const h = new THREE.TorusGeometry(.33, .035, 6, 14, Math.PI); h.rotateX(-Math.PI / 2); h.rotateY(Math.PI); h.scale(1, 1, 1.5); h.translate(0, .97, -.02); g.add(h, ink); g.box(0, .84, .48, .05, .3, .05, ink); for (const s of [-1, 1]) g.box(s * .33, .84, -.05, .05, .28, .08, ink); }
+  g.box(0, .16, 2.42, 1.9, .035, .42, paint); g.box(0, .24, 2.26, 1.8, .03, .2, pale); for (const s of [-1, 1]) g.box(s * .95, .25, 2.36, .03, .26, .56, ink);   // front wing
+  g.box(0, .98, -2.16, 1.36, .04, .36, paint); g.box(0, 1.09, -2.3, 1.36, .04, .18, pale); g.box(0, .5, -2.14, 1.3, .03, .22, carbon); for (const s of [-1, 1]) { g.box(s * .69, .78, -2.16, .03, .72, .56, ink); } g.box(0, .74, -2.02, .06, .5, .16, ink);   // rear wing
+  for (const [z, x] of [[1.62, .52], [-1.5, .5]]) for (const s of [-1, 1]) for (const [y, dz] of [[.24, .16], [.24, -.16], [.46, 0]]) g.box(s * x, y, z + dz, .62, .03, .045, carbon);
+  for (const s of [-1, 1]) g.box(s * .52, .78, .42, .2, .1, .07, ink);
+  return g.done();
+}
+function wheel() {
+  const g = new Geo(), rub = lin('#26272c'), rim = lin('#aeb3bd');
+  g.add(new THREE.CylinderGeometry(1, 1, 1, 20, 1, true).rotateZ(Math.PI / 2), rub);
+  for (const s of [-1, 1]) { g.add(new THREE.RingGeometry(.6, 1, 20).rotateY(s * Math.PI / 2).translate(s * .5, 0, 0), rub); g.add(new THREE.RingGeometry(.72, .8, 20).rotateY(s * Math.PI / 2).translate(s * .505, 0, 0), lin('#f3f1ea')); g.add(new THREE.CircleGeometry(.6, 10).rotateY(s * Math.PI / 2).translate(s * .44, 0, 0), rim); g.box(s * .45, 0, 0, .02, 1.05, .2, rub); g.box(s * .45, 0, 0, .02, .2, 1.05, rub); }
+  return g.done();
+}
+function tag(name, color) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 56; const g = c.getContext('2d'); g.font = '900 34px Overpass,sans-serif'; const w = Math.min(240, g.measureText(name).width + 30);
+  g.fillStyle = 'rgba(30,32,38,.82)'; g.fillRect(128 - w / 2, 4, w, 44); g.fillStyle = COLORS[color]; g.fillRect(128 - w / 2, 44, w, 6); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(name, 128, 28, 226);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true, fog: false })); s.renderOrder = 20; return s;
+}
+
+export class Fleet {
+  constructor(scene, cars, tier, pal) {
+    this.scene = scene; this.tier = tier; const n = cars.length, hi = tier === 'high';
+    const mat = tier === 'low' ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 70, specular: '#4a4a4a' });
+    this.mat = mat; this.items = new Map(); this.lampOn = new THREE.MeshBasicMaterial({ color: '#ff2a3c' }); this.lampOff = new THREE.MeshBasicMaterial({ color: '#5a1a22' }); const lg = new THREE.BoxGeometry(.16, .16, .05);
+    cars.forEach((c, k) => {
+      const root = new THREE.Group(), shell = new THREE.Group(), m = new THREE.Mesh(body(COLORS[c.color], k), mat), l = new THREE.Mesh(lg, this.lampOff); l.position.set(0, .34, -2.08); m.castShadow = hi; m.receiveShadow = hi; shell.add(m, l); root.add(shell); root.rotation.order = 'YXZ';
+      const t = tag(c.name, c.color); scene.add(root, t); this.items.set(c.id, { k, root, shell, lamp: l, tag: t, spin: 0, roll: 0, pitch: 0, u: 0, last: [null, null] });
+    });
+    this.wheels = new THREE.InstancedMesh(wheel(), new THREE.MeshLambertMaterial({ vertexColors: true }), n * 4); this.wheels.frustumCulled = false; this.wheels.castShadow = hi; scene.add(this.wheels);
+    const bc = document.createElement('canvas'); bc.width = bc.height = 64; const g = bc.getContext('2d'); g.filter = 'none'; const gr = g.createRadialGradient(32, 32, 4, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,.62)'); gr.addColorStop(.6, 'rgba(0,0,0,.42)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    this.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.7, 6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bc), transparent: true, depthWrite: false, opacity: hi ? .55 : .95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), n); this.blob.frustumCulled = false; this.blob.renderOrder = 4; scene.add(this.blob);
+    // tyre marks: one ring buffer shared by everyone
+    this.sn = tier === 'low' ? 300 : 1100; this.si = 0; this.sp = new Float32Array(this.sn * 12); const sg = new THREE.BufferGeometry(); this.sa = new THREE.BufferAttribute(this.sp, 3).setUsage(THREE.DynamicDrawUsage); sg.setAttribute('position', this.sa); const ix = []; for (let i = 0; i < this.sn; i++) ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2); sg.setIndex(ix);
+    this.skids = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ color: '#17181c', transparent: true, opacity: .42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); this.skids.frustumCulled = false; this.skids.renderOrder = 3; scene.add(this.skids);
+    // dust and smoke
+    this.dn = tier === 'low' ? 50 : 150; this.di = 0; this.dp = new Float32Array(this.dn * 3).fill(-99); this.dd = new Float32Array(this.dn * 4); this.dv = new Float32Array(this.dn * 3); const dg = new THREE.BufferGeometry(); this.pa = new THREE.BufferAttribute(this.dp, 3).setUsage(THREE.DynamicDrawUsage); this.qa = new THREE.BufferAttribute(this.dd, 4).setUsage(THREE.DynamicDrawUsage); dg.setAttribute('position', this.pa); dg.setAttribute('data', this.qa);
+    this.uS = { value: 500 };
+    this.dust = new THREE.Points(dg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { s: this.uS }, vertexShader: 'attribute vec4 data;varying vec4 v;uniform float s;void main(){v=data;vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;gl_PointSize=min(220.,s*(1.+(1.-data.a)*2.4)/max(.5,-p.z));}', fragmentShader: 'varying vec4 v;void main(){float d=length(gl_PointCoord-.5)*2.;float a=v.a*(1.-smoothstep(.2,1.,d))*.42;if(a<.01)discard;gl_FragColor=vec4(v.rgb,a);\n#include <colorspace_fragment>\n}' })); this.dust.frustumCulled = false; this.dust.renderOrder = 8; scene.add(this.dust);
+    this.cSmoke = lin('#eeeae4'); this.cDust = lin(pal.grass); this.M = new THREE.Matrix4(); this.W = new THREE.Matrix4(); this.E = new THREE.Euler(0, 0, 0, 'YXZ'); this.Q = new THREE.Quaternion(); this.V = new THREE.Vector3(); this.S = new THREE.Vector3();
+  }
+  puff(x, y, z, vx, vz, col) { const i = this.di = (this.di + 1) % this.dn; this.dp.set([x, y, z], i * 3); this.dv.set([vx, .9, vz], i * 3); this.dd.set([col[0], col[1], col[2], 1], i * 4); }
+  mark(it, w, x, y, z, rx, rz) {
+    const p = it.last[w], q = it.last[w] = [x - rx * .19, y, z - rz * .19, x + rx * .19, y, z + rz * .19]; if (!p) return; const d = (p[0] - q[0]) ** 2 + (p[2] - q[2]) ** 2; if (d < .5) { it.last[w] = p; return; } if (d > 40) return;
+    const i = this.si = (this.si + 1) % this.sn, o = i * 12; this.sp.set(p, o); this.sp.set(q, o + 6); this.sa.addUpdateRange(o, 12); this.sa.needsUpdate = true;
+  }
+  // p: {x,y,z,yaw,steer,speed,flags,slope}
+  pose(id, p, dt, cam, mine) {
+    const it = this.items.get(id); if (!it) return; const sn = Math.sin(p.yaw), cs = Math.cos(p.yaw), acc = (p.speed - it.u) / Math.max(dt, .004); it.u = p.speed;
+    const k = Math.min(1, dt * 8), grade = -Math.atan(p.slope * (sn * p.cx + cs * p.cz)); it.pitch += (Math.max(-.045, Math.min(.045, -acc * .0018)) - it.pitch) * k; it.roll += (Math.max(-.05, Math.min(.05, p.r * p.speed * .0012)) - it.roll) * k; it.grade = (it.grade ?? grade) + (grade - (it.grade ?? grade)) * k;
+    it.root.position.set(p.x, p.y, p.z); it.root.rotation.set(it.grade, p.yaw, 0); it.shell.rotation.set(it.pitch, 0, it.roll); it.shell.position.y = p.flags & F_OFF ? Math.random() * .035 : 0; it.lamp.material = p.flags & F_BRAKE ? this.lampOn : this.lampOff;
+    it.spin += p.speed * dt / .35; it.root.updateMatrix();
+    for (let w = 0; w < 4; w++) {
+      const f = w < 2, s = w & 1 ? 1 : -1, r = f ? .335 : .36; this.E.set(it.spin % 6.2832, f ? -p.steer * .32 : 0, 0); this.W.compose(this.V.set(s * (f ? .8 : .79), r, f ? 1.62 : -1.5), this.Q.setFromEuler(this.E), this.S.set(f ? .32 : .42, r, r)); this.wheels.setMatrixAt(it.k * 4 + w, this.W.premultiply(it.root.matrix));
+    }
+    this.M.copy(it.root.matrix).multiply(this.W.makeTranslation(0, .035, 0)); this.blob.setMatrixAt(it.k, this.M);
+    const dist = Math.hypot(cam.position.x - p.x, cam.position.z - p.z), slide = p.flags & F_SLIDE, off = p.flags & F_OFF;
+    if (slide && !off && dist < 120) for (let w = 0; w < 2; w++) { const s = w ? .79 : -.79; this.mark(it, w, p.x - sn * 1.5 - cs * s, p.y + .025, p.z - cs * 1.5 + sn * s, -cs, sn); } else it.last[0] = it.last[1] = null;
+    if ((slide || off) && Math.abs(p.speed) > 9 && dist < 70 && Math.random() < dt * (this.tier === 'low' ? 14 : 34)) { const s = Math.random() < .5 ? .8 : -.8; this.puff(p.x - sn * 1.7 - cs * s, p.y + .3, p.z - cs * 1.7 + sn * s, p.vx * .25, p.vz * .25, off ? this.cDust : this.cSmoke); }
+    it.tag.visible = !mine && dist < 130 && dist > 5; if (it.tag.visible) { const z = Math.max(2.6, dist * .115); it.tag.position.set(p.x, p.y + 1.7 + z * .14, p.z); it.tag.scale.set(z, z * .22, 1); it.tag.material.opacity = Math.min(1, (130 - dist) / 40); }
+  }
+  end(dt, px) {
+    this.uS.value = px; this.wheels.instanceMatrix.needsUpdate = this.blob.instanceMatrix.needsUpdate = true;
+    for (let i = 0; i < this.dn; i++) { if (this.dd[i * 4 + 3] <= 0) continue; this.dd[i * 4 + 3] = Math.max(0, this.dd[i * 4 + 3] - dt * 1.5); this.dp[i * 3] += this.dv[i * 3] * dt; this.dp[i * 3 + 1] += this.dv[i * 3 + 1] * dt; this.dp[i * 3 + 2] += this.dv[i * 3 + 2] * dt; } this.pa.needsUpdate = this.qa.needsUpdate = true;
+  }
+  hide(id, on) { const it = this.items.get(id); if (it) it.root.visible = !on; }
+}
