@@ -1,0 +1,18 @@
+{
+  "name": "chalk-gp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Draw a track in chalk, then race it with up to 10 people on the same Wi-Fi.",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/overpass": "^5.0.0",
+    "esbuild": "^0.28.0",
+    "qrcode-generator": "^1.4.4",
+    "three": "^0.188.0",
+    "ws": "^8.18.0"
+  }
+}
