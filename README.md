@@ -59,6 +59,12 @@ npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it n
 
 `android/key.jks` signs the app and is deliberately not in git. Keep it: without the same key, phones refuse to update an installed copy.
 
+## Look and sound
+
+Every screen is painted on tarmac, and each layout is a real racetrack thing: a car park for people nearby, the starting grid for the lobby, a photo finish for results (cars sit behind the line by their real time gap), road signs for settings. Colours are the variables at the top of `src/client/style.css`.
+
+The theme is original and written as notes in `tools/theme/theme.js`. `python3 tools/theme/render.py` turns it into two loops, `theme-calm.mp3` for menus and `theme-drive.mp3` added in the race, plus `dist/chalk-gp-theme.mp3` to listen to.
+
 ## Versions
 
 `main` always runs. Each release is a tag, starting at `v1.0.0`. For a change: branch, commit, merge, then `npm version patch|minor` to bump and tag. Raise `versionCode` in `android/AndroidManifest.xml` for every APK you hand out.

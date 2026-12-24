@@ -25,7 +25,7 @@ const ROOT = PACKED ? '' : path.join(path.dirname(fileURLToPath(import.meta.url)
 const WANT = +(process.env.PORT || process.argv[2]) || 4455;
 
 /* ---------- web server ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp3': 'audio/mpeg', '.webmanifest': 'application/manifest+json' };
 const files = new Map();
 for (const f of PACKED ? Object.keys(PACKED) : fs.readdirSync(ROOT)) {
   const body = PACKED ? Buffer.from(PACKED[f], 'base64') : fs.readFileSync(path.join(ROOT, f)), ext = path.extname(f);
@@ -35,7 +35,7 @@ files.set('/', files.get('/index.html'));
 const server = http.createServer((q, r) => {
   const f = files.get(q.url.split('?')[0]);
   if (!f) { r.writeHead(404); return r.end('Not found'); }
-  const h = { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'max-age=604800' : 'no-cache' };
+  const h = { 'Content-Type': f.type, 'Cache-Control': /font|audio/.test(f.type) ? 'max-age=604800' : 'no-cache' };
   if (f.gz && /gzip/.test(q.headers['accept-encoding'] || '')) { h['Content-Encoding'] = 'gzip'; r.writeHead(200, h); r.end(f.gz); } else { r.writeHead(200, h); r.end(f.body); }
 });
 

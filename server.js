@@ -6809,7 +6809,7 @@ function attach(server2, { vercel = false } = {}) {
 var PACKED = typeof __EMBED__ === "undefined" ? null : __EMBED__;
 var ROOT = PACKED ? "" : path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 var WANT = +(process.env.PORT || process.argv[2]) || 4455;
-var MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
+var MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".mp3": "audio/mpeg", ".webmanifest": "application/manifest+json" };
 var files = /* @__PURE__ */ new Map();
 for (const f of PACKED ? Object.keys(PACKED) : fs.readdirSync(ROOT)) {
   const body = PACKED ? Buffer.from(PACKED[f], "base64") : fs.readFileSync(path.join(ROOT, f)), ext = path.extname(f);
@@ -6822,7 +6822,7 @@ var server = http.createServer((q, r) => {
     r.writeHead(404);
     return r.end("Not found");
   }
-  const h = { "Content-Type": f.type, "Cache-Control": f.type === "font/woff2" ? "max-age=604800" : "no-cache" };
+  const h = { "Content-Type": f.type, "Cache-Control": /font|audio/.test(f.type) ? "max-age=604800" : "no-cache" };
   if (f.gz && /gzip/.test(q.headers["accept-encoding"] || "")) {
     h["Content-Encoding"] = "gzip";
     r.writeHead(200, h);
