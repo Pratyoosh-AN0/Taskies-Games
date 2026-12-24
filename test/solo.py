@@ -1,0 +1,24 @@
+import time,math
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    b=p.chromium.launch(args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--autoplay-policy=no-user-gesture-required']); E=[]
+    def mk(n,vp,t,q=''):
+        c=b.new_context(viewport=vp,has_touch=t,is_mobile=t); c.add_init_script("localStorage.setItem('chalk.gfx','\"low\"')"); g=c.new_page(); g.on('pageerror',lambda e:E.append(n+': '+str(e)[:400])); g.goto('http://localhost:4490/'+q+'#debug'); return g
+    P=[mk('d',{'width':1280,'height':720},False),mk('l',{'width':844,'height':390},True),mk('p',{'width':390,'height':844},True)]; shot=lambda s:[g.screenshot(path=f'/tmp/u_{s}_{k}.png') for g,k in zip(P,'dlp')]
+    time.sleep(7); shot('home'); a=P[0]; print('show',a.evaluate('[__dbg.mode,__dbg.G?.show,__dbg.G?.ord.length]'))
+    for g in P[1:]: g.click('#m-quick'); g.wait_for_selector('#start',state='visible')
+    time.sleep(.8); P[1].screenshot(path='/tmp/u_quick_l.png'); P[2].screenshot(path='/tmp/u_quick_p.png')
+    # draw -> race -> pause -> restart -> quit
+    a.click('#m-draw'); time.sleep(.5); q=[(640+380*(1+.22*math.sin(3*t))*math.cos(t),350+190*(1+.2*math.sin(3*t))*math.sin(t)) for t in [i/70*6.283 for i in range(71)]]
+    a.mouse.move(*q[0]); a.mouse.down(); [a.mouse.move(*z) for z in q[1:]]; a.mouse.up(); time.sleep(.4); a.screenshot(path='/tmp/u_draw_d.png'); a.click('#drawset'); a.click('#r-laps button:nth-child(1)'); a.click('#setupclose'); a.click('#drawgo')
+    a.wait_for_function('__dbg.G&&!__dbg.G.show&&__dbg.G.ready&&__dbg.G.goAt',timeout=60000); print('drawn race',a.evaluate('[__dbg.mode,__dbg.G.m.name,__dbg.G.cars.length,__dbg.G.m.laps]')); a.keyboard.down('ArrowUp'); a.wait_for_function('__dbg.net.now()>__dbg.G.goAt+3000',timeout=60000)
+    st='()=>[Math.round(__dbg.net.now()),...__dbg.G.cars.slice(0,3).map(c=>Math.round(c.x*10))].join()'; a.click('#menu'); time.sleep(.3); s1=a.evaluate(st); time.sleep(2.5); s2=a.evaluate(st); print('frozen while paused:',s1==s2); a.screenshot(path='/tmp/u_pause_d.png'); a.click('#resume'); time.sleep(1.5); print('moving again:',a.evaluate(st)!=s2)
+    a.keyboard.press('Escape'); time.sleep(.2); a.click('#psettings'); time.sleep(.3); x=a.evaluate(st); time.sleep(1); print('settings keep it paused:',a.evaluate(st)==x); a.click('#optclose'); time.sleep(.8); print('resumes after settings:',a.evaluate(st)!=x)
+    a.keyboard.press('Escape'); a.click('#restart'); time.sleep(1); a.wait_for_function('__dbg.G&&__dbg.G.ready&&__dbg.G.goAt&&__dbg.net.now()<__dbg.G.goAt',timeout=60000); print('restarted'); a.keyboard.press('Escape'); time.sleep(.2); a.click('#leaveroom2'); a.wait_for_selector('#m-draw',state='visible'); time.sleep(4); print('menu again, show running',a.evaluate('__dbg.G?.show'))
+    a.click('#m-quick'); a.wait_for_selector('#start',state='visible'); time.sleep(.6); a.screenshot(path='/tmp/u_quick_d.png'); print('saved circuit first:',a.inner_text('#wall li:first-child b')); a.click('#lobbyback')
+    # tour, forced finish
+    a.click('#m-tour'); a.wait_for_function("__dbg.G&&!__dbg.G.show&&__dbg.G.ready&&__dbg.G.goAt",timeout=60000); a.evaluate("()=>{const G=__dbg.G,me=G.mine.id;__dbg.showResults({rows:G.cars.map((c,i)=>({id:c.id,name:c.name,color:c.color,pos:i+1,total:90000+i*900,best:30000+i*100,lap:3,laps:[31000+i*100,30000+i*100,30500],hist:[i+1,i+1,i+1],top:280,slot:i+1}))})}"); a.click('#tabs button:last-child'); time.sleep(.3); a.screenshot(path='/tmp/u_tour_d.png'); a.click('#nextrace'); time.sleep(1); a.wait_for_function("__dbg.G&&__dbg.G.ready&&__dbg.G.goAt",timeout=60000); print('tour race 2:',a.evaluate('__dbg.G.m.name'))
+    a.keyboard.press('Escape'); a.click('#leaveroom2'); a.wait_for_selector('#m-time',state='visible'); a.click('#m-time'); a.wait_for_selector('#start',state='visible'); a.click('#start'); a.wait_for_function("__dbg.G&&!__dbg.G.show&&__dbg.G.ready&&__dbg.G.goAt",timeout=60000); print('time trial cars',a.evaluate('__dbg.G.cars.length')); a.keyboard.press('Escape'); a.click('#leaveroom2')
+    # friends
+    for g in P[1:]: g.click('#lobbyback'); g.click('#m-friends')
+    a.wait_for_selector('#m-friends',state='visible'); a.click('#m-friends'); time.sleep(2.5); shot('friends'); a.click('#openroom'); a.wait_for_selector('#url',state='visible'); time.sleep(.5); code=a.inner_text('#url').strip()[-4:]; a.screenshot(path='/tmp/u_room_d.png'); r=mk('r',{'width':1000,'height':640},False,'?r='+code); r.wait_for_selector('#players li',state='visible',timeout=9000); print('QR link lands in room:',r.inner_text('#players').count('Player')); r.click('#lobbyback'); r.wait_for_selector('#hallback',state='visible'); r.click('#hallback'); r.wait_for_selector('#m-draw',state='visible'); print('errors',E); b.close()

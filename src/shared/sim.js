@@ -109,5 +109,9 @@ export function botInput(t, c, bot, others) {
   const gx = t.x[k] - t.tz[k] * d - c.x, gz = t.z[k] + t.tx[k] * d - c.z; let e = Math.atan2(gx, gz) - c.yaw; e = Math.atan2(Math.sin(e), Math.cos(e));
   const cap = Math.min(Math.max(u, 1) / 7.5, (LAT_A + LAT_B * u * u) / Math.max(u, 1)), steer = clamp(-(2 * Math.max(u, 4) * Math.sin(e) / Ld) / cap, -1, 1);
   const v = safeSpeed(t, c, .1) * bot.pace;
+  // Two cars can wedge nose to nose and crawl along together. The one behind lifts so the other can go.
+  let ahead = false; if (u < 8 && v > 14) for (const o of others) { if (o === c || Math.abs(o.y - c.y) > 3) continue; const dx = o.x - c.x, dz = o.z - c.z, f = dx * c.cx + dz * c.cz; if (dx * dx + dz * dz < 25 && (f > .05 || Math.abs(f) <= .05 && o.id < c.id)) { ahead = true; break; } }
+  bot.jam = ahead ? (bot.jam || 0) + 1 : Math.max(0, (bot.jam || 0) - 3); if (bot.jam > 70) { bot.jam = 0; bot.lift = 45; }
+  if (bot.lift > 0) { bot.lift--; return { steer: 0, throttle: 0, brake: u > .5 ? 1 : 0 }; }
   return { steer, throttle: u < v ? 1 : u < v + 1 ? .4 : 0, brake: u > v + 1.5 ? clamp((u - v) / 5, .2, 1) : 0 };
 }

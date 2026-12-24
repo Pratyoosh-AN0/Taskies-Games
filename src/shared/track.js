@@ -119,44 +119,87 @@ function solveHeights(P, X, step) {
   return best;
 }
 
-// points: [[x,y],...] in any unit. Returns {ok, track, map} or {ok:false, msg, at}.
-// `map` converts world metres back to the caller's drawing units.
-// `start` moves the line that far round the lap (0 to 1) from the automatic spot.
+/* ---------- crossings: bridge or untangle? ---------- */
+const UNIT = .95, LMIN = 1350, LMAX = 4300, MAXBRIDGES = 4, LOOP = 135;   // metres per drawing unit, lap length, and the shortest loop that can climb over itself
+const shortArc = (c, n, ds) => Math.min(c.j - c.i, n - (c.j - c.i)) * ds;
+// A road can cross itself on a bridge if it does so at a fair angle, has room to climb, and there are not too many.
+function verdicts(X, n, ds) {
+  const ok = X.filter(c => c.bridge = c.sin >= .42 && shortArc(c, n, ds) >= LOOP);
+  if (ok.length > MAXBRIDGES) ok.sort((a, b) => shortArc(b, n, ds) - shortArc(a, n, ds)).slice(MAXBRIDGES).forEach(c => c.bridge = false);
+  return X;
+}
+// Removes one crossing. A small curl is simply cut off. Otherwise the stretch between the two
+// passes is driven the other way round, which joins the same corners without crossing there.
+function untangle(P, c, ds) {
+  const { i, j } = c, n = P.length;
+  if ((j - i) * ds < LOOP) return P.slice(0, i + 1).concat(P.slice(j + 1));
+  if ((n - (j - i)) * ds < LOOP) return P.slice(i + 1, j + 1);
+  return P.slice(0, i + 1).concat(P.slice(i + 1, j + 1).reverse(), P.slice(j + 1));
+}
+
+// A line drawn almost flat has no room to turn round at its ends, so its short side is stretched to `w` metres.
+function fatten(P, w) {
+  let mx = 0, my = 0, a = 0, b = 0, c = 0; for (const [x, y] of P) { mx += x / P.length; my += y / P.length; } for (const [x, y] of P) { a += (x - mx) ** 2; b += (x - mx) * (y - my); c += (y - my) ** 2; }
+  const t = Math.atan2(2 * b, a - c) / 2, ux = -Math.sin(t), uy = Math.cos(t); let lo = 1e9, hi = -1e9; for (const [x, y] of P) { const d = (x - mx) * ux + (y - my) * uy; lo = Math.min(lo, d); hi = Math.max(hi, d); }
+  if (hi - lo >= w) return; const f = w / Math.max(1, hi - lo) - 1; for (const p of P) { const d = ((p[0] - mx) * ux + (p[1] - my) * uy) * f; p[0] += ux * d; p[1] += uy * d; }
+}
+
+// Turns any loop into a circuit. It repairs rather than refuses: tight corners are widened, sizes
+// are scaled to a sensible lap, impossible crossings are untangled, and if that is not enough the
+// line is eased a little more and tried again. Only a scribble too small to be a loop fails.
+// points: [[x,y],...] on a sheet about 1000 wide. `start` moves the line round the lap (0 to 1).
+// Returns {ok, track, map, notes:{bridges, untangled:[{x,y}], eased:[corner numbers], scaled}}; map
+// converts world metres back to sheet units.
 export function buildTrack(points, flip = false, start = 0) {
-  let P = [];
-  for (const p of points) if (!P.length || Math.hypot(p[0] - P[P.length - 1][0], p[1] - P[P.length - 1][1]) > 1e-6) P.push([+p[0], +p[1]]);
-  if (P.length < 8) return { ok: false, msg: 'Too short. Draw one big loop.' };
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (const [x, y] of P) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-  const diag = Math.hypot(x1 - x0, y1 - y0); if (!(diag > 0)) return { ok: false, msg: 'Too short. Draw one big loop.' };
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  let fail = null;
-  for (const size of [900, 1120, 1380]) {
-    const k = size / diag, st = 6, un = at => ({ x: at.x / k + cx, y: at.y / k + cy });
-    let Q = resample(P.map(p => [(p[0] - cx) * k, (p[1] - cy) * k]), st);
-    Q = smooth(Q, 5); Q = openCorners(Q, st);
-    if (!(length(Q) >= 620)) return { ok: false, msg: 'That loop is too thin to drive. Give it some room.' };
-    if (length(Q) > 6200) { fail ??= { ok: false, msg: 'Too much scribble. Keep it to one loop.' }; break; }
-    let X = crossings(Q);
-    if (X.length > 5) { fail = { ok: false, msg: 'Too many crossings. Five bridges is the limit.', at: un(X[5]) }; break; }
-    for (let r = 0; r < 60; r++) {
-      if (!tooClose(Q, st, X, true)) break;
-      smooth(Q, 1); if (r % 6 === 5) { Q = openCorners(resample(Q, st), st); X = crossings(Q); }
-    }
-    Q = openCorners(resample(Q, st), st);
-    Q = smooth(resample(Q, DS), 4); Q = resample(Q, DS); X = crossings(Q);
-    if (!(length(Q) >= 560)) return { ok: false, msg: 'That loop is too thin to drive. Give it some room.' };
-    const flat = X.find(c => c.sin < .42);
-    if (flat) { fail = { ok: false, msg: 'This crossing is too shallow for a bridge. Cross at a wider angle.', at: un(flat) }; continue; }
-    const bad = tooClose(Q, DS, X, false);
-    if (bad && bad.d < SEP - 2.2) { fail = { ok: false, msg: 'Two bits of track are touching here. Leave a gap.', at: un(bad) }; continue; }
-    if (flip) { Q.reverse(); X = crossings(Q); }
-    const h = solveHeights(Q, X, DS);
-    if (!h) { fail = { ok: false, msg: 'These crossings are too close together for bridges.', at: un(X[0]) }; continue; }
-    const track = finish(Q, h, X.length, start);
-    return { ok: true, track, map: (x, z) => [x / k + cx, z / k + cy] };
+  let P = []; for (const p of points) if (!P.length || Math.hypot(p[0] - P[P.length - 1][0], p[1] - P[P.length - 1][1]) > 1e-6) P.push([+p[0], +p[1]]);
+  const raw = P.length > 2 ? length(P) : 0; if (P.length < 6 || !(raw > 150)) return { ok: false, msg: 'Draw a bigger loop.' };
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of P) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, st = 6;
+  let k = UNIT, fixed = [], grow = 1;
+  for (let round = 0; round < 16; round++) {
+    const last = round >= 13; fixed = []; let Q = resample(P.map(p => [(p[0] - cx) * k, (p[1] - cy) * k]), st); Q = smooth(Q, 5 + (round > 4 ? (round - 4) ** 2 * 5 : 0));
+    if (round > 8) fatten(Q, 45 * (round - 8));
+    if (last) { const n = Q.length; Q = resample(smooth(resample(Q, length(Q) / 60), 6 + (round - 13) * 40), st); }   // give up the detail, keep the outline
+    const L0 = length(Q); if (!(L0 > 60)) return { ok: false, msg: 'Draw a bigger loop.' };
+    if (L0 * grow < LMIN || L0 > LMAX) { const f = L0 > LMAX ? LMAX * .97 / L0 : LMIN * 1.03 / L0; k *= f; for (const q of Q) { q[0] *= f; q[1] *= f; } Q = resample(Q, st); }
+    const tight = []; { const K = curvature(smooth(Q.map(q => q.slice()), 1)), n = Q.length; for (let i = 0; i < n; i++) if (Math.abs(K[i]) > 1 / (RMIN - 2) && Math.abs(K[i]) >= Math.abs(K[mod(i - 1, n)]) && Math.abs(K[i]) > Math.abs(K[(i + 1) % n])) tight.push(Q[i].slice()); }
+    Q = openCorners(Q, st); let X = verdicts(crossings(Q), Q.length, st);
+    // a wobble where the pen met the start again is not worth a mention
+    const drop = c => { if (shortArc(c, Q.length, st) > 48) fixed.push([c.x, c.y]); Q = untangle(Q, c, st); if (Q.length < 24) return false; Q = openCorners(smooth(resample(Q, st), 4), st); X = verdicts(crossings(Q), Q.length, st); return true; };
+    let alive = true; for (let t = 0; t < 40 && alive; t++) { const c = X.filter(c => !c.bridge).sort((a, b) => shortArc(a, Q.length, st) - shortArc(b, Q.length, st))[0]; if (!c) break; alive = drop(c); }
+    if (!alive || X.some(c => !c.bridge)) continue;
+    for (let r = 0; r < 60; r++) { if (!tooClose(Q, st, X, true)) break; smooth(Q, 1); if (r % 6 === 5) { Q = openCorners(resample(Q, st), st); X = crossings(Q); } }
+    Q = openCorners(resample(Q, st), st); Q = smooth(resample(Q, DS), 4); Q = resample(Q, DS); X = verdicts(crossings(Q), Q.length, DS);
+    const L = length(Q), close = tooClose(Q, DS, X, false); if (X.some(c => !c.bridge)) { if (round > 1) grow = 1; continue; }
+    if (!(L > LMIN * .72) || L > LMAX * 1.15) { if (!last) { k *= L > LMAX ? .93 : 1.1; continue; } }
+    if (close && close.d < SEP - 2.2) { if (L * 1.13 < LMAX) { k *= 1.13; grow = 9; } continue; }   // strands touch: more room first, more easing after
+    if (flip) { Q.reverse(); X = verdicts(crossings(Q), Q.length, DS); }
+    let h = solveHeights(Q, X, DS); if (!h) { const c = X.sort((a, b) => shortArc(a, Q.length, DS) - shortArc(b, Q.length, DS))[0]; Q = openCorners(smooth(resample(untangle(Q, c, DS), DS), 6), DS); fixed.push([c.x, c.y]); X = verdicts(crossings(Q), Q.length, DS); if (X.some(c => !c.bridge) || (h = tooClose(Q, DS, X, false)) && h.d < SEP - 2.2 || !(h = solveHeights(Q, X, DS))) continue; }
+    { const K = curvature(Q); if (K.some(k => Math.abs(k) > 1 / 13)) continue; }
+    const track = finish(Q, h, X.length, start), un = p => ({ x: p[0] / k + cx, y: p[1] / k + cy }), eased = new Set();
+    for (const p of tight) { let b = null, m = 34; track.cn.forEach(([i], q) => { const d = Math.hypot(track.x[i] - p[0], track.z[i] - p[1]); if (d < m) { m = d; b = q + 1; } }); if (b) eased.add(b); }
+    return { ok: true, track, map: (x, z) => [x / k + cx, z / k + cy], notes: { bridges: X.length, untangled: fixed.map(un), eased: [...eased].sort((a, b) => a - b), scaled: k > UNIT * 1.06 ? 1 : k < UNIT * .94 ? -1 : 0 } };
   }
-  return fail;
+  return { ok: false, msg: 'This line did not make a circuit. Undo, or draw another loop.' };
+}
+
+// Runs many times a second while the line is still being drawn. Works on the open line:
+// numbered corners, crossings with their verdict, length and longest straight so far.
+export function readLine(points) {
+  const p = []; for (const q of points) if (!p.length || Math.hypot(q[0] - p[p.length - 1][0], q[1] - p[p.length - 1][1]) > .5) p.push(q); const st = 7, out = { corners: [], crossings: [], length: 0, straight: 0 }; if (p.length < 4) return out;
+  const S = [p[0].slice()]; let left = st / UNIT; for (let i = 1; i < p.length; i++) { let [ax, ay] = p[i - 1]; const [bx, by] = p[i]; let d = Math.hypot(bx - ax, by - ay); while (d >= left) { ax += (bx - ax) * left / d; ay += (by - ay) * left / d; S.push([ax, ay]); d = Math.hypot(bx - ax, by - ay); left = st / UNIT; } left -= d; } const n = S.length; out.length = n * st; if (n < 8) return out;
+  for (let k = 0; k < 7; k++) { const q = S.map(v => v.slice()); for (let i = 1; i < n - 1; i++) for (const a of [0, 1]) S[i][a] = q[i][a] * .5 + (q[i - 1][a] + q[i + 1][a]) * .25; }
+  const K = new Float32Array(n); for (let i = 1; i < n - 1; i++) { const x1 = S[i][0] - S[i - 1][0], y1 = S[i][1] - S[i - 1][1], x2 = S[i + 1][0] - S[i][0], y2 = S[i + 1][1] - S[i][1]; K[i] = Math.atan2(x1 * y2 - y1 * x2, x1 * x2 + y1 * y2) / st; }
+  let flat = 0; for (let i = 1; i < n - 3;) { const s = Math.abs(K[i]) > 1 / 130 ? Math.sign(K[i]) : 0; if (!s) { flat++; out.straight = Math.max(out.straight, flat * st); i++; continue; } let j = i, m = i, turn = 0; while (j < n - 1 && Math.sign(K[j]) === s && Math.abs(K[j]) > 1 / 130) { turn += Math.abs(K[j]) * st; if (Math.abs(K[j]) > Math.abs(K[m])) m = j; j++; } if (turn > .35 && j < n - 2) { const a = S[m - 1], b = S[m + 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; out.corners.push({ x: S[m][0], y: S[m][1], ox: (b[1] - a[1]) / l * s, oy: -(b[0] - a[0]) / l * s }); flat = 0; } i = j; }
+  const X = []; for (let i = 0; i < n - 1; i++) { const a = S[i], b = S[i + 1], rx = b[0] - a[0], ry = b[1] - a[1]; for (let j = i + 3; j < n - 1; j++) { const c = S[j]; if (Math.abs(c[0] - a[0]) > 20 || Math.abs(c[1] - a[1]) > 20) continue; const sx = S[j + 1][0] - c[0], sy = S[j + 1][1] - c[1], den = rx * sy - ry * sx; if (!den) continue; const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den, u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den; if (t >= 0 && t < 1 && u >= 0 && u < 1) X.push({ x: a[0] + rx * t, y: a[1] + ry * t, arc: (j - i) * st, sin: Math.abs(den) / (Math.hypot(rx, ry) * Math.hypot(sx, sy)) }); } }
+  let used = 0; for (const c of X) { c.bridge = c.sin >= .42 && c.arc >= LOOP && used < MAXBRIDGES; if (c.bridge) used++; } out.crossings = X; return out;
+}
+
+// Joins an unfinished line back to its start with a curve that leaves and arrives in the
+// direction the pen was already going.
+export function closeLine(p) {
+  const n = p.length; if (n < 6) return p; const a = p[n - 1], b = p[0], gap = Math.hypot(b[0] - a[0], b[1] - a[1]); if (gap < 8) return p;
+  const aim = (i, s) => { let j = i, d = 0; while (j + s >= 0 && j + s < n && d < 34) { d += Math.hypot(p[j + s][0] - p[j][0], p[j + s][1] - p[j][1]); j += s; } const l = Math.hypot(p[j][0] - p[i][0], p[j][1] - p[i][1]) || 1; return [(p[i][0] - p[j][0]) / l, (p[i][1] - p[j][1]) / l]; }, u = aim(n - 1, -1), v = aim(0, 1), r = Math.min(gap * .85, 210) / 3 * 1.25, o = p.slice(), m = Math.max(3, Math.round(gap / 7));
+  for (let i = 1; i < m; i++) { const t = i / m, s = 1 - t; o.push([0, 1].map(k => s ** 3 * a[k] + 3 * s * s * t * (a[k] + u[k] * r) + 3 * s * t * t * (b[k] + v[k] * r) + t ** 3 * b[k])); } return o;
 }
 
 function finish(Q, h, bridges, shift) {

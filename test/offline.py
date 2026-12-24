@@ -6,5 +6,5 @@ with sync_playwright() as p:
         u=route.request.url; seen.append(u)
         if 'localhost:4455' in u: route.continue_()
         else: out.append(u); route.abort()
-    c.route('**/*',r); g=c.new_page(); g.goto('http://localhost:4455/'); g.fill('#name','Offline'); g.click('#joinform button'); g.wait_for_selector('#players li'); g.wait_for_timeout(800)
+    c.route('**/*',r); g=c.new_page(); g.goto('http://localhost:4455/'); g.wait_for_selector('#m-draw'); g.click('#m-friends'); g.click('#openroom'); g.wait_for_selector('#players li'); g.wait_for_timeout(800)
     print('requests to host:',len(seen)-len(out),'| requests to the internet:',out,'| fonts ok:',g.evaluate("document.fonts.check(`700 20px 'Barlow Condensed'`)")); b.close()

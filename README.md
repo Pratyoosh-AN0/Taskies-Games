@@ -2,6 +2,8 @@
 
 Draw a track in chalk, then race it with up to 10 people. One device hosts, everyone else opens a web page. Works between Windows, Mac, Android and iPhone.
 
+Open the page and play: draw a circuit, quick race, tour, time trial. Those run entirely in the browser, need no server, and pause properly. **Play friends** is the only part that needs a host.
+
 ## Host a game
 
 | Host on | Do this |
@@ -10,7 +12,7 @@ Draw a track in chalk, then race it with up to 10 people. One device hosts, ever
 | Android | Install `ChalkGP-host.apk` and open it. Keep the app on screen while people play. |
 | Mac, Linux, or Windows with Node 20+ | `node server.js`, or double-click `start.bat` / `start-mac.command`. |
 
-Friends join the same Wi-Fi or hotspot, then scan the QR code or type the address. They install nothing. iPhones can join but cannot host.
+The host picks Play friends, then Host a game. Friends join the same Wi-Fi or hotspot and scan the QR code. They install nothing. iPhones can join but cannot host.
 
 No internet is needed. On college or office Wi-Fi that blocks devices from seeing each other, put everyone on a phone hotspot, or use website mode.
 
@@ -41,11 +43,11 @@ Vercel closes each connection after 5 minutes on the free plan. The page moves t
 ## Code
 
 ```
-src/shared/  const, track (drawing to circuit), sim (physics, bots), room, hub (discovery, challenges)
-src/client/  page, 3D world, cars, input, sound; host.js runs the hub inside the Android app
+src/shared/  clock (pause), const, track (drawing to circuit), sim (physics, bots), room, hub (discovery, challenges)
+src/client/  page, solo.js (runs a room in the page), 3D world, cars, input, sound; host.js runs the hub inside the Android app
 src/server/  web server and sockets for Node and the exe
 android/     app shell and its small socket server (Relay.java)
-test/        lan.mjs (10-player race), hub.mjs (discovery), resume.mjs (reconnects), sim.mjs (tracks), *.py (browser checks)
+test/        solo.py (menu, modes, pause), lan.mjs (10-player race, start the server with MAIN_ROOM=1), hub.mjs (discovery), resume.mjs (reconnects), sim.mjs (tracks), *.py (browser checks)
 ```
 
 Your own car is simulated on your device, so steering never waits for the network. Other cars are moved forward to "now" from their last report. The host runs bots, laps and results.
@@ -61,7 +63,8 @@ npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it n
 
 ## What is in it
 
-- **Draw:** undo, clear, carry on an unfinished line, drag the start line, five settings, corner numbers, sector and speed-trap marks.
+- **Draw:** undo, clear, carry on an unfinished line, drag the start line, five settings, corner numbers, sector and speed-trap marks. The line is read about 12 times a second while you draw: corners get numbers, crossings get a ring (solid: bridge, dashed: will be untangled).
+- **Drawing to circuit** (`src/shared/track.js`): scale to a sensible lap, widen corners tighter than 17 m, decide each crossing, push close strands apart, then set bridge heights. A crossing becomes a bridge if the lines meet at 25 degrees or more, the loop is at least 135 m, and there are at most four. Any other crossing is untangled: a small curl is cut off, otherwise the stretch between the two passes is reversed. If something still does not fit, the line is eased and tried again. `npm run test:draw` checks awkward drawings.
 - **Race:** sector times (purple is fastest of anyone, green is your best), track limits, slipstream, ten bot personalities, a lap record and ghost for every circuit, optional manual gears.
 - **After:** classification, lap times, position chart, share image, and a challenge link that carries the circuit and the time to beat.
 

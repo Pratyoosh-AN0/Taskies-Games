@@ -5753,6 +5753,24 @@ function botInput(t, c, bot, others) {
   e = Math.atan2(Math.sin(e), Math.cos(e));
   const cap = Math.min(Math.max(u, 1) / 7.5, (LAT_A + LAT_B * u * u) / Math.max(u, 1)), steer = clamp(-(2 * Math.max(u, 4) * Math.sin(e) / Ld) / cap, -1, 1);
   const v = safeSpeed(t, c, 0.1) * bot.pace;
+  let ahead = false;
+  if (u < 8 && v > 14) for (const o of others) {
+    if (o === c || Math.abs(o.y - c.y) > 3) continue;
+    const dx = o.x - c.x, dz = o.z - c.z, f = dx * c.cx + dz * c.cz;
+    if (dx * dx + dz * dz < 25 && (f > 0.05 || Math.abs(f) <= 0.05 && o.id < c.id)) {
+      ahead = true;
+      break;
+    }
+  }
+  bot.jam = ahead ? (bot.jam || 0) + 1 : Math.max(0, (bot.jam || 0) - 3);
+  if (bot.jam > 70) {
+    bot.jam = 0;
+    bot.lift = 45;
+  }
+  if (bot.lift > 0) {
+    bot.lift--;
+    return { steer: 0, throttle: 0, brake: u > 0.5 ? 1 : 0 };
+  }
   return { steer, throttle: u < v ? 1 : u < v + 1 ? 0.4 : 0, brake: u > v + 1.5 ? clamp((u - v) / 5, 0.2, 1) : 0 };
 }
 
@@ -5936,10 +5954,54 @@ function solveHeights(P, X, step) {
   for (const c of X) if (Math.abs(best[c.i] - best[c.j]) < 5.4) return null;
   return best;
 }
+var UNIT = 0.95;
+var LMIN = 1350;
+var LMAX = 4300;
+var MAXBRIDGES = 4;
+var LOOP = 135;
+var shortArc = (c, n, ds) => Math.min(c.j - c.i, n - (c.j - c.i)) * ds;
+function verdicts(X, n, ds) {
+  const ok = X.filter((c) => c.bridge = c.sin >= 0.42 && shortArc(c, n, ds) >= LOOP);
+  if (ok.length > MAXBRIDGES) ok.sort((a, b) => shortArc(b, n, ds) - shortArc(a, n, ds)).slice(MAXBRIDGES).forEach((c) => c.bridge = false);
+  return X;
+}
+function untangle(P, c, ds) {
+  const { i, j } = c, n = P.length;
+  if ((j - i) * ds < LOOP) return P.slice(0, i + 1).concat(P.slice(j + 1));
+  if ((n - (j - i)) * ds < LOOP) return P.slice(i + 1, j + 1);
+  return P.slice(0, i + 1).concat(P.slice(i + 1, j + 1).reverse(), P.slice(j + 1));
+}
+function fatten(P, w) {
+  let mx = 0, my = 0, a = 0, b = 0, c = 0;
+  for (const [x, y] of P) {
+    mx += x / P.length;
+    my += y / P.length;
+  }
+  for (const [x, y] of P) {
+    a += (x - mx) ** 2;
+    b += (x - mx) * (y - my);
+    c += (y - my) ** 2;
+  }
+  const t = Math.atan2(2 * b, a - c) / 2, ux = -Math.sin(t), uy = Math.cos(t);
+  let lo = 1e9, hi = -1e9;
+  for (const [x, y] of P) {
+    const d = (x - mx) * ux + (y - my) * uy;
+    lo = Math.min(lo, d);
+    hi = Math.max(hi, d);
+  }
+  if (hi - lo >= w) return;
+  const f = w / Math.max(1, hi - lo) - 1;
+  for (const p of P) {
+    const d = ((p[0] - mx) * ux + (p[1] - my) * uy) * f;
+    p[0] += ux * d;
+    p[1] += uy * d;
+  }
+}
 function buildTrack(points, flip = false, start = 0) {
   let P = [];
   for (const p of points) if (!P.length || Math.hypot(p[0] - P[P.length - 1][0], p[1] - P[P.length - 1][1]) > 1e-6) P.push([+p[0], +p[1]]);
-  if (P.length < 8) return { ok: false, msg: "Too short. Draw one big loop." };
+  const raw = P.length > 2 ? length(P) : 0;
+  if (P.length < 6 || !(raw > 150)) return { ok: false, msg: "Draw a bigger loop." };
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const [x, y] of P) {
     x0 = Math.min(x0, x);
@@ -5947,25 +6009,51 @@ function buildTrack(points, flip = false, start = 0) {
     x1 = Math.max(x1, x);
     y1 = Math.max(y1, y);
   }
-  const diag = Math.hypot(x1 - x0, y1 - y0);
-  if (!(diag > 0)) return { ok: false, msg: "Too short. Draw one big loop." };
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  let fail = null;
-  for (const size of [900, 1120, 1380]) {
-    const k = size / diag, st = 6, un = (at) => ({ x: at.x / k + cx, y: at.y / k + cy });
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, st = 6;
+  let k = UNIT, fixed = [], grow = 1;
+  for (let round = 0; round < 16; round++) {
+    const last = round >= 13;
+    fixed = [];
     let Q = resample(P.map((p) => [(p[0] - cx) * k, (p[1] - cy) * k]), st);
-    Q = smooth(Q, 5);
+    Q = smooth(Q, 5 + (round > 4 ? (round - 4) ** 2 * 5 : 0));
+    if (round > 8) fatten(Q, 45 * (round - 8));
+    if (last) {
+      const n = Q.length;
+      Q = resample(smooth(resample(Q, length(Q) / 60), 6 + (round - 13) * 40), st);
+    }
+    const L0 = length(Q);
+    if (!(L0 > 60)) return { ok: false, msg: "Draw a bigger loop." };
+    if (L0 * grow < LMIN || L0 > LMAX) {
+      const f = L0 > LMAX ? LMAX * 0.97 / L0 : LMIN * 1.03 / L0;
+      k *= f;
+      for (const q of Q) {
+        q[0] *= f;
+        q[1] *= f;
+      }
+      Q = resample(Q, st);
+    }
+    const tight = [];
+    {
+      const K = curvature(smooth(Q.map((q) => q.slice()), 1)), n = Q.length;
+      for (let i = 0; i < n; i++) if (Math.abs(K[i]) > 1 / (RMIN - 2) && Math.abs(K[i]) >= Math.abs(K[mod(i - 1, n)]) && Math.abs(K[i]) > Math.abs(K[(i + 1) % n])) tight.push(Q[i].slice());
+    }
     Q = openCorners(Q, st);
-    if (!(length(Q) >= 620)) return { ok: false, msg: "That loop is too thin to drive. Give it some room." };
-    if (length(Q) > 6200) {
-      fail ??= { ok: false, msg: "Too much scribble. Keep it to one loop." };
-      break;
+    let X = verdicts(crossings(Q), Q.length, st);
+    const drop2 = (c) => {
+      if (shortArc(c, Q.length, st) > 48) fixed.push([c.x, c.y]);
+      Q = untangle(Q, c, st);
+      if (Q.length < 24) return false;
+      Q = openCorners(smooth(resample(Q, st), 4), st);
+      X = verdicts(crossings(Q), Q.length, st);
+      return true;
+    };
+    let alive = true;
+    for (let t = 0; t < 40 && alive; t++) {
+      const c = X.filter((c2) => !c2.bridge).sort((a, b) => shortArc(a, Q.length, st) - shortArc(b, Q.length, st))[0];
+      if (!c) break;
+      alive = drop2(c);
     }
-    let X = crossings(Q);
-    if (X.length > 5) {
-      fail = { ok: false, msg: "Too many crossings. Five bridges is the limit.", at: un(X[5]) };
-      break;
-    }
+    if (!alive || X.some((c) => !c.bridge)) continue;
     for (let r = 0; r < 60; r++) {
       if (!tooClose(Q, st, X, true)) break;
       smooth(Q, 1);
@@ -5977,31 +6065,56 @@ function buildTrack(points, flip = false, start = 0) {
     Q = openCorners(resample(Q, st), st);
     Q = smooth(resample(Q, DS), 4);
     Q = resample(Q, DS);
-    X = crossings(Q);
-    if (!(length(Q) >= 560)) return { ok: false, msg: "That loop is too thin to drive. Give it some room." };
-    const flat = X.find((c) => c.sin < 0.42);
-    if (flat) {
-      fail = { ok: false, msg: "This crossing is too shallow for a bridge. Cross at a wider angle.", at: un(flat) };
+    X = verdicts(crossings(Q), Q.length, DS);
+    const L = length(Q), close = tooClose(Q, DS, X, false);
+    if (X.some((c) => !c.bridge)) {
+      if (round > 1) grow = 1;
       continue;
     }
-    const bad = tooClose(Q, DS, X, false);
-    if (bad && bad.d < SEP - 2.2) {
-      fail = { ok: false, msg: "Two bits of track are touching here. Leave a gap.", at: un(bad) };
+    if (!(L > LMIN * 0.72) || L > LMAX * 1.15) {
+      if (!last) {
+        k *= L > LMAX ? 0.93 : 1.1;
+        continue;
+      }
+    }
+    if (close && close.d < SEP - 2.2) {
+      if (L * 1.13 < LMAX) {
+        k *= 1.13;
+        grow = 9;
+      }
       continue;
     }
     if (flip) {
       Q.reverse();
-      X = crossings(Q);
+      X = verdicts(crossings(Q), Q.length, DS);
     }
-    const h = solveHeights(Q, X, DS);
+    let h = solveHeights(Q, X, DS);
     if (!h) {
-      fail = { ok: false, msg: "These crossings are too close together for bridges.", at: un(X[0]) };
-      continue;
+      const c = X.sort((a, b) => shortArc(a, Q.length, DS) - shortArc(b, Q.length, DS))[0];
+      Q = openCorners(smooth(resample(untangle(Q, c, DS), DS), 6), DS);
+      fixed.push([c.x, c.y]);
+      X = verdicts(crossings(Q), Q.length, DS);
+      if (X.some((c2) => !c2.bridge) || (h = tooClose(Q, DS, X, false)) && h.d < SEP - 2.2 || !(h = solveHeights(Q, X, DS))) continue;
     }
-    const track = finish(Q, h, X.length, start);
-    return { ok: true, track, map: (x, z) => [x / k + cx, z / k + cy] };
+    {
+      const K = curvature(Q);
+      if (K.some((k2) => Math.abs(k2) > 1 / 13)) continue;
+    }
+    const track = finish(Q, h, X.length, start), un = (p) => ({ x: p[0] / k + cx, y: p[1] / k + cy }), eased = /* @__PURE__ */ new Set();
+    for (const p of tight) {
+      let b = null, m = 34;
+      track.cn.forEach(([i], q) => {
+        const d = Math.hypot(track.x[i] - p[0], track.z[i] - p[1]);
+        if (d < m) {
+          m = d;
+          b = q + 1;
+        }
+      });
+      if (b) eased.add(b);
+    }
+    return { ok: true, track, map: (x, z) => [x / k + cx, z / k + cy], notes: { bridges: X.length, untangled: fixed.map(un), eased: [...eased].sort((a, b) => a - b), scaled: k > UNIT * 1.06 ? 1 : k < UNIT * 0.94 ? -1 : 0 } };
   }
-  return fail;
+  return { ok: false, msg: "This line did not make a circuit. Undo, or draw another loop." };
 }
 function finish(Q, h, bridges, shift) {
   const n = Q.length;
@@ -6156,15 +6269,40 @@ var PRESETS = [
   { id: "p6", name: "The Dish", env: "country", desc: "Two bends, nowhere to hide", pts: curve([[220, 100], [500, 90], [780, 100], [930, 200], [930, 330], [780, 430], [500, 440], [220, 430], [70, 330], [70, 200]]) }
 ];
 
+// src/shared/clock.js
+var lost = 0;
+var held = 0;
+var clock = {
+  now: () => (held || performance.now()) - lost,
+  get paused() {
+    return !!held;
+  },
+  pause() {
+    held ||= performance.now();
+  },
+  resume() {
+    if (held) {
+      lost += performance.now() - held;
+      held = 0;
+    }
+  }
+};
+
 // src/shared/room.js
-var now = () => Math.round(performance.now());
+var now = () => Math.round(clock.now());
 var clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
 var info = (t) => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges, straight: t.straight });
 var READY = PRESETS.map((p) => ({ id: p.id, name: p.name, by: "", color: 7, pts: p.pts, flip: false, start: 0, env: p.env, desc: p.desc, ...info(buildTrack(p.pts).track) }));
-function createRoom(meta, { urls: urls2, onKick, onChange }) {
+function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}, rules = {}, roster = null, watch = false }) {
   const players = /* @__PURE__ */ new Map();
-  const wall = READY.map((w) => ({ ...w }));
-  const set = { laps: 3, grid: 6, pace: "quick", time: "day" };
+  const wall = [];
+  for (const w of extra) {
+    const b = buildTrack(w.pts, w.flip, w.start || 0);
+    if (b.ok) wall.push({ by: "", color: 7, start: 0, ...w, ...info(b.track) });
+  }
+  for (const w of READY) wall.push({ ...w });
+  for (const w of wall) if (recs[w.id]) w.rec = recs[w.id];
+  const set = { laps: 3, grid: 6, pace: "quick", time: "day", ...rules };
   let nextId2 = 1, nextTrack = 1, leader = 0, race = null, phase = "lobby";
   const send = (p, o) => {
     if (p.ws?.open) p.ws.send(JSON.stringify(o));
@@ -6328,6 +6466,9 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
       case "start":
         if (boss && phase !== "race") startRace(m.again ? race?.wallId : null);
         return;
+      case "restart":
+        if (boss && race && online().length === 1) startRace(race.wallId);
+        return;
       case "lobby":
         if (boss && race) {
           race = null;
@@ -6387,10 +6528,10 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
     return pool[Math.floor(Math.random() * pool.length)];
   }
   function startRace(force) {
-    const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start).track, humans = online(), cars = [];
+    const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start).track, humans = watch ? [] : online(), cars = [];
     for (const p of [...players.values()]) if (!p.ws) drop2(p);
     const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - 0.5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
-    const used = new Set(humans.map((p) => p.color)), spare = COLORS.map((_, i) => i).filter((i) => !used.has(i)), names = [...BOTS].sort(() => Math.random() - 0.5);
+    const used = new Set(humans.map((p) => p.color)), spare = COLORS.map((_, i) => i).filter((i) => !used.has(i)), names = roster ? roster.map((n) => BOTS.find((b) => b.name === n)).filter(Boolean) : [...BOTS].sort(() => Math.random() - 0.5);
     for (let k = 0; k < nBots; k++) {
       const c = newCar(200 + k);
       const b = names[k];
@@ -6436,7 +6577,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
     if (!race || race.goAt || phase !== "race") return;
     const w = online().filter((p) => race.cars.some((c) => c.id === p.id) && !p.loaded);
     if (w.length && now() - race.made < 15e3) return;
-    race.goAt = now() + 8200;
+    race.goAt = now() + (watch ? 400 : 8200);
     for (const c of race.cars) c.at = race.goAt;
     all({ t: "go", at: race.goAt });
   }
@@ -6528,10 +6669,10 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
     all(race.results);
     lobby();
   }
-  let simT = performance.now(), sendT = 0, slowT = 0;
+  let simT = clock.now(), sendT = 0, slowT = 0;
   const bytes = new Uint8Array(6 + MAX_PLAYERS * 27), buf = new DataView(bytes.buffer);
   function tick() {
-    const t = performance.now();
+    const t = clock.now();
     if (t - simT > 250) simT = t - 250;
     while (t - simT >= STEP * 1e3) {
       simT += STEP * 1e3;
@@ -6546,8 +6687,8 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
       maybeGo();
       const o = standings(), L = race.track.len, ord = o.map((c) => [c.id, c.lap, Math.round(c.prog), c.done]);
       all({ t: "ord", o: ord });
-      const hum = race.cars.filter((c) => c.human);
-      if (race.goAt && (hum.every((c) => c.done || !players.get(c.id)?.ws) || race.endAt && now() > race.endAt)) {
+      const hum = race.cars.filter((c) => c.human), cars0 = () => race.cars;
+      if (race.goAt && ((hum.length ? hum : cars0()).every((c) => c.done || c.human && !players.get(c.id)?.ws) || race.endAt && now() > race.endAt)) {
         if (!race.fin) race.fin = now() + 2500;
         else if (now() > race.fin) finish2();
       }
@@ -6984,7 +7125,7 @@ function openBrowser() {
   }
 }
 server.on("listening", () => {
-  startHub({ urls: PUBLIC ? () => [] : urls, main: !PUBLIC });
+  startHub({ urls: PUBLIC ? () => [] : urls, main: process.env.MAIN_ROOM === "1" });
   if (PUBLIC) return console.log(`Chalk GP is running in website mode on port ${port}.`);
   banner();
   if (!process.env.NO_OPEN) openBrowser();

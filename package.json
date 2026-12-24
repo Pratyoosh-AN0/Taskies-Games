@@ -1,6 +1,6 @@
 {
   "name": "chalk-gp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "Draw a track in chalk, then race it with up to 10 people on the same Wi-Fi.",
@@ -9,6 +9,7 @@
     "build": "node build.mjs",
     "build:exe": "node build.mjs && node build-exe.mjs",
     "build:apk": "node build.mjs && sh android/build.sh",
+    "test:draw": "node test/draw.mjs",
     "test:race": "node test/lan.mjs",
     "test:hub": "node test/hub.mjs",
     "test:resume": "node test/resume.mjs"

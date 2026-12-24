@@ -1,8 +1,7 @@
-// Circuit plans in chalk: thumbnails, the lobby plan, the drawing board, the opening
-// screen, the share card, and challenge links.
-import { buildTrack } from '../shared/track.js';
-import { COLORS } from '../shared/const.js';
-import { scratch } from './audio.js';
+// Circuit plans in chalk: thumbnails, the lobby plan, the drawing board,
+// the share card and challenge links.
+import { buildTrack, readLine, closeLine } from '../shared/track.js';
+import { scratch, beep } from './audio.js';
 
 const inks = {}; function ink(ctx, color) {
   if (!inks[color]) { const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d'), d = g.createImageData(96, 96), v = parseInt(color.slice(1), 16); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = v >> 16; d.data[i + 1] = v >> 8 & 255; d.data[i + 2] = v & 255; d.data[i + 3] = Math.random() < .16 ? 70 : 190 + Math.random() * 65; } g.putImageData(d, 0, 0); inks[color] = c; }
@@ -46,71 +45,98 @@ export class Board {
     this.cv = cv; this.onChange = onChange; this.color = '#ffffff'; this.past = []; this.blank(); let id = null, mode = '';
     const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }, near = (a, b, r) => Math.hypot(a[0] - b[0], a[1] - b[1]) < r;
     cv.addEventListener('pointerdown', e => {
-      if (id !== null) return; e.preventDefault(); id = e.pointerId; try { cv.setPointerCapture(id); } catch {} const p = at(e);
+      if (id !== null || this.anim) return; e.preventDefault(); id = e.pointerId; try { cv.setPointerCapture(id); } catch {} const p = at(e);
       if (this.res?.ok && near(p, this.pt(0), 30)) { mode = 'start'; this.save(); return; }
       this.save(); mode = 'draw';
-      if (this.open && near(p, this.raw[this.raw.length - 1], 34)) { this.res = null; } else { this.blank(); this.raw = [p]; }   // carry on from the ring, or start afresh
+      if (this.open && near(p, this.raw[this.raw.length - 1], 34)) { this.res = null; } else { this.blank(); this.raw = [p]; } this.tip = p; this.read(true);   // carry on from the ring, or start afresh
       this.live = true; this.open = false; this.tell();
     });
     cv.addEventListener('pointermove', e => {
       if (e.pointerId !== id) return;
       if (mode === 'start') { const p = at(e), t = this.res.track; let b = 0, m = 1e9; for (let i = 0; i < t.n; i++) { const q = this.pt(i), d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; b = i; } } const s = this.start; let k = s + b / t.n; if (k > .5) k -= 1; if (k < -.5) k += 1; const r = buildTrack(this.pts, this.flip, k); if (r.ok && r.track.startOk) { this.start = k; this.res = r; this.note = ''; } else this.note = 'The start line needs a flat, straight bit of track.'; this.tell(); return; }
-      for (const q of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) { const p = at(q), l = this.raw[this.raw.length - 1], d = Math.hypot(p[0] - l[0], p[1] - l[1]); if (d > 2.5) { this.raw.push(p); scratch(d); clearTimeout(this.hush); this.hush = setTimeout(() => scratch(0), 60); } } this.queue();
+      // the line trails the pen a little, which takes the shake out of a hand or a fingertip
+      for (const q of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) { const p = at(q), l = this.raw[this.raw.length - 1], n = [l[0] + (p[0] - l[0]) * .55, l[1] + (p[1] - l[1]) * .55], d = Math.hypot(n[0] - l[0], n[1] - l[1]); this.tip = p; if (d > 1.4) { this.raw.push(n); scratch(d * 1.8); clearTimeout(this.hush); this.hush = setTimeout(() => scratch(0), 60); } } this.queue();
+      if (e.timeStamp - (this.readAt || 0) > 80) { this.readAt = e.timeStamp; this.read(); }
     });
-    for (const k of ['pointerup', 'pointercancel']) cv.addEventListener(k, e => { if (e.pointerId !== id) return; id = null; this.live = false; scratch(0); if (mode === 'draw') this.finish(false); });
-    addEventListener('resize', () => { if (document.body.dataset.screen === 'draw') { this.size(); } });
+    for (const k of ['pointerup', 'pointercancel']) cv.addEventListener(k, e => { if (e.pointerId !== id) return; id = null; this.live = false; scratch(0); if (mode === 'draw') { if (this.raw.length > 1 && this.tip) this.raw.push(this.tip); this.tip = null; this.read(); this.finish(false); } });
+    addEventListener('resize', () => { if (document.body.dataset.screen === 'draw') { this.size(); this.frame(); } });
     cv.addEventListener('keydown', e => {
       const s = e.shiftKey ? 40 : 10, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; this.cur ||= [this.w / 2, this.h / 2];
       if (m) { this.cur = [Math.max(0, Math.min(this.w, this.cur[0] + m[0])), Math.max(0, Math.min(this.h, this.cur[1] + m[1]))]; } else if (e.key === ' ') { if (!this.keys) { this.save(); this.blank(); this.keys = []; } this.keys.push(this.cur.slice()); this.raw = smoothKeys(this.keys); } else if (e.key === 'Enter' && this.keys?.length > 3) { this.finish(true); this.keys = null; } else return; e.preventDefault(); this.paint();
     });
   }
-  blank() { this.raw = []; this.res = null; this.pts = null; this.flip = false; this.start = 0; this.live = false; this.open = false; this.note = ''; this.keys = null; }
-  save() { this.past.push({ raw: this.raw, res: this.res, pts: this.pts, flip: this.flip, start: this.start, open: this.open }); if (this.past.length > 30) this.past.shift(); }
-  undo() { const p = this.past.pop(); if (p) { this.blank(); Object.assign(this, p, { raw: p.raw.slice() }); this.tell(); } }
+  blank() { this.raw = []; this.res = null; this.pts = null; this.flip = false; this.start = 0; this.live = false; this.open = false; this.note = ''; this.keys = null; this.info = null; this.marks = []; this.rings = []; this.home = false; this.view = null; this.anim = this.mix = null; }
+  get k() { return 1000 / Math.max(this.w, this.h); }   // screen pixels to sheet units
+  // Looks at the unfinished line a dozen times a second: numbers new corners, rings new crossings, says when the loop can close.
+  read(quiet) {
+    const k = this.k, I = this.info = readLine(this.raw.map(p => [p[0] * k, p[1] * k])), now = performance.now(), far = (a, b, r) => Math.hypot(a.x - b.x, a.y - b.y) > r;
+    // a corner keeps its number once shown; the end of the line is still changing, so only settled corners count
+    I.corners.forEach((c, i) => { const m = this.marks[i]; if (m) Object.assign(m, c); else { this.marks.push({ ...c, t: now }); if (!quiet && this.live) beep(520 + Math.min(12, i) * 35, .07, .1, 'triangle'); } }); this.marks.length = I.corners.length;
+    let fresh = null; const rings = I.crossings.map(c => { const o = this.rings.find(r => !far(r, c, 30)); if (!o) fresh = c; return { ...c, t: o ? o.t : now }; }); this.rings = rings; if (fresh && !quiet && this.live) beep(fresh.bridge ? 392 : 220, .16, .14, 'triangle');
+    const home = this.live && this.canClose(); if (fresh) this.said = now;
+    if (home) this.note = 'Let go to close the loop.'; else if (fresh) this.note = fresh.bridge ? 'The line crosses itself here. It becomes a bridge.' : 'The line crosses itself here. This crossing will be untangled.'; else if (this.live && (this.home || now - (this.said || 0) > 2600)) this.note = '';
+    this.home = home; this.tell();
+  }
+  span() { let L = 0; for (let i = 1; i < this.raw.length; i++) L += Math.hypot(this.raw[i][0] - this.raw[i - 1][0], this.raw[i][1] - this.raw[i - 1][1]); return L; }
+  canClose() { const L = this.span(); if (L * this.k < 200 || this.raw.length < 8) return false; const a = this.raw[0], z = this.live && this.tip || this.raw[this.raw.length - 1]; return Math.hypot(a[0] - z[0], a[1] - z[1]) < Math.min(60, Math.max(30, L * .07)); }
+  save() { this.past.push({ raw: this.raw.slice(), res: this.res, pts: this.pts, flip: this.flip, start: this.start, open: this.open, view: this.view }); if (this.past.length > 30) this.past.shift(); }
+  undo() { const p = this.past.pop(); if (p) { this.blank(); Object.assign(this, p, { raw: p.raw.slice() }); if (this.open) { this.read(true); this.note = 'Keep going from the ring, or close the loop.'; } else if (this.res) this.note = this.res.ok ? explain(this.res.notes) : this.res.msg; this.tell(); } }
   clear() { if (!this.raw.length && !this.pts) return; this.save(); this.blank(); this.note = 'Cleared. Undo brings it back.'; this.tell(); }
   load(w) { this.blank(); this.pts = w.pts; this.flip = w.flip; this.start = w.start || 0; this.raw = []; this.check(); }
   size() { const d = Math.min(2, devicePixelRatio || 1), r = this.cv.getBoundingClientRect(); this.cv.width = r.width * d; this.cv.height = r.height * d; this.g = this.cv.getContext('2d'); this.g.setTransform(d, 0, 0, d, 0, 0); this.w = r.width; this.h = r.height; this.paint(); }
   queue() { if (this.q) return; this.q = true; requestAnimationFrame(() => { this.q = false; this.paint(); }); }
   tell() { this.paint(); this.onChange(this); }
+  // Pen lifted. Near the start (or past it) the loop closes by itself; otherwise the line waits, with a ring to pick it up from.
   finish(force) {
-    const a = this.raw[0], z = this.raw[this.raw.length - 1]; if (this.raw.length < 10) { const p = this.past.pop(); if (p) Object.assign(this, p); return this.tell(); }
-    let L = 0; for (let i = 1; i < this.raw.length; i++) L += Math.hypot(this.raw[i][0] - this.raw[i - 1][0], this.raw[i][1] - this.raw[i - 1][1]); const reach = Math.max(46, L * .07);
-    let b = -1, m = reach; for (let i = Math.floor(this.raw.length * .7); i < this.raw.length; i++) { const d = Math.hypot(this.raw[i][0] - a[0], this.raw[i][1] - a[1]); if (d < m) { m = d; b = i; } }
-    if (b < 0 && !force) { this.open = true; this.note = 'Keep going from the ring, or close the loop.'; return this.tell(); }
-    let r = b > 0 ? this.raw.slice(0, b + 1) : this.raw; const k = 1000 / Math.max(this.w, this.h); let p = r.map(q => [q[0] * k, q[1] * k]), tol = 1.1, s = simplify(p, tol); while (s.length > 360) s = simplify(p, tol *= 1.5);
-    this.pts = s.map(q => [Math.round(q[0]), Math.round(q[1])]); this.flip = false; this.start = 0; this.open = false; this.check();
+    const a = this.raw[0], L = this.raw.length > 1 ? this.span() : 0; if (this.raw.length < 8 || L * this.k < 160) { const p = this.past.pop(); this.blank(); if (p) Object.assign(this, p); this.note = 'Draw a bigger loop.'; return this.tell(); }
+    let cut = -1; if (!force) { let m = Math.min(46, Math.max(24, L * .05)); for (let i = Math.floor(this.raw.length * .7); i < this.raw.length; i++) { const d = Math.hypot(this.raw[i][0] - a[0], this.raw[i][1] - a[1]); if (d < m) { m = d; cut = i; } } if (cut < 0 && !this.canClose()) { this.open = true; this.note = 'Keep going from the ring, or close the loop.'; return this.tell(); } }
+    const from = cut > 0 ? this.raw.slice(0, cut + 1) : this.raw, whole = this.keys ? from : closeLine(from), extra = whole.slice(from.length); this.open = false; this.raw = from; this.marks = this.info?.corners.length ? this.marks : []; this.note = '';
+    const build = () => {
+      this.raw = whole; const k = this.k, p = whole.map(q => [q[0] * k, q[1] * k]); let tol = 1.1, s = simplify(p, tol); while (s.length > 360) s = simplify(p, tol *= 1.5);
+      this.pts = s.map(q => [Math.round(q[0]), Math.round(q[1])]); this.flip = false; this.start = 0; this.check(); if (this.res.ok) { beep(660, .18, .16, 'triangle'); this.morph(whole); }
+    };
+    if (!extra.length || calm()) return build();
+    this.play(180, u => { this.raw = from.concat(extra.slice(0, Math.ceil(u * extra.length))); }, build); this.onChange(this);
   }
-  check() { this.res = buildTrack(this.pts, this.flip, this.start); this.note = this.res.ok ? (this.res.track.bridges ? `The track crosses itself, so it gets ${this.res.track.bridges > 1 ? this.res.track.bridges + ' bridges' : 'a bridge'}.` : '') : this.res.msg; this.tell(); }
+  play(ms, step, done) { const t0 = performance.now(), me = this.anim = {}; const f = () => { if (this.anim !== me) return; const u = Math.min(1, (performance.now() - t0) / ms); step(u); if (u >= 1) { this.anim = null; done?.(); this.paint(); } else { this.paint(); requestAnimationFrame(f); } }; f(); }
+  // Slides the drawn line onto the road that was built from it, so every repair can be seen.
+  morph(drawn) {
+    if (calm()) return; const N = 240, t = this.res.track, B = even(Array.from({ length: t.n }, (_, i) => this.pt(i)), N), A0 = even(drawn, N); let best = 1e18, A = A0;
+    for (const src of [A0, A0.slice().reverse()]) for (let o = 0; o < N; o += 4) { let d = 0; for (let i = 0; i < N; i += 6) { const p = src[(i + o) % N], q = B[i]; d += (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; } if (d < best) { best = d; A = src.map((_, i) => src[(i + o) % N]); } }
+    this.play(420, u => { const e = u * u * (3 - 2 * u); this.mix = A.map((p, i) => [p[0] + (B[i][0] - p[0]) * e, p[1] + (B[i][1] - p[1]) * e]); }, () => { this.mix = null; });
+  }
+  check() { this.anim = this.mix = null; this.res = buildTrack(this.pts, this.flip, this.start); this.note = this.res.ok ? explain(this.res.notes) : this.res.msg; this.marks = []; this.rings = []; this.view = null; this.tell(); this.frame(); }
+  // On a small screen the buttons can cover the finished circuit, so it is fitted into the space that is left.
+  frame() {
+    this.view = null; if (!this.res?.ok || !this.room) return; const [top, end] = this.room(), m = 34, t = this.res.track; let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < t.n; i += 2) { const p = this.pt(i); a = Math.min(a, p[0]); c = Math.max(c, p[0]); b = Math.min(b, p[1]); d = Math.max(d, p[1]); }
+    if (a > m * .6 && c < this.w - m * .6 && b > top + 14 && d < end - 14) return this.paint(); const H = Math.max(80, end - top - m * 2), k = Math.min(1, (this.w - m * 2) / (c - a), H / (d - b)), x = Math.max(m - a * k, Math.min(this.w - m - c * k, (a + c) / 2 * (1 - k))); this.view = [k, x, Math.max(top + m - b * k, Math.min(end - m - d * k, (b + d) / 2 * (1 - k)))]; this.paint();
+  }
   // canvas position of track sample i
-  pt(i) { const t = this.res.track, k = 1000 / Math.max(this.w, this.h), q = this.res.map(t.x[i], t.z[i]); return [q[0] / k, q[1] / k]; }
+  pt(i) { const t = this.res.track, k = 1000 / Math.max(this.w, this.h), q = this.res.map(t.x[i], t.z[i]); const v = this.view || [1, 0, 0]; return [q[0] / k * v[0] + v[1], q[1] / k * v[0] + v[2]]; }
   paint() {
     const g = this.g; if (!g) return; g.clearRect(0, 0, this.w, this.h); g.lineJoin = g.lineCap = 'round'; const r = this.res, u = Math.max(.72, Math.min(1.1, this.h / 620));
-    if (r?.ok) { plan(g, r.track, i => this.pt(i), { u, w: 5.5 * u }); const p = this.pt(0); g.strokeStyle = 'rgba(255,210,31,.55)'; g.lineWidth = 2; g.setLineDash([5, 5]); g.beginPath(); g.arc(p[0], p[1], 26, 0, 7); g.stroke(); g.setLineDash([]); }
+    const k = this.k; if (this.mix) { g.strokeStyle = ink(g, '#ffffff'); g.lineWidth = 5.5 * u; line(g, this.mix, true); g.stroke(); }
+    else if (r?.ok) { plan(g, r.track, i => this.pt(i), { u, w: 5.5 * u }); const p = this.pt(0); g.strokeStyle = 'rgba(255,210,31,.55)'; g.lineWidth = 2; g.setLineDash([5, 5]); g.beginPath(); g.arc(p[0], p[1], 26, 0, 7); g.stroke(); g.setLineDash([]); }
     else if (this.raw.length) {
-      g.strokeStyle = ink(g, '#ffffff'); g.lineWidth = 6; line(g, this.raw, !!r); g.stroke(); const a = this.raw[0], z = this.raw[this.raw.length - 1];
-      if (this.live || this.open) { g.strokeStyle = '#ffd21f'; g.lineWidth = 3; for (const p of this.open ? [a, z] : [a]) { g.beginPath(); g.arc(p[0], p[1], 15, 0, 7); g.stroke(); } }
-      if (r?.at) { const k = 1000 / Math.max(this.w, this.h); g.strokeStyle = '#ff5a6b'; g.lineWidth = 5; g.beginPath(); g.arc(r.at.x / k, r.at.y / k, 28, 0, 7); g.stroke(); }
+      g.strokeStyle = ink(g, '#ffffff'); g.lineWidth = 6; line(g, this.live && this.tip ? [...this.raw, this.tip] : this.raw, !!r); g.stroke(); const a = this.raw[0], z = this.raw[this.raw.length - 1], now = performance.now(), pop = t => { const q = Math.min(1, (now - t) / 160); if (q < 1) this.queue(); return calm() ? 1 : q * (2 - q); };
+      for (const c of this.rings) { const x = c.x / k, y = c.y / k; g.strokeStyle = c.bridge ? '#ffd21f' : '#ffffff'; g.lineWidth = 2.5; g.setLineDash(c.bridge ? [] : [5, 5]); g.beginPath(); g.arc(x, y, 20 * u * (1.6 - .6 * pop(c.t)), 0, 7); g.stroke(); g.setLineDash([]); }
+      g.textAlign = 'center'; g.textBaseline = 'middle'; this.marks.forEach((c, i) => { const q = pop(c.t), x = c.x / k + c.ox * 24 * u, y = c.y / k + c.oy * 24 * u; g.beginPath(); g.arc(x, y, 12 * u * q, 0, 7); g.fillStyle = '#ffffff'; g.fill(); g.font = `700 ${16 * u * q}px "Barlow Condensed",sans-serif`; g.fillStyle = '#0c2a6b'; g.fillText(i + 1, x, y + u); });
+      if (this.live || this.open) { g.strokeStyle = '#ffd21f'; g.lineWidth = 3; for (const p of this.open ? [a, z] : [a]) { g.beginPath(); g.arc(p[0], p[1], this.home ? 24 : 15, 0, 7); if (this.home) { g.fillStyle = 'rgba(255,210,31,.3)'; g.fill(); } g.stroke(); } }
     }
     if (this.keys) for (const p of this.keys) { g.fillStyle = '#ffd21f'; g.beginPath(); g.arc(p[0], p[1], 5, 0, 7); g.fill(); }
     if (this.cur && document.activeElement === this.cv) { const [x, y] = this.cur; g.strokeStyle = '#ffd21f'; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 16, y); g.lineTo(x + 16, y); g.moveTo(x, y - 16); g.lineTo(x, y + 16); g.stroke(); }
   }
 }
-function smoothKeys(p) { if (p.length < 3) return p; const o = [], n = p.length; for (let i = 0; i < n; i++) for (let t = 0; t < 1; t += .1) { const [a, b, c, d] = [-1, 0, 1, 2].map(k => p[(i + k + n) % n]); o.push([0, 1].map(k => .5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3))); } return o; }
-
-/* ---------- opening screen: a plan with cars lapping it ---------- */
-export class Demo {
-  constructor(cv, w) { this.cv = cv; this.t = trackOf(w); this.on = false; this.cars = [0, 2, 3, 4, 1].map((c, i) => ({ c: COLORS[c], s: this.t.n - 5 - i * 9 })); addEventListener('resize', () => this.on && this.size()); }
-  run(on) { if (on === this.on) return; this.on = on; if (!on) return; this.still = matchMedia('(prefers-reduced-motion:reduce)').matches; this.T = this.still ? 9 : 0; this.size(); this.last = performance.now(); const f = ts => { if (!this.on) return; if (!document.hidden) this.draw(ts); if (!this.still) requestAnimationFrame(f); }; requestAnimationFrame(f); document.fonts?.ready.then(() => { this.bg = null; }); }
-  size() { const r = this.cv.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); this.d = d; this.W = r.width; this.H = r.height; this.cv.width = r.width * d; this.cv.height = r.height * d; this.u = Math.max(.6, Math.min(1.15, Math.min(r.width / 760, r.height / 520))); this.f = fit(this.t, r.width, r.height, 48 * this.u); this.bg = null; }
-  p(k) { const t = this.t, i = Math.floor(k) % t.n, j = (i + 1) % t.n, q = k - Math.floor(k); return [(t.x[i] + (t.x[j] - t.x[i]) * q) * this.f.k + this.f.x, (t.z[i] + (t.z[j] - t.z[i]) * q) * this.f.k + this.f.y]; }
-  draw(ts) {
-    const dt = Math.min(.05, (ts - this.last) / 1000), g = this.cv.getContext('2d'), t = this.t, k = Math.min(1, this.T / 1.6); this.last = ts; this.T += dt; g.setTransform(this.d, 0, 0, this.d, 0, 0); g.clearRect(0, 0, this.W, this.H);
-    if (k < 1) { const e = k * k * (3 - 2 * k), P = []; for (let i = 0; i < e * t.n; i += 2) P.push(this.p(i)); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = ink(g, '#ffffff'); g.lineWidth = 5.5 * this.u; if (P.length > 1) { line(g, P); g.stroke(); } return; }
-    if (!this.bg) { this.bg = document.createElement('canvas'); this.bg.width = this.cv.width; this.bg.height = this.cv.height; const b = this.bg.getContext('2d'); b.scale(this.d, this.d); plan(b, t, i => this.p(i), { u: this.u, w: 5.5 * this.u }); } g.drawImage(this.bg, 0, 0, this.W, this.H);
-    for (const c of this.cars) { if (!this.still) c.s = (c.s + t.v[Math.floor(c.s) % t.n] * .8 * dt / t.ds) % t.n; const a = this.p(c.s), b = this.p(c.s + 1.5), r = Math.atan2(b[1] - a[1], b[0] - a[0]), z = this.u * .5; g.save(); g.translate(a[0], a[1]); g.rotate(r); g.scale(z, z); chip(g, c.c); g.restore(); }
-  }
+const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+function even(p, N) { const n = p.length, c = [0]; for (let i = 0; i < n; i++) { const a = p[i], b = p[(i + 1) % n]; c.push(c[i] + Math.hypot(b[0] - a[0], b[1] - a[1])); } const o = []; let i = 0; for (let k = 0; k < N; k++) { const d = c[n] * k / N; while (c[i + 1] < d) i++; const t = (d - c[i]) / (c[i + 1] - c[i] || 1), a = p[i], b = p[(i + 1) % n]; o.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } return o; }
+// One or two sentences on what was changed between the drawing and the road.
+function explain(n) {
+  const o = [], u = n.untangled.length, e = n.eased; if (n.bridges) o.push(`The line crosses itself, so there ${n.bridges > 1 ? `are ${n.bridges} bridges` : 'is a bridge'}.`);
+  if (u) o.push(`${u > 1 ? `${u} crossings` : 'One crossing'} had no room for a bridge and ${u > 1 ? 'were' : 'was'} untangled.`);
+  if (e.length) o.push(e.length === 1 ? `Corner ${e[0]} was too tight for a car, so it is wider.` : 'The tightest corners were too tight for a car, so they are wider.');
+  if (n.scaled) o.push(n.scaled > 0 ? 'The loop was short, so it is scaled up.' : 'The loop was long for one lap, so it is scaled down.'); return o.slice(0, 2).join(' ');
 }
-function chip(g, c) { const b = (x, y, w, h, f) => { g.fillStyle = f; g.fillRect(x - 43, y - 20, w, h); }; for (const [x, y, w, h] of [[8, 1, 17, 9], [8, 30, 17, 9], [59, 2.5, 14, 7.5], [59, 30, 14, 7.5], [0, 8, 8, 24], [15, 9, 3, 22], [65, 9, 2.4, 22]]) b(x, y, w, h, '#071a45'); g.fillStyle = c; g.beginPath(); for (const [x, y] of [[5, 16.5], [17, 16.5], [26, 10], [43, 10], [51, 15.5], [76, 18], [76, 22], [51, 24.5], [43, 30], [26, 30], [17, 23.5], [5, 23.5]]) g.lineTo(x - 43, y - 20); g.fill(); b(74, 7, 7, 26, c); b(2, 8.5, 3, 23, '#fff'); g.fillStyle = '#071a45'; g.beginPath(); g.ellipse(-1, 0, 7.5, 4.2, 0, 0, 7); g.fill(); }
+function smoothKeys(p) { if (p.length < 3) return p; const o = [], n = p.length; for (let i = 0; i < n; i++) for (let t = 0; t < 1; t += .1) { const [a, b, c, d] = [-1, 0, 1, 2].map(k => p[(i + k + n) % n]); o.push([0, 1].map(k => .5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3))); } return o; }
 
 /* ---------- sharing ---------- */
 const b64 = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), un = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));

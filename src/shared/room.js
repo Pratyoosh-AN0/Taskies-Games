@@ -5,17 +5,21 @@ import { MAX_PLAYERS, COLORS, LAPS, GRIDS, PACES, TIMES, STEP, SEND_HZ, F_AUTO, 
 import { buildTrack, packTrack } from './track.js';
 import { newCar, placeOnGrid, stepCar, locate, advance, bump, towFrom, botInput, recover } from './sim.js';
 import { PRESETS } from './presets.js';
+import { clock } from './clock.js';
 
-export const now = () => Math.round(performance.now());
+export const now = () => Math.round(clock.now());
 export const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 const info = t => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges, straight: t.straight });
 const READY = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts: p.pts, flip: false, start: 0, env: p.env, desc: p.desc, ...info(buildTrack(p.pts).track) }));
 
 // meta: {code, name, group, main}. onKick(token) and onChange() call back into the hub.
-export function createRoom(meta, { urls, onKick, onChange }) {
+// Solo extras: `extra` circuits of your own, `recs` saved lap records, `rules`, a fixed bot
+// `roster` for the tour, and `watch` for a race with bots only.
+export function createRoom(meta, { urls, onKick, onChange, extra = [], recs = {}, rules = {}, roster = null, watch = false }) {
 const players = new Map();   // id -> {id, token, name, color, ws, wins, vote, loaded}
-const wall = READY.map(w => ({ ...w }));
-const set = { laps: 3, grid: 6, pace: 'quick', time: 'day' };
+const wall = []; for (const w of extra) { const b = buildTrack(w.pts, w.flip, w.start || 0); if (b.ok) wall.push({ by: '', color: 7, start: 0, ...w, ...info(b.track) }); }
+for (const w of READY) wall.push({ ...w }); for (const w of wall) if (recs[w.id]) w.rec = recs[w.id];
+const set = { laps: 3, grid: 6, pace: 'quick', time: 'day', ...rules };
 let nextId = 1, nextTrack = 1, leader = 0, race = null, phase = 'lobby';
 
 const send = (p, o) => { if (p.ws?.open) p.ws.send(JSON.stringify(o)); };
@@ -93,6 +97,7 @@ function handle(p, m) {
       if (Object.hasOwn(PACES, m.pace)) set.pace = m.pace; if (TIMES.includes(m.time)) set.time = m.time;
       return lobby();
     case 'start': if (boss && phase !== 'race') startRace(m.again ? race?.wallId : null); return;
+    case 'restart': if (boss && race && online().length === 1) startRace(race.wallId); return;
     case 'lobby': if (boss && race) { race = null; phase = 'lobby'; for (const q of [...players.values()]) if (!q.ws) drop(q); all({ t: 'tolobby' }); lobby(); } return;
     case 'loaded': p.loaded = true; return maybeGo();
     case 'ghost': {   // the lap that set the record, for everyone to chase
@@ -118,11 +123,11 @@ function pickTrack(force) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 function startRace(force) {
-  const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start).track, humans = online(), cars = [];
+  const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start).track, humans = watch ? [] : online(), cars = [];
   for (const p of [...players.values()]) if (!p.ws) drop(p);
   // Last race's winner starts at the back; bots fill the front rows.
   const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - .5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
-  const used = new Set(humans.map(p => p.color)), spare = COLORS.map((_, i) => i).filter(i => !used.has(i)), names = [...BOTS].sort(() => Math.random() - .5);
+  const used = new Set(humans.map(p => p.color)), spare = COLORS.map((_, i) => i).filter(i => !used.has(i)), names = roster ? roster.map(n => BOTS.find(b => b.name === n)).filter(Boolean) : [...BOTS].sort(() => Math.random() - .5);
   for (let k = 0; k < nBots; k++) { const c = newCar(200 + k); const b = names[k]; c.how = b.how; c.bot = { ...b, base: PACES[set.pace] * (1 - k * .007), pace: .8, lane: b.guard ? 1.1 : (k % 5 - 2) * .5, react: b.jump ? 0 : 120 + Math.random() * 380 }; c.name = b.name; c.color = spare[k]; cars.push(c); }
   for (const p of order) { const c = newCar(p.id); c.name = p.name; c.color = p.color; c.bot = { base: .9, pace: .9, lane: 0, react: 0 }; c.human = true; cars.push(c); }
   cars.forEach((c, k) => { placeOnGrid(track, c, k); c.slot = k; c.auto = !c.human; c.stamp = c.at = 0; c.best = 0; c.last = 0; c.lap = 0; c.done = 0; c.stuck = 0; c.sb = c.sAt = 0; c.pbs = [0, 0, 0]; c.laps = []; c.hist = []; c.top = 0; c.cut = false; });
@@ -135,7 +140,7 @@ function maybeGo() {
   if (!race || race.goAt || phase !== 'race') return;
   const w = online().filter(p => race.cars.some(c => c.id === p.id) && !p.loaded);
   if (w.length && now() - race.made < 15000) return;
-  race.goAt = now() + 8200; for (const c of race.cars) c.at = race.goAt; all({ t: 'go', at: race.goAt });
+  race.goAt = now() + (watch ? 400 : 8200); for (const c of race.cars) c.at = race.goAt; all({ t: 'go', at: race.goAt });
 }
 function carState(p, b) {
   if (!race || phase !== 'race' || b.byteLength < 31) return; const v0 = new DataView(b.buffer, b.byteOffset, b.byteLength); if (v0.getUint8(0) !== 1) return;
@@ -178,16 +183,16 @@ function finish() {
   all(race.results); lobby();
 }
 
-let simT = performance.now(), sendT = 0, slowT = 0;
+let simT = clock.now(), sendT = 0, slowT = 0;
 const bytes = new Uint8Array(6 + MAX_PLAYERS * 27), buf = new DataView(bytes.buffer);
 function tick() {
-  const t = performance.now(); if (t - simT > 250) simT = t - 250;
+  const t = clock.now(); if (t - simT > 250) simT = t - 250;
   while (t - simT >= STEP * 1000) { simT += STEP * 1000; if (race && phase !== 'lobby' && race.goAt && simT >= race.goAt) simulate(simT); }
   if (race && phase !== 'lobby' && t - sendT >= 1000 / SEND_HZ - 2) { sendT = t; snapshot(); }
   if (race && phase === 'race' && t - slowT > 250) {
     slowT = t; maybeGo(); const o = standings(), L = race.track.len, ord = o.map(c => [c.id, c.lap, Math.round(c.prog), c.done]); all({ t: 'ord', o: ord });
-    const hum = race.cars.filter(c => c.human);
-    if (race.goAt && (hum.every(c => c.done || !players.get(c.id)?.ws) || (race.endAt && now() > race.endAt))) { if (!race.fin) race.fin = now() + 2500; else if (now() > race.fin) finish(); }
+    const hum = race.cars.filter(c => c.human), cars0 = () => race.cars;
+    if (race.goAt && ((hum.length ? hum : cars0()).every(c => c.done || (c.human && !players.get(c.id)?.ws)) || (race.endAt && now() > race.endAt))) { if (!race.fin) race.fin = now() + 2500; else if (now() > race.fin) finish(); }
   }
 }
 function simulate(at) {

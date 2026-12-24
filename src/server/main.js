@@ -73,5 +73,5 @@ function openBrowser() {
   const u = `http://localhost:${port}`, [cmd, args] = process.platform === 'win32' ? [path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [u]] : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]];
   try { const c = spawn(cmd, args, { stdio: 'ignore', detached: true }); c.on('error', () => {}); c.unref(); } catch {}
 }
-server.on('listening', () => { startHub({ urls: PUBLIC ? () => [] : urls, main: !PUBLIC }); if (PUBLIC) return console.log(`Chalk GP is running in website mode on port ${port}.`); banner(); if (!process.env.NO_OPEN) openBrowser(); });
+server.on('listening', () => { startHub({ urls: PUBLIC ? () => [] : urls, main: process.env.MAIN_ROOM === '1' }); if (PUBLIC) return console.log(`Chalk GP is running in website mode on port ${port}.`); banner(); if (!process.env.NO_OPEN) openBrowser(); });
 server.listen(port, '0.0.0.0');
