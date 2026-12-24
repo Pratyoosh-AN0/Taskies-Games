@@ -187,7 +187,8 @@ function passLine(c, prev, t0, t1) {
   all({ t: 'lap', id: c.id, lap: c.lap, ms: Math.round(lap), total: Math.round(at) });
   if (c.lap >= race.laps && !c.done) {
     c.done = Math.round(at); c.auto = true; c.bot.pace = .72;
-    if (c.human && !race.endAt) { race.endAt = now() + 45000; all({ t: 'closing', at: race.endAt }); }
+    // Nobody can hold up the room: the flag drops 45 s after the first human, 70 s after the first bot.
+    const end = now() + (c.human ? 45000 : 70000); if (!race.endAt || (c.human && !race.humanIn && end < race.endAt)) { race.endAt = end; all({ t: 'closing', at: end }); } if (c.human) race.humanIn = true;
   }
 }
 function standings() {

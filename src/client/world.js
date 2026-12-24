@@ -4,9 +4,9 @@ import * as THREE from 'three';
 import { HALF, COLORS } from '../shared/const.js';
 
 const PAL = {
-  day:    { top: '#3f95e0', low: '#cdeaf4', grass: '#86c763', grass2: '#74b757', road: '#55585f', sun: '#fff3d8', sunI: 2.5, hemi: '#cfe8ff', gnd: '#8fb26a', hemiI: 1.5, dir: [-.55, .75, .35], hill: ['#8fbdb0', '#a9d0d3'], fog: [260, 1700], cloud: '#ffffff', lit: 0 },
+  day:    { top: '#3f95e0', low: '#cdeaf4', grass: '#86c763', grass2: '#74b757', road: '#55585f', sun: '#fff3d8', sunI: 2.5, hemi: '#cfe8ff', gnd: '#a9b89a', hemiI: 1.5, dir: [-.55, .75, .35], hill: ['#8fbdb0', '#a9d0d3'], fog: [260, 1700], cloud: '#ffffff', lit: 0 },
   sunset: { top: '#5a6bbd', low: '#ffc596', grass: '#b0ab58', grass2: '#9c9a4e', road: '#575057', sun: '#ffb066', sunI: 3, hemi: '#e2c5dd', gnd: '#a5834f', hemiI: 1.25, dir: [-.8, .32, .5], hill: ['#a8808f', '#d3a093'], fog: [220, 1500], cloud: '#ffd9c2', lit: .5 },
-  dusk:   { top: '#1b2452', low: '#8d78b8', grass: '#4a7d78', grass2: '#40706f', road: '#444860', sun: '#a9b8ff', sunI: 1.3, hemi: '#8f9be0', gnd: '#3d5568', hemiI: 1.7, dir: [.5, .6, -.5], hill: ['#454a7d', '#6a629c'], fog: [180, 1300], cloud: '#a294cf', lit: 1 },
+  dusk:   { top: '#1b2452', low: '#8d78b8', grass: '#4a7d78', grass2: '#40706f', road: '#4d4f5e', sun: '#a9b8ff', sunI: 1.3, hemi: '#9aa3d6', gnd: '#3d5568', hemiI: 1.7, dir: [.5, .6, -.5], hill: ['#454a7d', '#6a629c'], fog: [180, 1300], cloud: '#a294cf', lit: 1 },
 };
 const lin = s => { const c = new THREE.Color(s); return [c.r, c.g, c.b]; };
 export function rngFrom(seed) { let s = (seed | 0) % 2147483646 + 1; return () => (s = s * 16807 % 2147483647) / 2147483647; }
@@ -43,7 +43,7 @@ export function buildWorld(t, race, tier) {
   const chalk = tex(canvas(64, 256, (g, w, h) => { const d = g.createImageData(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const e = Math.min(x, w - 1 - x) / w, a = Math.min(1, e * 7) * (Math.random() < .2 ? .12 : .6 + Math.random() * .4), k = (y * w + x) * 4; d.data[k] = d.data[k + 1] = d.data[k + 2] = 255; d.data[k + 3] = a * 235; } g.putImageData(d, 0, 0); }));
 
   /* road, runoff, kerbs, walls */
-  const road = new Geo(), grass = new Geo(), solid = new Geo(), white = lin('#f3f1ea'), dark = lin('#8d8f97'), conc = lin('#c9c7c0'), kerbA = lin('#f3f1ea'), kerbB = lin(COLORS[race.color] || '#ff6b5e'), g1 = lin(pal.grass), one = lin(pal.road), under = lin('#6f7079');
+  const road = new Geo(), grass = new Geo(), solid = new Geo(), white = lin('#f3f1ea'), dark = lin('#8d8f97'), conc = lin('#c9c7c0'), kerbA = lin('#f3f1ea'), kerbB = lin(race.color === 7 ? '#ff6b5e' : COLORS[race.color] || '#ff6b5e'), g1 = lin(pal.grass), one = lin(pal.road), under = lin('#6f7079');
   const open = new Uint8Array(n); for (let i = 0; i < n; i++) if (t.h[i] > 4) for (let j = 0; j < n; j++) if (t.h[i] - t.h[j] > 4 && (t.x[i] - t.x[j]) ** 2 + (t.z[i] - t.z[j]) ** 2 < 260) { open[i] = 1; break; }
   const up = [0, 1, 0], E = HALF - .32;
   for (let i = 0; i < n; i++) {

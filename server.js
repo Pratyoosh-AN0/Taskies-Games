@@ -6475,10 +6475,12 @@ function passLine(c, prev, t0, t1) {
     c.done = Math.round(at);
     c.auto = true;
     c.bot.pace = 0.72;
-    if (c.human && !race.endAt) {
-      race.endAt = now() + 45e3;
-      all({ t: "closing", at: race.endAt });
+    const end = now() + (c.human ? 45e3 : 7e4);
+    if (!race.endAt || c.human && !race.humanIn && end < race.endAt) {
+      race.endAt = end;
+      all({ t: "closing", at: end });
     }
+    if (c.human) race.humanIn = true;
   }
 }
 function standings() {
