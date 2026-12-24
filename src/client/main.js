@@ -25,6 +25,9 @@ let toastT; const toast = m => { $('toast').textContent = m; $('toast').classLis
 document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
 document.addEventListener('dblclick', e => e.preventDefault());
 
+// Inside the Android app this phone is the host: run the room in a worker, next to the game.
+if (location.hostname === '127.0.0.1' && /[?&]host/.test(location.search)) window.__host = new Worker('host.js');
+
 let me = 0, joined = false, room = null, tracks = new Map(), G = null;
 const net = new Net(onMsg);
 snd.setMuted(!opt.snd);
@@ -71,6 +74,7 @@ function renderLobby() {
   }
   const local = /^(localhost|127\.|\[)/.test(location.hostname), url = local ? r.urls[0] : location.origin; $('url').textContent = url.replace('http://', '');
   if (qrFor !== url) { qrFor = url; const q = qrcode(0, 'L'); q.addData(url); q.make(); const n = q.getModuleCount(), c = $('qr'); c.width = c.height = n + 4; const g = c.getContext('2d'); g.fillStyle = '#f4f1e8'; g.fillRect(0, 0, n + 4, n + 4); g.fillStyle = '#17181c'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect(x + 2, y + 2, 1, 1); }
+  const alts = r.urls.filter(u => u !== url); $('others').hidden = !alts.length; $('alts').textContent = alts.map(u => u.replace('http://', '')).join('   ');
   const w = $('wall');
   for (const [id, el] of cards) if (!r.wall.includes(id)) { el.remove(); cards.delete(id); }
   r.wall.forEach((id, k) => {
@@ -86,6 +90,8 @@ function renderLobby() {
   if (sketch) sketch.color = COLORS[my()?.color ?? 7];
 }
 $('start').onclick = () => { snd.unlock(); net.send({ t: 'start' }); }; $('rematch').onclick = () => net.send({ t: 'start', again: true }); $('tolobby').onclick = () => net.send({ t: 'lobby' });
+
+$('helpbtn').onclick = () => $('help').showModal(); $('helpclose').onclick = () => $('help').close();
 
 /* ---------- drawing ---------- */
 const NAMES = ['Wobbly', 'Lucky', 'Sunday', 'Soggy', 'Turbo', 'Dizzy', 'Sneaky', 'Mango', 'Monsoon', 'Tiny'], NAMES2 = ['Loop', 'Ring', 'Bend', 'Dash', 'Noodle', 'Circuit', 'Squiggle', 'Mile'];

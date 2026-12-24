@@ -71,3 +71,5 @@ dialog{margin:auto;border:0;border-radius:12px;background:var(--tar2);color:var(
 #colors{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 6px}#colors button{width:44px;height:44px;padding:0;border-radius:50%;background:var(--c);border:4px solid var(--tar2)}#colors button[aria-checked=true]{outline:3px solid var(--chalk)}#colors button:disabled{opacity:.18}
 #toast{position:fixed;left:50%;top:max(14px,var(--st));transform:translate(-50%,-90px);background:var(--chalk);color:var(--ink);padding:.6rem 1rem .45rem;border-radius:6px;font-weight:900;transition:transform .25s;z-index:9;text-align:center}#toast.on{transform:translate(-50%,0)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#helpbtn{display:block;min-height:34px;padding:.3rem .6rem .15rem;font-size:.85rem;margin-top:6px;color:var(--dim)}#help{width:min(520px,94vw)}#help ol{display:grid;gap:10px;margin:14px 0 18px;padding-left:1.2em;list-style:decimal}#alts{display:block;color:var(--road);-webkit-user-select:text;user-select:text}
+@media(max-height:480px){#helpbtn{min-height:30px;margin-top:2px}}

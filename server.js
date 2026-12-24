@@ -4391,12 +4391,12 @@ var require_qrcode = __commonJS({
       };
       qrcode3.stringToBytesFuncs = {
         "default": function(s) {
-          var bytes = [];
+          var bytes2 = [];
           for (var i = 0; i < s.length; i += 1) {
             var c = s.charCodeAt(i);
-            bytes.push(c & 255);
+            bytes2.push(c & 255);
           }
-          return bytes;
+          return bytes2;
         }
       };
       qrcode3.stringToBytes = qrcode3.stringToBytesFuncs["default"];
@@ -4428,26 +4428,26 @@ var require_qrcode = __commonJS({
         })();
         var unknownChar = "?".charCodeAt(0);
         return function(s) {
-          var bytes = [];
+          var bytes2 = [];
           for (var i = 0; i < s.length; i += 1) {
             var c = s.charCodeAt(i);
             if (c < 128) {
-              bytes.push(c);
+              bytes2.push(c);
             } else {
               var b = unicodeMap[s.charAt(i)];
               if (typeof b == "number") {
                 if ((b & 255) == b) {
-                  bytes.push(b);
+                  bytes2.push(b);
                 } else {
-                  bytes.push(b >>> 8);
-                  bytes.push(b & 255);
+                  bytes2.push(b >>> 8);
+                  bytes2.push(b & 255);
                 }
               } else {
-                bytes.push(unknownChar);
+                bytes2.push(unknownChar);
               }
             }
           }
-          return bytes;
+          return bytes2;
         };
       };
       var QRMode = {
@@ -5489,9 +5489,9 @@ var require_qrcode = __commonJS({
         var b = byteArrayOutputStream();
         gif.write(b);
         var base64 = base64EncodeOutputStream();
-        var bytes = b.toByteArray();
-        for (var i = 0; i < bytes.length; i += 1) {
-          base64.writeByte(bytes[i]);
+        var bytes2 = b.toByteArray();
+        for (var i = 0; i < bytes2.length; i += 1) {
+          base64.writeByte(bytes2[i]);
         }
         base64.flush();
         return "data:image/gif;base64," + base64;
@@ -5551,6 +5551,7 @@ import path from "node:path";
 import os from "node:os";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
 
 // node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -6138,51 +6139,9 @@ var PRESETS = [
   { id: "p4", name: "Big Toe", pts: curve([[100, 480], [420, 500], [640, 400], [800, 480], [940, 400], [900, 260], [760, 210], [840, 90], [700, 20], [520, 90], [470, 240], [340, 280], [240, 160], [100, 190], [40, 340]]) }
 ];
 
-// src/server/main.js
-var ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
-var WANT = +(process.env.PORT || process.argv[2]) || 4455;
+// src/shared/room.js
 var now = () => Math.round(performance.now());
-var MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
-var files = /* @__PURE__ */ new Map();
-for (const f of fs.readdirSync(ROOT)) {
-  const body = fs.readFileSync(path.join(ROOT, f)), ext = path.extname(f);
-  files.set("/" + f, { body, type: MIME[ext] || "application/octet-stream", gz: /\.(js|css|html|svg)$/.test(f) ? zlib.gzipSync(body, { level: 9 }) : null });
-}
-files.set("/", files.get("/index.html"));
-var server = http.createServer((q, r) => {
-  const f = files.get(q.url.split("?")[0]);
-  if (!f) {
-    r.writeHead(404);
-    return r.end("Not found");
-  }
-  const h = { "Content-Type": f.type, "Cache-Control": f.type === "font/woff2" ? "max-age=604800" : "no-cache" };
-  if (f.gz && /gzip/.test(q.headers["accept-encoding"] || "")) {
-    h["Content-Encoding"] = "gzip";
-    r.writeHead(200, h);
-    r.end(f.gz);
-  } else {
-    r.writeHead(200, h);
-    r.end(f.body);
-  }
-});
-function addresses() {
-  const out = [];
-  for (const [name, list] of Object.entries(os.networkInterfaces())) for (const a of list) {
-    if (a.family !== "IPv4" || a.internal || a.address.startsWith("169.254.")) continue;
-    let score = 0;
-    if (/virtual|vmware|vethernet|wsl|docker|hyper-v|tailscale|zerotier|vpn|^br-|^veth|^utun|^tun/i.test(name) || /^192\.168\.56\./.test(a.address)) score -= 10;
-    if (/wi-?fi|wlan|wireless|^en0/i.test(name)) score += 5;
-    if (/hotspot|local area connection\*/i.test(name) || a.address === "192.168.137.1") score += 6;
-    if (/^192\.168\./.test(a.address)) score += 2;
-    out.push({ ip: a.address, score });
-  }
-  return out.sort((a, b) => b.score - a.score).map((a) => a.ip);
-}
-var port = WANT;
-var urls = () => {
-  const a = addresses();
-  return (a.length ? a : ["localhost"]).map((ip) => `http://${ip}:${port}`);
-};
+var urls = () => [];
 var players = /* @__PURE__ */ new Map();
 var wall = PRESETS.map((p) => ({ id: p.id, name: p.name, by: "", color: 7, pts: p.pts, flip: false }));
 for (const w of wall) {
@@ -6199,11 +6158,11 @@ function info(t) {
   return { len: Math.round(t.len), corners: t.corners, bridges: t.bridges };
 }
 var send = (p, o) => {
-  if (p.ws?.readyState === 1) p.ws.send(JSON.stringify(o));
+  if (p.ws?.open) p.ws.send(JSON.stringify(o));
 };
 var all = (o) => {
   const s = JSON.stringify(o);
-  for (const p of players.values()) if (p.ws?.readyState === 1) p.ws.send(s);
+  for (const p of players.values()) if (p.ws?.open) p.ws.send(s);
 };
 var online = () => [...players.values()].filter((p) => p.ws);
 function lobby() {
@@ -6217,24 +6176,18 @@ var freeColor = (want) => {
   if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want;
   return COLORS.findIndex((_, i) => !used.has(i));
 };
+var live = /* @__PURE__ */ new Set();
 function drop(p) {
   players.delete(p.id);
   for (const q of players.values()) if (!wall.some((w) => w.id === q.vote)) q.vote = null;
 }
-var wss = new import_websocket_server.default({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
-server.on("upgrade", (q, s, h) => {
-  if (q.url !== "/ws") return s.destroy();
-  s.setNoDelay(true);
-  wss.handleUpgrade(q, s, h, (ws) => join(ws));
-});
 function join(ws) {
   let me = null;
-  ws.alive = true;
-  ws.on("pong", () => ws.alive = true);
-  ws.on("error", () => {
-  });
-  ws.on("message", (data, bin) => {
-    ws.alive = true;
+  ws.seen = now();
+  live.add(ws);
+  return { message, close };
+  function message(data, bin) {
+    ws.seen = now();
     if (bin) {
       if (me && me.ws === ws) carState(me, data);
       return;
@@ -6291,8 +6244,9 @@ function join(ws) {
     } catch (e) {
       console.error("Ignored a bad message:", e.message);
     }
-  });
-  ws.on("close", () => {
+  }
+  function close() {
+    live.delete(ws);
     if (!me || me.ws !== ws) return;
     me.ws = null;
     const c = race?.cars.find((c2) => c2.id === me.id);
@@ -6310,7 +6264,7 @@ function join(ws) {
     }
     lobby();
     maybeGo();
-  });
+  }
 }
 function handle(p, m) {
   const boss = p.id === leader;
@@ -6441,10 +6395,12 @@ function maybeGo() {
   all({ t: "go", at: race.goAt });
 }
 function carState(p, b) {
-  if (!race || phase !== "race" || b.length < 31 || b[0] !== 1) return;
+  if (!race || phase !== "race" || b.byteLength < 31) return;
+  const v0 = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (v0.getUint8(0) !== 1) return;
   const c = race.cars.find((c2) => c2.id === p.id);
   if (!c || c.auto || c.done) return;
-  const stamp = b.readUInt32LE(1), v = [5, 9, 13, 17, 21, 25].map((o) => b.readFloatLE(o));
+  const stamp = v0.getUint32(1, true), v = [5, 9, 13, 17, 21, 25].map((o) => v0.getFloat32(o, true));
   if (!v.every(Number.isFinite)) return;
   if (!race.goAt || now() < race.goAt - 50) {
     c.at = now();
@@ -6452,8 +6408,8 @@ function carState(p, b) {
   }
   const prev = c.prog, ps = c.stamp || race.goAt;
   [c.x, c.z, c.yaw, c.vx, c.vz, c.r] = v;
-  c.steer = b.readInt8(29) / 100;
-  c.flags = b[30] & 127;
+  c.steer = v0.getInt8(29) / 100;
+  c.flags = v0.getUint8(30) & 127;
   c.stamp = Math.min(stamp, now() + 5);
   c.at = now();
   c.speed = c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw);
@@ -6499,7 +6455,8 @@ function finish2() {
 var simT = performance.now();
 var sendT = 0;
 var slowT = 0;
-var buf = Buffer.alloc(6 + MAX_PLAYERS * 32);
+var bytes = new Uint8Array(6 + MAX_PLAYERS * 27);
+var buf = new DataView(bytes.buffer);
 function tick() {
   const t = performance.now();
   if (t - simT > 250) simT = t - 250;
@@ -6550,41 +6507,98 @@ function simulate(at) {
   }
 }
 function snapshot() {
-  buf[0] = 2;
-  buf.writeUInt32LE(now(), 1);
-  buf[5] = race.cars.length;
+  buf.setUint8(0, 2);
+  buf.setUint32(1, now(), true);
+  buf.setUint8(5, race.cars.length);
   let o = 6;
   for (const c of race.cars) {
-    buf[o] = c.id;
-    buf.writeUInt32LE(c.stamp || 0, o + 1);
-    buf.writeFloatLE(c.x, o + 5);
-    buf.writeFloatLE(c.z, o + 9);
-    buf.writeFloatLE(c.yaw, o + 13);
-    buf.writeInt16LE(Math.round(c.vx * 100), o + 17);
-    buf.writeInt16LE(Math.round(c.vz * 100), o + 19);
-    buf.writeInt16LE(Math.round(Math.max(-9, Math.min(9, c.r)) * 3e3), o + 21);
-    buf.writeInt8(Math.round(c.steer * 100), o + 23);
-    buf[o + 24] = c.flags & 127 | (c.auto ? F_AUTO : 0);
-    buf.writeUInt16LE(c.i, o + 25);
+    buf.setUint8(o, c.id);
+    buf.setUint32(o + 1, c.stamp || 0, true);
+    buf.setFloat32(o + 5, c.x, true);
+    buf.setFloat32(o + 9, c.z, true);
+    buf.setFloat32(o + 13, c.yaw, true);
+    buf.setInt16(o + 17, Math.round(c.vx * 100), true);
+    buf.setInt16(o + 19, Math.round(c.vz * 100), true);
+    buf.setInt16(o + 21, Math.round(Math.max(-9, Math.min(9, c.r)) * 3e3), true);
+    buf.setInt8(o + 23, Math.round(c.steer * 100));
+    buf.setUint8(o + 24, c.flags & 127 | (c.auto ? F_AUTO : 0));
+    buf.setUint16(o + 25, c.i, true);
     o += 27;
   }
-  const out = Buffer.from(buf.subarray(0, o));
-  for (const p of players.values()) if (p.ws?.readyState === 1 && p.ws.bufferedAmount < 2e4) p.ws.send(out);
+  const out = bytes.slice(0, o);
+  for (const p of players.values()) if (p.ws?.open && !(p.ws.queued > 2e4)) p.ws.send(out);
 }
-setInterval(tick, 4);
-setInterval(() => {
-  for (const p of players.values()) {
-    if (!p.ws) continue;
-    if (!p.ws.alive) {
-      p.ws.terminate();
-      continue;
-    }
-    p.ws.alive = false;
-    p.ws.ping();
+function startHost(getUrls) {
+  urls = getUrls;
+  setInterval(tick, 4);
+  setInterval(() => {
+    for (const ws of [...live]) if (now() - ws.seen > 25e3) ws.close();
+  }, 5e3);
+}
+
+// src/server/main.js
+var PACKED = typeof __EMBED__ === "undefined" ? null : __EMBED__;
+var ROOT = PACKED ? "" : path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
+var WANT = +(process.env.PORT || process.argv[2]) || 4455;
+var MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
+var files = /* @__PURE__ */ new Map();
+for (const f of PACKED ? Object.keys(PACKED) : fs.readdirSync(ROOT)) {
+  const body = PACKED ? Buffer.from(PACKED[f], "base64") : fs.readFileSync(path.join(ROOT, f)), ext = path.extname(f);
+  files.set("/" + f, { body, type: MIME[ext] || "application/octet-stream", gz: /\.(js|css|html|svg)$/.test(f) ? zlib.gzipSync(body, { level: 9 }) : null });
+}
+files.set("/", files.get("/index.html"));
+var server = http.createServer((q, r) => {
+  const f = files.get(q.url.split("?")[0]);
+  if (!f) {
+    r.writeHead(404);
+    return r.end("Not found");
   }
-}, 5e3);
+  const h = { "Content-Type": f.type, "Cache-Control": f.type === "font/woff2" ? "max-age=604800" : "no-cache" };
+  if (f.gz && /gzip/.test(q.headers["accept-encoding"] || "")) {
+    h["Content-Encoding"] = "gzip";
+    r.writeHead(200, h);
+    r.end(f.gz);
+  } else {
+    r.writeHead(200, h);
+    r.end(f.body);
+  }
+});
+function addresses() {
+  const out = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) for (const a of list) {
+    if (a.family !== "IPv4" || a.internal || a.address.startsWith("169.254.")) continue;
+    let score = 0;
+    if (/virtual|vmware|vethernet|wsl|docker|hyper-v|tailscale|zerotier|vpn|^br-|^veth|^utun|^tun/i.test(name) || /^192\.168\.56\./.test(a.address)) score -= 10;
+    if (/wi-?fi|wlan|wireless|^en0/i.test(name)) score += 5;
+    if (/hotspot|local area connection\*/i.test(name) || a.address === "192.168.137.1") score += 6;
+    if (/^192\.168\./.test(a.address)) score += 2;
+    out.push({ ip: a.address, score });
+  }
+  return out.sort((a, b) => b.score - a.score).map((a) => a.ip);
+}
+var port = WANT;
+var urls2 = () => {
+  const a = addresses();
+  return (a.length ? a : ["localhost"]).map((ip) => `http://${ip}:${port}`);
+};
+var wss = new import_websocket_server.default({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
+server.on("upgrade", (q, s, h) => {
+  if (q.url !== "/ws") return s.destroy();
+  s.setNoDelay(true);
+  wss.handleUpgrade(q, s, h, (ws) => {
+    const c = join({ send: (d) => ws.send(d), close: () => ws.close(), get open() {
+      return ws.readyState === 1;
+    }, get queued() {
+      return ws.bufferedAmount;
+    } });
+    ws.on("message", (d, bin) => c.message(bin ? d : d.toString(), bin));
+    ws.on("close", c.close);
+    ws.on("error", () => {
+    });
+  });
+});
 function banner() {
-  const u = urls(), q = (0, import_qrcode_generator.default)(0, "L");
+  const u = urls2(), q = (0, import_qrcode_generator.default)(0, "L");
   q.addData(u[0]);
   q.make();
   const n = q.getModuleCount(), dark = (r, c) => r >= 0 && c >= 0 && r < n && c < n && q.isDark(r, c);
@@ -6611,9 +6625,24 @@ ${s}`);
 server.on("error", (e) => {
   if (e.code === "EADDRINUSE" && port < WANT + 10) server.listen(++port, "0.0.0.0");
   else {
-    console.error(e.message);
-    process.exit(1);
+    console.error("\n  Could not start: " + e.message + "\n  Press Enter to close.");
+    process.stdin.resume();
+    process.stdin.once("data", () => process.exit(1));
   }
 });
-server.on("listening", banner);
+function openBrowser() {
+  const u = `http://localhost:${port}`, [cmd, args] = process.platform === "win32" ? [path.join(process.env.SystemRoot || "C:\\Windows", "explorer.exe"), [u]] : process.platform === "darwin" ? ["open", [u]] : ["xdg-open", [u]];
+  try {
+    const c = spawn(cmd, args, { stdio: "ignore", detached: true });
+    c.on("error", () => {
+    });
+    c.unref();
+  } catch {
+  }
+}
+server.on("listening", () => {
+  startHost(urls2);
+  banner();
+  if (!process.env.NO_OPEN) openBrowser();
+});
 server.listen(port, "0.0.0.0");

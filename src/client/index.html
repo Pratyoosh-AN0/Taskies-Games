@@ -25,7 +25,7 @@
 <main id="lobby" class="screen">
   <aside>
     <section id="people"><h2>Racers <span id="count"></span></h2><ul id="players"></ul></section>
-    <section id="invite"><canvas id="qr" aria-label="QR code to join"></canvas><div><h2>Bring a friend</h2><p>Same Wi-Fi, any device. Scan, or open</p><strong id="url"></strong></div></section>
+    <section id="invite"><canvas id="qr" aria-label="QR code to join"></canvas><div><h2>Bring a friend</h2><p>Same Wi-Fi, any device. Scan, or open</p><strong id="url"></strong><button id="helpbtn">Can't join?</button></div></section>
   </aside>
   <section id="wallbox">
     <header><h2>The wall</h2><p id="hint">Tap a track to vote for it.</p><button id="drawbtn">Draw a track</button></header>
@@ -75,6 +75,12 @@
   <p id="keys">Arrows or WASD to drive, C for camera, R to put yourself back on track. Gamepads work too.</p>
   <div class="acts"><button id="endrace" hidden>End race for everyone</button><button id="full">Full screen</button><button id="optclose" class="go">Done</button></div>
 </dialog>
+<dialog id="help"><h2>If someone can't join</h2>
+  <ol><li>Everyone must be on the <b>same Wi-Fi or hotspot</b> as the host. Turn mobile data off on phones that say "no internet".</li>
+  <li>On a Windows host, allow Chalk GP through the <b>firewall</b> when it asks.</li>
+  <li>Office, college and hotel Wi-Fi often stops devices seeing each other. Turn on a <b>phone hotspot</b> and put everyone on that. It needs no internet.</li>
+  <li id="others">Still stuck? Try another address:<span id="alts"></span></li></ol>
+  <div class="acts"><button id="helpclose" class="go">Got it</button></div></dialog>
 <p id="toast" role="status"></p>
 <noscript>Chalk GP needs JavaScript.</noscript>
 <script type="module" src="game.js"></script>
