@@ -6,3 +6,5 @@ dist/
 android/out/
 android/key.jks
 .exe/
+.view.js
+.vercel

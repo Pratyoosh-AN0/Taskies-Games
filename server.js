@@ -5560,10 +5560,12 @@ var HALF = 6.5;
 var STEP = 1 / 60;
 var SEND_HZ = 30;
 var COLORS = ["#ff6b5e", "#5bc0f8", "#ffd84d", "#5fe3a1", "#b79cff", "#ff9f45", "#ff8ac9", "#f4f1e8", "#2fd3c9", "#c5ec4b"];
-var LAPS = [1, 2, 3, 5, 10];
+var LAPS = [1, 3, 5, 10];
 var GRIDS = [0, 4, 6, 8, 10];
 var PACES = { easy: 0.8, quick: 0.9, fierce: 0.985 };
-var TIMES = ["day", "sunset", "dusk"];
+var TIMES = ["day", "sunset", "overcast", "dusk"];
+var ENVS = ["country", "town", "forest", "coast", "hills"];
+var LIMIT = HALF + 1.7;
 var F_BRAKE = 1;
 var F_SLIDE = 2;
 var F_OFF = 4;
@@ -5740,7 +5742,8 @@ function botInput(t, c, bot, others) {
   for (const o of others) {
     if (o === c || Math.abs(o.y - c.y) > 3) continue;
     const dx = o.x - c.x, dz = o.z - c.z, f = dx * c.cx + dz * c.cz, side = o.d - c.d;
-    if (f > 0 && f < 9 + u * 0.25 && Math.abs(side) < 2.7 && o.speed < u + 2) want += (o.d > 0 ? -1 : 1) * 3.2;
+    if (f > 0 && f < 9 + u * 0.25 && Math.abs(side) < 2.7 && o.speed < u + 2) want += (o.d > 0 ? -1 : 1) * (bot.clean ? 3.8 : 3.1);
+    else if (bot.guard && f < 0 && f > -14 && o.speed > u - 1) want += Math.sign(side || 1) * 0.9;
     else if (Math.abs(f) < 5.5 && Math.abs(side) < 3) want -= Math.sign(side || 1) * 1.2;
   }
   bot.off = (bot.off || 0) + (want - (bot.off || 0)) * 0.035;
@@ -5933,7 +5936,7 @@ function solveHeights(P, X, step) {
   for (const c of X) if (Math.abs(best[c.i] - best[c.j]) < 5.4) return null;
   return best;
 }
-function buildTrack(points, flip = false) {
+function buildTrack(points, flip = false, start = 0) {
   let P = [];
   for (const p of points) if (!P.length || Math.hypot(p[0] - P[P.length - 1][0], p[1] - P[P.length - 1][1]) > 1e-6) P.push([+p[0], +p[1]]);
   if (P.length < 8) return { ok: false, msg: "Too short. Draw one big loop." };
@@ -5995,12 +5998,12 @@ function buildTrack(points, flip = false) {
       fail = { ok: false, msg: "These crossings are too close together for bridges.", at: un(X[0]) };
       continue;
     }
-    const track = finish(Q, h, X.length);
+    const track = finish(Q, h, X.length, start);
     return { ok: true, track, map: (x, z) => [x / k + cx, z / k + cy] };
   }
   return fail;
 }
-function finish(Q, h, bridges) {
+function finish(Q, h, bridges, shift) {
   const n = Q.length;
   let K = curvature(Q);
   for (let k = 0; k < 6; k++) {
@@ -6016,7 +6019,17 @@ function finish(Q, h, bridges) {
       bs = i;
     }
   }
-  const start = mod(bs + Math.round(Math.min(Math.max(bl * 0.45, Math.min(30, bl * 0.8)), 48)), n);
+  let start = mod(bs + Math.round(Math.min(Math.max(bl * 0.45, Math.min(30, bl * 0.8)), 48)), n);
+  let startOk = true;
+  const straight = Math.round(bl * DS), auto = start;
+  if (shift) {
+    start = mod(start + Math.round(shift * n), n);
+    for (let o = -30; o < 6; o++) {
+      const i = mod(start + o, n);
+      if (h[i] > 0.5 || Math.abs(K[i]) > 1 / 70) startOk = false;
+    }
+    if (!startOk) start = auto;
+  }
   const rot = (a) => Array.from({ length: n }, (_, i) => a[(i + start) % n]);
   Q = rot(Q);
   h = rot(h);
@@ -6046,20 +6059,25 @@ function finish(Q, h, bridges) {
     for (let k = 0; k < 6; k++) q = q.map((v, i) => (q[mod(i - 1, n)] + 2 * v + q[(i + 1) % n]) / 4);
     return q;
   };
-  let corners = 0, run = 0, sg = 0;
-  for (let i = 0; i < n; i++) {
+  const cn = [];
+  for (let i = 0; i < n; ) {
     const s = Math.abs(K[i]) > 1 / 130 ? Math.sign(K[i]) : 0;
-    if (s && s === sg) {
-      if (++run === 5) corners++;
-    } else {
-      run = 0;
-      sg = s;
+    if (!s) {
+      i++;
+      continue;
     }
+    let j = i, m = i;
+    while (j < n && Math.sign(K[j]) === s && Math.abs(K[j]) > 1 / 130) {
+      if (Math.abs(K[j]) > Math.abs(K[m])) m = j;
+      j++;
+    }
+    if (j - i > 5) cn.push([m, s]);
+    i = j;
   }
   const r2 = (a) => a.map((v) => Math.round(v * 100) / 100);
-  return hydrate({ x: r2(Q.map((p) => p[0])), z: r2(Q.map((p) => p[1])), h: r2(h), ll: r2(ease(ll)), lr: r2(ease(lr)), corners, bridges });
+  return hydrate({ x: r2(Q.map((p) => p[0])), z: r2(Q.map((p) => p[1])), h: r2(h), ll: r2(ease(ll)), lr: r2(ease(lr)), cn, straight, bridges, startOk });
 }
-var packTrack = (t) => ({ x: t.x, z: t.z, h: t.h, ll: t.ll, lr: t.lr, corners: t.corners, bridges: t.bridges });
+var packTrack = (t) => ({ x: t.x, z: t.z, h: t.h, ll: t.ll, lr: t.lr, cn: t.cn, straight: t.straight, bridges: t.bridges });
 function hydrate(t) {
   const n = t.x.length;
   let L = 0;
@@ -6108,6 +6126,15 @@ function hydrate(t) {
     t.brake[i] = v[i] < cap[i] - 1 && m < v[i] - 0.15 ? 1 : 0;
   }
   t.v = v;
+  t.corners = t.cn.length;
+  t.trap = Math.round(n * 0.12);
+  {
+    let b = 0;
+    for (let i = Math.round(20 / t.ds); i < n; i++) if (t.brake[(i + 1) % n] && !t.brake[i] && v[i] > b + 0.5) {
+      b = v[i];
+      t.trap = (i - 3 + n) % n;
+    }
+  }
   return t;
 }
 
@@ -6121,17 +6148,19 @@ var curve = (p) => {
   return o;
 };
 var PRESETS = [
-  { id: "p1", name: "Warm-up", pts: curve([[120, 420], [420, 430], [720, 420], [880, 330], [860, 180], [700, 110], [560, 190], [420, 230], [280, 120], [120, 140], [50, 280]]) },
-  { id: "p2", name: "Shoelace", pts: curve([[80, 470], [300, 400], [520, 270], [740, 120], [900, 110], [950, 260], [860, 420], [700, 430], [520, 270], [330, 110], [130, 90], [40, 250]]) },
-  { id: "p3", name: "Paperclip", pts: curve([[80, 500], [500, 505], [860, 490], [930, 400], [830, 330], [500, 335], [250, 320], [200, 240], [290, 170], [600, 180], [840, 160], [890, 80], [780, 20], [400, 25], [90, 40], [20, 240]]) },
-  { id: "p4", name: "Big Toe", pts: curve([[100, 480], [420, 500], [640, 400], [800, 480], [940, 400], [900, 260], [760, 210], [840, 90], [700, 20], [520, 90], [470, 240], [340, 280], [240, 160], [100, 190], [40, 340]]) }
+  { id: "p1", name: "Kite Bay", env: "coast", desc: "Fast sweeps along the sea", pts: curve([[120, 420], [420, 430], [720, 420], [880, 330], [860, 180], [700, 110], [560, 190], [420, 230], [280, 120], [120, 140], [50, 280]]) },
+  { id: "p2", name: "Shoelace", env: "country", desc: "Crosses over itself on a bridge", pts: curve([[80, 470], [300, 400], [520, 270], [740, 120], [900, 110], [950, 260], [860, 420], [700, 430], [520, 270], [330, 110], [130, 90], [40, 250]]) },
+  { id: "p3", name: "Paperclip", env: "forest", desc: "Long straights, slow hairpins", pts: curve([[80, 500], [500, 505], [860, 490], [930, 400], [830, 330], [500, 335], [250, 320], [200, 240], [290, 170], [600, 180], [840, 160], [890, 80], [780, 20], [400, 25], [90, 40], [20, 240]]) },
+  { id: "p4", name: "Bell Street", env: "town", desc: "Tight corners between houses", pts: curve([[100, 480], [420, 500], [640, 400], [800, 480], [940, 400], [900, 260], [760, 210], [840, 90], [700, 20], [520, 90], [470, 240], [340, 280], [240, 160], [100, 190], [40, 340]]) },
+  { id: "p5", name: "Goat Pass", env: "hills", desc: "Mountain switchbacks", pts: curve([[60, 520], [500, 530], [900, 510], [960, 420], [860, 350], [640, 400], [520, 330], [640, 240], [860, 250], [930, 150], [820, 60], [600, 110], [430, 60], [330, 160], [380, 300], [240, 390], [110, 300], [40, 400]]) },
+  { id: "p6", name: "The Dish", env: "country", desc: "Two bends, nowhere to hide", pts: curve([[220, 100], [500, 90], [780, 100], [930, 200], [930, 330], [780, 430], [500, 440], [220, 430], [70, 330], [70, 200]]) }
 ];
 
 // src/shared/room.js
 var now = () => Math.round(performance.now());
 var clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
-var info = (t) => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges });
-var READY = PRESETS.map((p) => ({ id: p.id, name: p.name, by: "", color: 7, pts: p.pts, flip: false, ...info(buildTrack(p.pts).track) }));
+var info = (t) => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges, straight: t.straight });
+var READY = PRESETS.map((p) => ({ id: p.id, name: p.name, by: "", color: 7, pts: p.pts, flip: false, start: 0, env: p.env, desc: p.desc, ...info(buildTrack(p.pts).track) }));
 function createRoom(meta, { urls: urls2, onKick, onChange }) {
   const players = /* @__PURE__ */ new Map();
   const wall = READY.map((w) => ({ ...w }));
@@ -6150,7 +6179,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
     onChange();
     all({ t: "lobby", phase, leader, set, urls: urls2(), players: [...players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall.map((w) => w.id) });
   }
-  const wallMsg = (w) => ({ t: "track", id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, len: w.len, corners: w.corners, bridges: w.bridges });
+  const wallMsg = (w) => ({ t: "track", id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, start: w.start, env: w.env, desc: w.desc || "", len: w.len, corners: w.corners, bridges: w.bridges, straight: w.straight, rec: w.rec ? { name: w.rec.name, ms: w.rec.ms, color: w.rec.color } : null });
   const freeColor = (want) => {
     const used = new Set([...players.values()].map((p) => p.color));
     if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want;
@@ -6274,9 +6303,10 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
         if (!Array.isArray(m.pts) || m.pts.length > 400 || now() - (p.lastDraw || -9e9) < 700) return;
         p.lastDraw = now();
         const pts = m.pts.filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map((q) => [Math.round(Math.max(-5e3, Math.min(5e3, q[0]))), Math.round(Math.max(-5e3, Math.min(5e3, q[1])))]);
-        const b = buildTrack(pts, !!m.flip);
+        const start = Number.isFinite(m.start) ? Math.max(-1, Math.min(1, m.start)) : 0, b = buildTrack(pts, !!m.flip, start);
         if (!b.ok) return send(p, { t: "toast", msg: b.msg });
-        const w = { id: "t" + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, ...info(b.track) };
+        const w = { id: "t" + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, start, env: ENVS.includes(m.env) ? m.env : "country", ...info(b.track) };
+        if (m.rec && Number.isFinite(m.rec.ms) && m.rec.ms > 8e3 && m.rec.ms < 9e5) w.rec = { name: clean(m.rec.name, 12) || "A friend", ms: Math.round(m.rec.ms), color: 7 };
         const own = wall.filter((x) => !x.id.startsWith("p"));
         if (own.length >= 16) {
           const dead = wall.indexOf(own[0]);
@@ -6310,6 +6340,12 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
       case "loaded":
         p.loaded = true;
         return maybeGo();
+      case "ghost": {
+        const w = wall.find((x) => x.id === m.id);
+        if (!w?.rec || w.rec.pid !== p.id || w.rec.ms !== m.ms || !Array.isArray(m.d) || m.d.length > 7200 || m.d.length % 3 || !m.d.every(Number.isFinite)) return;
+        w.rec.ghost = m.d;
+        return;
+      }
       case "back": {
         const c = race?.cars.find((c2) => c2.id === p.id);
         if (c && c.auto && !c.done) {
@@ -6330,7 +6366,18 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
         return;
     }
   }
-  const BOTS = ["Duster", "Scuff", "Smudge", "Biscuit", "Gravel", "Pip", "Wobble", "Nib", "Crumb", "Skid"];
+  const BOTS = [
+    { name: "Okafor", how: "Sits close and looks for a gap at every corner.", hunt: 1 },
+    { name: "Lindqvist", how: "Hard to pass. Covers the inside.", guard: 1 },
+    { name: "Moreau", how: "The same lap, every lap.", flat: 1 },
+    { name: "Tanaka", how: "Quick, and sometimes too quick.", wild: 1 },
+    { name: "Haddad", how: "Gets faster when the end is in sight.", late: 1 },
+    { name: "Pires", how: "Best starts on the grid.", jump: 1 },
+    { name: "Novak", how: "Races clean and leaves you room.", clean: 1 },
+    { name: "Baines", how: "Slow to start, then relentless.", late: 1, hunt: 1 },
+    { name: "Iyer", how: "Brakes later than is sensible.", wild: 1, hunt: 1 },
+    { name: "Duval", how: "Never puts a wheel wrong.", flat: 1, clean: 1 }
+  ];
   function pickTrack(force) {
     const f = wall.find((w) => w.id === force);
     if (f) return f;
@@ -6340,14 +6387,16 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
     return pool[Math.floor(Math.random() * pool.length)];
   }
   function startRace(force) {
-    const w = pickTrack(force), track = buildTrack(w.pts, w.flip).track, humans = online(), cars = [];
+    const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start).track, humans = online(), cars = [];
     for (const p of [...players.values()]) if (!p.ws) drop2(p);
     const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - 0.5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
     const used = new Set(humans.map((p) => p.color)), spare = COLORS.map((_, i) => i).filter((i) => !used.has(i)), names = [...BOTS].sort(() => Math.random() - 0.5);
     for (let k = 0; k < nBots; k++) {
       const c = newCar(200 + k);
-      c.bot = { pace: PACES[set.pace] * (1 - k * 8e-3), lane: (k % 5 - 2) * 0.55 };
-      c.name = names[k];
+      const b = names[k];
+      c.how = b.how;
+      c.bot = { ...b, base: PACES[set.pace] * (1 - k * 7e-3), pace: 0.8, lane: b.guard ? 1.1 : (k % 5 - 2) * 0.5, react: b.jump ? 0 : 120 + Math.random() * 380 };
+      c.name = b.name;
       c.color = spare[k];
       cars.push(c);
     }
@@ -6355,7 +6404,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
       const c = newCar(p.id);
       c.name = p.name;
       c.color = p.color;
-      c.bot = { pace: 0.9, lane: 0 };
+      c.bot = { base: 0.9, pace: 0.9, lane: 0, react: 0 };
       c.human = true;
       cars.push(c);
     }
@@ -6369,14 +6418,20 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
       c.lap = 0;
       c.done = 0;
       c.stuck = 0;
+      c.sb = c.sAt = 0;
+      c.pbs = [0, 0, 0];
+      c.laps = [];
+      c.hist = [];
+      c.top = 0;
+      c.cut = false;
     });
     for (const p of humans) p.loaded = false;
-    race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [] };
+    race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
     phase = "race";
     lobby();
     all(raceMsg());
   }
-  const raceMsg = () => ({ t: "race", id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, laps: race.laps, time: race.time, cars: race.cars.map((c) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot })) });
+  const raceMsg = () => ({ t: "race", id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, wall: race.wallId, env: race.w.env, desc: race.w.desc || "", rec: race.w.rec ? { name: race.w.rec.name, ms: race.w.rec.ms, ghost: race.w.rec.ghost || null } : null, laps: race.laps, time: race.time, cars: race.cars.map((c) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot, how: c.how })) });
   function maybeGo() {
     if (!race || race.goAt || phase !== "race") return;
     const w = online().filter((p) => race.cars.some((c) => c.id === p.id) && !p.loaded);
@@ -6409,19 +6464,49 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
     passLine(c, prev, ps, c.stamp);
   }
   function passLine(c, prev, t0, t1) {
-    if (!advance(race.track, c) || c.done) return;
-    const L = race.track.len, line = Math.floor(c.prog / L) * L;
+    const lapped = advance(race.track, c), L = race.track.len, S = L / 3;
+    if (c.done) return;
+    if (c.speed > c.top) c.top = c.speed;
+    if (!c.cut && Math.abs(c.d) > LIMIT && c.speed > 12 && c.prog > 0) {
+      c.cut = true;
+      const p2 = players.get(c.id);
+      if (p2 && !c.auto) send(p2, { t: "cut" });
+    }
+    for (let b = Math.floor(prev / S) + 1; b <= Math.floor(c.prog / S); b++) if (b >= 1 && b > c.sb) {
+      const at2 = t0 + (t1 - t0) * Math.min(1, Math.max(0, (b * S - prev) / (c.prog - prev || 1))) - race.goAt, ms2 = Math.round(at2 - c.sAt), k = (b - 1) % 3;
+      c.sAt = at2;
+      c.sb = b;
+      const top = !race.sbest[k] || ms2 < race.sbest[k], own = !c.pbs[k] || ms2 < c.pbs[k];
+      if (top) race.sbest[k] = ms2;
+      if (own) c.pbs[k] = ms2;
+      all({ t: "sec", id: c.id, k, ms: ms2, c: top ? 2 : own ? 1 : 0 });
+    }
+    if (!lapped) return;
+    const line = Math.floor(c.prog / L) * L;
     if (line / L <= c.lap) return;
     const at = t0 + (t1 - t0) * Math.min(1, Math.max(0, (line - prev) / (c.prog - prev || 1))) - race.goAt;
     const lap = at - c.last;
     c.lap++;
     c.last = at;
-    if (!c.best || lap < c.best) c.best = lap;
-    all({ t: "lap", id: c.id, lap: c.lap, ms: Math.round(lap), total: Math.round(at) });
+    const ok = !c.cut, ms = Math.round(lap);
+    c.cut = false;
+    c.laps.push(ok ? ms : -ms);
+    if (ok && (!c.best || lap < c.best)) c.best = lap;
+    const fl = ok && (!race.fl || ms < race.fl.ms);
+    if (fl) race.fl = { id: c.id, ms };
+    c.hist.push(standings().indexOf(c) + 1);
+    const w = race.w, p = players.get(c.id);
+    if (ok && p && !c.auto && (!w.rec || ms < w.rec.ms)) {
+      w.rec = { name: c.name, ms, color: c.color, pid: c.id };
+      send(p, { t: "record", id: w.id, ms });
+      all(wallMsg(w));
+    }
+    all({ t: "lap", id: c.id, lap: c.lap, ms, ok, fl, total: Math.round(at) });
     if (c.lap >= race.laps && !c.done) {
       c.done = Math.round(at);
       c.auto = true;
       c.bot.pace = 0.72;
+      c.bot.done = 1;
       const end = now() + (c.human ? 45e3 : 7e4);
       if (!race.endAt || c.human && !race.humanIn && end < race.endAt) {
         race.endAt = end;
@@ -6439,7 +6524,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
     phase = "results";
     const w = o.find((c) => c.done && c.human) && o[0].human ? players.get(o[0].id) : null;
     if (w) w.wins++;
-    race.results = { t: "results", name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done, best: Math.round(c.best), lap: c.lap })) };
+    race.results = { t: "results", name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done, best: Math.round(c.best), lap: c.lap, laps: c.laps, hist: c.hist, top: Math.round(c.top * 3.6), slot: c.slot + 1 })) };
     all(race.results);
     lobby();
   }
@@ -6482,8 +6567,12 @@ function createRoom(meta, { urls: urls2, onKick, onChange }) {
         if (now() - c.at > 1500) c.auto = true;
         else continue;
       }
-      const inp = botInput(track, c, c.bot, seen), prev = c.prog;
-      stepCar(track, c, inp, STEP, towFrom(c, seen));
+      const b = c.bot, since = at - race.goAt, frac = c.prog / (race.laps * track.len), prev = c.prog;
+      if (!c.done) b.pace = b.base * (1 + (b.late ? -0.02 + 0.05 * Math.max(0, frac) : 0) + (b.wild ? 0.025 * Math.sin(since / 5200 + c.slot * 2) + 0.012 : 0) + (b.flat ? 6e-3 : 0));
+      const inp = botInput(track, c, b, seen);
+      if (since < b.react) inp.throttle = 0;
+      else if (b.jump && since < 3500) inp.throttle = 1;
+      stepCar(track, c, inp, STEP, towFrom(c, seen) * (b.hunt ? 1.25 : 1));
       for (const o of seen) if (o !== c) bump(c, o, o.auto ? 0.5 : 1);
       c.stuck = Math.abs(c.speed) < 2 ? c.stuck + STEP : 0;
       if (c.stuck > 2.5) {

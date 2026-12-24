@@ -121,7 +121,8 @@ function solveHeights(P, X, step) {
 
 // points: [[x,y],...] in any unit. Returns {ok, track, map} or {ok:false, msg, at}.
 // `map` converts world metres back to the caller's drawing units.
-export function buildTrack(points, flip = false) {
+// `start` moves the line that far round the lap (0 to 1) from the automatic spot.
+export function buildTrack(points, flip = false, start = 0) {
   let P = [];
   for (const p of points) if (!P.length || Math.hypot(p[0] - P[P.length - 1][0], p[1] - P[P.length - 1][1]) > 1e-6) P.push([+p[0], +p[1]]);
   if (P.length < 8) return { ok: false, msg: 'Too short. Draw one big loop.' };
@@ -152,19 +153,21 @@ export function buildTrack(points, flip = false) {
     if (flip) { Q.reverse(); X = crossings(Q); }
     const h = solveHeights(Q, X, DS);
     if (!h) { fail = { ok: false, msg: 'These crossings are too close together for bridges.', at: un(X[0]) }; continue; }
-    const track = finish(Q, h, X.length);
+    const track = finish(Q, h, X.length, start);
     return { ok: true, track, map: (x, z) => [x / k + cx, z / k + cy] };
   }
   return fail;
 }
 
-function finish(Q, h, bridges) {
+function finish(Q, h, bridges, shift) {
   const n = Q.length; let K = curvature(Q);
   for (let k = 0; k < 6; k++) { const q = K.slice(); for (let i = 0; i < n; i++) K[i] = (q[mod(i - 1, n)] + 2 * q[i] + q[(i + 1) % n]) / 4; }
   // Start line goes on the longest flat straight.
   let bs = 0, bl = -1;
   for (let i = 0; i < n; i++) { let l = 0; while (l < n && Math.abs(K[(i + l) % n]) < .0045 && h[(i + l) % n] < .3) l++; if (l > bl) { bl = l; bs = i; } }
-  const start = mod(bs + Math.round(Math.min(Math.max(bl * .45, Math.min(30, bl * .8)), 48)), n);
+  let start = mod(bs + Math.round(Math.min(Math.max(bl * .45, Math.min(30, bl * .8)), 48)), n);
+  let startOk = true; const straight = Math.round(bl * DS), auto = start;
+  if (shift) { start = mod(start + Math.round(shift * n), n); for (let o = -30; o < 6; o++) { const i = mod(start + o, n); if (h[i] > .5 || Math.abs(K[i]) > 1 / 70) startOk = false; } if (!startOk) start = auto; }
   const rot = a => Array.from({ length: n }, (_, i) => a[(i + start) % n]);
   Q = rot(Q); h = rot(h); K = rot(K);
   // How far each side runs before the wall.
@@ -181,14 +184,13 @@ function finish(Q, h, bridges) {
     lr.push(R); ll.push(L);
   }
   const ease = a => { let q = a.map((_, i) => { let m = 99; for (let o = -5; o <= 5; o++) m = Math.min(m, a[mod(i + o, n)]); return m; }); for (let k = 0; k < 6; k++) q = q.map((v, i) => (q[mod(i - 1, n)] + 2 * v + q[(i + 1) % n]) / 4); return q; };
-  let corners = 0, run = 0, sg = 0;
-  for (let i = 0; i < n; i++) { const s = Math.abs(K[i]) > 1 / 130 ? Math.sign(K[i]) : 0; if (s && s === sg) { if (++run === 5) corners++; } else { run = 0; sg = s; } }
+  const cn = []; for (let i = 0; i < n;) { const s = Math.abs(K[i]) > 1 / 130 ? Math.sign(K[i]) : 0; if (!s) { i++; continue; } let j = i, m = i; while (j < n && Math.sign(K[j]) === s && Math.abs(K[j]) > 1 / 130) { if (Math.abs(K[j]) > Math.abs(K[m])) m = j; j++; } if (j - i > 5) cn.push([m, s]); i = j; }
   const r2 = a => a.map(v => Math.round(v * 100) / 100);
-  return hydrate({ x: r2(Q.map(p => p[0])), z: r2(Q.map(p => p[1])), h: r2(h), ll: r2(ease(ll)), lr: r2(ease(lr)), corners, bridges });
+  return hydrate({ x: r2(Q.map(p => p[0])), z: r2(Q.map(p => p[1])), h: r2(h), ll: r2(ease(ll)), lr: r2(ease(lr)), cn, straight, bridges, startOk });
 }
 
 // What goes over the wire. hydrate() rebuilds the rest on the other side.
-export const packTrack = t => ({ x: t.x, z: t.z, h: t.h, ll: t.ll, lr: t.lr, corners: t.corners, bridges: t.bridges });
+export const packTrack = t => ({ x: t.x, z: t.z, h: t.h, ll: t.ll, lr: t.lr, cn: t.cn, straight: t.straight, bridges: t.bridges });
 export function hydrate(t) {
   const n = t.x.length; let L = 0;
   t.n = n; t.tx = new Float32Array(n); t.tz = new Float32Array(n);
@@ -212,6 +214,6 @@ export function hydrate(t) {
   const cap = v.slice(); t.brake = new Uint8Array(n);
   for (let k = 0; k < 2; k++) for (let i = n - 1; i >= 0; i--) { const m = Math.sqrt(v[(i + 1) % n] ** 2 + 2 * BRAKE_A * .82 * seg(i)); if (m < v[i]) v[i] = m; }
   for (let i = 0; i < n; i++) { const m = v[(i + 1) % n]; t.brake[i] = v[i] < cap[i] - 1 && m < v[i] - .15 ? 1 : 0; }
-  t.v = v;
+  t.v = v; t.corners = t.cn.length; t.trap = Math.round(n * .12); { let b = 0; for (let i = Math.round(20 / t.ds); i < n; i++) if (t.brake[(i + 1) % n] && !t.brake[i] && v[i] > b + .5) { b = v[i]; t.trap = (i - 3 + n) % n; } }   // flat out, just before the hardest stop
   return t;
 }

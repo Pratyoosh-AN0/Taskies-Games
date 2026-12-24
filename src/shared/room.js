@@ -1,15 +1,15 @@
 // One room: lobby, votes, bots, stopwatch and car relay. It knows nothing about
 // sockets, so the same file runs under Node, in the Windows exe and inside the
 // Android app. hub.js decides who is in which room.
-import { MAX_PLAYERS, COLORS, LAPS, GRIDS, PACES, TIMES, STEP, SEND_HZ, F_AUTO } from './const.js';
+import { MAX_PLAYERS, COLORS, LAPS, GRIDS, PACES, TIMES, STEP, SEND_HZ, F_AUTO, ENVS, LIMIT } from './const.js';
 import { buildTrack, packTrack } from './track.js';
 import { newCar, placeOnGrid, stepCar, locate, advance, bump, towFrom, botInput, recover } from './sim.js';
 import { PRESETS } from './presets.js';
 
 export const now = () => Math.round(performance.now());
 export const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
-const info = t => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges });
-const READY = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts: p.pts, flip: false, ...info(buildTrack(p.pts).track) }));
+const info = t => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges, straight: t.straight });
+const READY = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts: p.pts, flip: false, start: 0, env: p.env, desc: p.desc, ...info(buildTrack(p.pts).track) }));
 
 // meta: {code, name, group, main}. onKick(token) and onChange() call back into the hub.
 export function createRoom(meta, { urls, onKick, onChange }) {
@@ -25,7 +25,7 @@ function lobby() {
   if (!players.get(leader)?.ws) leader = online()[0]?.id || 0;
   onChange(); all({ t: 'lobby', phase, leader, set, urls: urls(), players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall.map(w => w.id) });
 }
-const wallMsg = w => ({ t: 'track', id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, len: w.len, corners: w.corners, bridges: w.bridges });
+const wallMsg = w => ({ t: 'track', id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, start: w.start, env: w.env, desc: w.desc || '', len: w.len, corners: w.corners, bridges: w.bridges, straight: w.straight, rec: w.rec ? { name: w.rec.name, ms: w.rec.ms, color: w.rec.color } : null });
 const freeColor = want => { const used = new Set([...players.values()].map(p => p.color)); if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want; return COLORS.findIndex((_, i) => !used.has(i)); };
 
 function drop(p) { players.delete(p.id); for (const q of players.values()) if (!wall.some(w => w.id === q.vote)) q.vote = null; }
@@ -81,8 +81,9 @@ function handle(p, m) {
       if (!Array.isArray(m.pts) || m.pts.length > 400 || now() - (p.lastDraw || -9e9) < 700) return;
       p.lastDraw = now();
       const pts = m.pts.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => [Math.round(Math.max(-5000, Math.min(5000, q[0]))), Math.round(Math.max(-5000, Math.min(5000, q[1])))]);
-      const b = buildTrack(pts, !!m.flip); if (!b.ok) return send(p, { t: 'toast', msg: b.msg });
-      const w = { id: 't' + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, ...info(b.track) };
+      const start = Number.isFinite(m.start) ? Math.max(-1, Math.min(1, m.start)) : 0, b = buildTrack(pts, !!m.flip, start); if (!b.ok) return send(p, { t: 'toast', msg: b.msg });
+      const w = { id: 't' + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, start, env: ENVS.includes(m.env) ? m.env : 'country', ...info(b.track) };
+      if (m.rec && Number.isFinite(m.rec.ms) && m.rec.ms > 8000 && m.rec.ms < 900000) w.rec = { name: clean(m.rec.name, 12) || 'A friend', ms: Math.round(m.rec.ms), color: 7 };
       const own = wall.filter(x => !x.id.startsWith('p')); if (own.length >= 16) { const dead = wall.indexOf(own[0]); wall.splice(dead, 1); for (const q of players.values()) if (q.vote === own[0].id) q.vote = null; }
       wall.unshift(w); p.vote = w.id; all(wallMsg(w)); return lobby();
     }
@@ -94,13 +95,22 @@ function handle(p, m) {
     case 'start': if (boss && phase !== 'race') startRace(m.again ? race?.wallId : null); return;
     case 'lobby': if (boss && race) { race = null; phase = 'lobby'; for (const q of [...players.values()]) if (!q.ws) drop(q); all({ t: 'tolobby' }); lobby(); } return;
     case 'loaded': p.loaded = true; return maybeGo();
+    case 'ghost': {   // the lap that set the record, for everyone to chase
+      const w = wall.find(x => x.id === m.id); if (!w?.rec || w.rec.pid !== p.id || w.rec.ms !== m.ms || !Array.isArray(m.d) || m.d.length > 7200 || m.d.length % 3 || !m.d.every(Number.isFinite)) return;
+      w.rec.ghost = m.d; return;
+    }
     case 'back': { const c = race?.cars.find(c => c.id === p.id); if (c && c.auto && !c.done) { c.auto = false; c.at = now(); send(p, { t: 'control', x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi }); } return; }
     case 'kick': if (boss && m.id !== p.id) { const q = players.get(m.id); if (q && phase === 'lobby') { q.ws ? onKick(q.token) : drop(q); lobby(); } } return;
   }
 }
 
 /* ---------- race ---------- */
-const BOTS = ['Duster', 'Scuff', 'Smudge', 'Biscuit', 'Gravel', 'Pip', 'Wobble', 'Nib', 'Crumb', 'Skid'];
+const BOTS = [
+  { name: 'Okafor', how: 'Sits close and looks for a gap at every corner.', hunt: 1 }, { name: 'Lindqvist', how: 'Hard to pass. Covers the inside.', guard: 1 },
+  { name: 'Moreau', how: 'The same lap, every lap.', flat: 1 }, { name: 'Tanaka', how: 'Quick, and sometimes too quick.', wild: 1 },
+  { name: 'Haddad', how: 'Gets faster when the end is in sight.', late: 1 }, { name: 'Pires', how: 'Best starts on the grid.', jump: 1 },
+  { name: 'Novak', how: 'Races clean and leaves you room.', clean: 1 }, { name: 'Baines', how: 'Slow to start, then relentless.', late: 1, hunt: 1 },
+  { name: 'Iyer', how: 'Brakes later than is sensible.', wild: 1, hunt: 1 }, { name: 'Duval', how: 'Never puts a wheel wrong.', flat: 1, clean: 1 }];
 function pickTrack(force) {
   const f = wall.find(w => w.id === force); if (f) return f;
   const n = new Map(); for (const p of online()) if (p.vote) n.set(p.vote, (n.get(p.vote) || 0) + 1);
@@ -108,19 +118,19 @@ function pickTrack(force) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 function startRace(force) {
-  const w = pickTrack(force), track = buildTrack(w.pts, w.flip).track, humans = online(), cars = [];
+  const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start).track, humans = online(), cars = [];
   for (const p of [...players.values()]) if (!p.ws) drop(p);
   // Last race's winner starts at the back; bots fill the front rows.
   const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - .5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
   const used = new Set(humans.map(p => p.color)), spare = COLORS.map((_, i) => i).filter(i => !used.has(i)), names = [...BOTS].sort(() => Math.random() - .5);
-  for (let k = 0; k < nBots; k++) { const c = newCar(200 + k); c.bot = { pace: PACES[set.pace] * (1 - k * .008), lane: (k % 5 - 2) * .55 }; c.name = names[k]; c.color = spare[k]; cars.push(c); }
-  for (const p of order) { const c = newCar(p.id); c.name = p.name; c.color = p.color; c.bot = { pace: .9, lane: 0 }; c.human = true; cars.push(c); }
-  cars.forEach((c, k) => { placeOnGrid(track, c, k); c.slot = k; c.auto = !c.human; c.stamp = c.at = 0; c.best = 0; c.last = 0; c.lap = 0; c.done = 0; c.stuck = 0; });
+  for (let k = 0; k < nBots; k++) { const c = newCar(200 + k); const b = names[k]; c.how = b.how; c.bot = { ...b, base: PACES[set.pace] * (1 - k * .007), pace: .8, lane: b.guard ? 1.1 : (k % 5 - 2) * .5, react: b.jump ? 0 : 120 + Math.random() * 380 }; c.name = b.name; c.color = spare[k]; cars.push(c); }
+  for (const p of order) { const c = newCar(p.id); c.name = p.name; c.color = p.color; c.bot = { base: .9, pace: .9, lane: 0, react: 0 }; c.human = true; cars.push(c); }
+  cars.forEach((c, k) => { placeOnGrid(track, c, k); c.slot = k; c.auto = !c.human; c.stamp = c.at = 0; c.best = 0; c.last = 0; c.lap = 0; c.done = 0; c.stuck = 0; c.sb = c.sAt = 0; c.pbs = [0, 0, 0]; c.laps = []; c.hist = []; c.top = 0; c.cut = false; });
   for (const p of humans) p.loaded = false;
-  race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [] };
+  race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
   phase = 'race'; lobby(); all(raceMsg());
 }
-const raceMsg = () => ({ t: 'race', id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, laps: race.laps, time: race.time, cars: race.cars.map(c => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot })) });
+const raceMsg = () => ({ t: 'race', id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, wall: race.wallId, env: race.w.env, desc: race.w.desc || '', rec: race.w.rec ? { name: race.w.rec.name, ms: race.w.rec.ms, ghost: race.w.rec.ghost || null } : null, laps: race.laps, time: race.time, cars: race.cars.map(c => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot, how: c.how })) });
 function maybeGo() {
   if (!race || race.goAt || phase !== 'race') return;
   const w = online().filter(p => race.cars.some(c => c.id === p.id) && !p.loaded);
@@ -137,13 +147,22 @@ function carState(p, b) {
   passLine(c, prev, ps, c.stamp);
 }
 function passLine(c, prev, t0, t1) {
-  if (!advance(race.track, c) || c.done) return;
-  const L = race.track.len, line = Math.floor(c.prog / L) * L; if (line / L <= c.lap) return;
+  const lapped = advance(race.track, c), L = race.track.len, S = L / 3; if (c.done) return;
+  if (c.speed > c.top) c.top = c.speed;
+  if (!c.cut && Math.abs(c.d) > LIMIT && c.speed > 12 && c.prog > 0) { c.cut = true; const p = players.get(c.id); if (p && !c.auto) send(p, { t: 'cut' }); }
+  for (let b = Math.floor(prev / S) + 1; b <= Math.floor(c.prog / S); b++) if (b >= 1 && b > c.sb) {
+    const at = t0 + (t1 - t0) * Math.min(1, Math.max(0, (b * S - prev) / (c.prog - prev || 1))) - race.goAt, ms = Math.round(at - c.sAt), k = (b - 1) % 3; c.sAt = at; c.sb = b;
+    const top = !race.sbest[k] || ms < race.sbest[k], own = !c.pbs[k] || ms < c.pbs[k]; if (top) race.sbest[k] = ms; if (own) c.pbs[k] = ms;
+    all({ t: 'sec', id: c.id, k, ms, c: top ? 2 : own ? 1 : 0 });
+  }
+  if (!lapped) return; const line = Math.floor(c.prog / L) * L; if (line / L <= c.lap) return;
   const at = t0 + (t1 - t0) * Math.min(1, Math.max(0, (line - prev) / (c.prog - prev || 1))) - race.goAt;
-  const lap = at - c.last; c.lap++; c.last = at; if (!c.best || lap < c.best) c.best = lap;
-  all({ t: 'lap', id: c.id, lap: c.lap, ms: Math.round(lap), total: Math.round(at) });
+  const lap = at - c.last; c.lap++; c.last = at; const ok = !c.cut, ms = Math.round(lap); c.cut = false; c.laps.push(ok ? ms : -ms); if (ok && (!c.best || lap < c.best)) c.best = lap;
+  const fl = ok && (!race.fl || ms < race.fl.ms); if (fl) race.fl = { id: c.id, ms }; c.hist.push(standings().indexOf(c) + 1);
+  const w = race.w, p = players.get(c.id); if (ok && p && !c.auto && (!w.rec || ms < w.rec.ms)) { w.rec = { name: c.name, ms, color: c.color, pid: c.id }; send(p, { t: 'record', id: w.id, ms }); all(wallMsg(w)); }
+  all({ t: 'lap', id: c.id, lap: c.lap, ms, ok, fl, total: Math.round(at) });
   if (c.lap >= race.laps && !c.done) {
-    c.done = Math.round(at); c.auto = true; c.bot.pace = .72;
+    c.done = Math.round(at); c.auto = true; c.bot.pace = .72; c.bot.done = 1;
     // Nobody can hold up the room: the flag drops 45 s after the first human, 70 s after the first bot.
     const end = now() + (c.human ? 45000 : 70000); if (!race.endAt || (c.human && !race.humanIn && end < race.endAt)) { race.endAt = end; all({ t: 'closing', at: end }); } if (c.human) race.humanIn = true;
   }
@@ -155,7 +174,7 @@ function standings() {
 function finish() {
   const o = standings(); phase = 'results';
   const w = o.find(c => c.done && c.human) && o[0].human ? players.get(o[0].id) : null; if (w) w.wins++;
-  race.results = { t: 'results', name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done, best: Math.round(c.best), lap: c.lap })) };
+  race.results = { t: 'results', name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done, best: Math.round(c.best), lap: c.lap, laps: c.laps, hist: c.hist, top: Math.round(c.top * 3.6), slot: c.slot + 1 })) };
   all(race.results); lobby();
 }
 
@@ -177,8 +196,10 @@ function simulate(at) {
   const seen = cars.map(c => { if (c.auto) return c; const g = c.ghost ||= newCar(c.id), a = Math.min(.15, Math.max(0, (at - c.stamp) / 1000)); if (!c.stamp) return c; Object.assign(g, { x: c.x + c.vx * a, z: c.z + c.vz * a, vx: c.vx, vz: c.vz, yaw: c.yaw + c.r * a, y: c.y, d: c.d, speed: c.speed, auto: false, of: c }); return g; });
   for (const c of cars) {
     if (!c.auto) { if (now() - c.at > 1500) c.auto = true; else continue; }   // phone locked, tab hidden: autopilot takes the wheel
-    const inp = botInput(track, c, c.bot, seen), prev = c.prog;
-    stepCar(track, c, inp, STEP, towFrom(c, seen));
+    const b = c.bot, since = at - race.goAt, frac = c.prog / (race.laps * track.len), prev = c.prog;
+    if (!c.done) b.pace = b.base * (1 + (b.late ? -.02 + .05 * Math.max(0, frac) : 0) + (b.wild ? .025 * Math.sin(since / 5200 + c.slot * 2) + .012 : 0) + (b.flat ? .006 : 0));
+    const inp = botInput(track, c, b, seen); if (since < b.react) inp.throttle = 0; else if (b.jump && since < 3500) inp.throttle = 1;
+    stepCar(track, c, inp, STEP, towFrom(c, seen) * (b.hunt ? 1.25 : 1));
     for (const o of seen) if (o !== c) bump(c, o, o.auto ? .5 : 1);
     c.stuck = Math.abs(c.speed) < 2 ? c.stuck + STEP : 0; if (c.stuck > 2.5) { recover(track, c); c.stuck = 0; }
     c.stamp = Math.round(at); passLine(c, prev, at - STEP * 1000, at);

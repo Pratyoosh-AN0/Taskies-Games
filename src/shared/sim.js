@@ -100,7 +100,8 @@ export function botInput(t, c, bot, others) {
   for (const o of others) {
     if (o === c || Math.abs(o.y - c.y) > 3) continue;
     const dx = o.x - c.x, dz = o.z - c.z, f = dx * c.cx + dz * c.cz, side = o.d - c.d;
-    if (f > 0 && f < 9 + u * .25 && Math.abs(side) < 2.7 && o.speed < u + 2) want += (o.d > 0 ? -1 : 1) * 3.2;
+    if (f > 0 && f < 9 + u * .25 && Math.abs(side) < 2.7 && o.speed < u + 2) want += (o.d > 0 ? -1 : 1) * (bot.clean ? 3.8 : 3.1);
+    else if (bot.guard && f < 0 && f > -14 && o.speed > u - 1) want += Math.sign(side || 1) * .9;
     else if (Math.abs(f) < 5.5 && Math.abs(side) < 3) want -= Math.sign(side || 1) * 1.2;
   }
   bot.off = (bot.off || 0) + (want - (bot.off || 0)) * .035;

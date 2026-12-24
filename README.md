@@ -59,11 +59,15 @@ npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it n
 
 `android/key.jks` signs the app and is deliberately not in git. Keep it: without the same key, phones refuse to update an installed copy.
 
-## Look and sound
+## What is in it
 
-Every screen is painted on tarmac, and each layout is a real racetrack thing: a car park for people nearby, the starting grid for the lobby, a photo finish for results (cars sit behind the line by their real time gap), road signs for settings. Colours are the variables at the top of `src/client/style.css`.
+- **Draw:** undo, clear, carry on an unfinished line, drag the start line, five settings, corner numbers, sector and speed-trap marks.
+- **Race:** sector times (purple is fastest of anyone, green is your best), track limits, slipstream, ten bot personalities, a lap record and ghost for every circuit, optional manual gears.
+- **After:** classification, lap times, position chart, share image, and a challenge link that carries the circuit and the time to beat.
 
-The theme is original and written as notes in `tools/theme/theme.js`. `python3 tools/theme/render.py` turns it into two loops, `theme-calm.mp3` for menus and `theme-drive.mp3` added in the race, plus `dist/chalk-gp-theme.mp3` to listen to.
+The look is a circuit plan: white chalk on blueprint. Colours are the variables at the top of `src/client/style.css`; light and scenery are the tables at the top of `src/client/world.js`.
+
+The theme is written as notes in `tools/theme/theme.js`; `python3 tools/theme/render.py` turns it into the two loops the game plays.
 
 ## Versions
 

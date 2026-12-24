@@ -2,99 +2,96 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Chalk GP</title>
+<title>Chalk GP: draw a circuit, race it together</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <!-- Leave empty when this page is served by the game host. To serve the page elsewhere, put the host here, e.g. wss://race.example.com -->
 <meta name="chalk-server" content="">
-<meta name="theme-color" content="#575b63">
+<meta name="theme-color" content="#14409b">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" href="icon.svg"><link rel="preload" href="overpass-900.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="icon.svg"><link rel="preload" href="barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-screen="join">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="car" viewBox="0 0 86 40">
-  <g fill="#1d1f24"><rect x="8" y="1" width="17" height="9" rx="2.5"/><rect x="8" y="30" width="17" height="9" rx="2.5"/><rect x="59" y="2.5" width="14" height="7.5" rx="2.5"/><rect x="59" y="30" width="14" height="7.5" rx="2.5"/><path d="M15 9h3v22h-3zM65 9h2.4v22H65z"/><rect x="0" y="8" width="8" height="24" rx="1.5"/></g>
-  <path d="M5 16.5h12l9-5.5h17l8 5 25 2.2v3.6L51 24l-8 5H26l-9-5.500H5z" fill="var(--c)"/><path d="M74 7h7v26h-7z" fill="var(--c)"/><path d="M2 8.500h3v23H2z" fill="#f6f3ea"/><path d="M12 17.500l22-1.300v7.600l-22-1.300z" fill="#f6f3ea"/><ellipse cx="42" cy="20" rx="7.500" ry="4.200" fill="#1d1f24"/><circle cx="40.500" cy="20" r="3.300" fill="#f6f3ea"/></symbol>
-  <symbol id="ring" viewBox="0 0 200 130" preserveAspectRatio="none"><path d="M24 78C10 40 52 9 108 8c50-1 84 22 82 56-2 38-44 58-98 58C44 122 12 100 16 66 19 40 44 20 82 12" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" vector-effect="non-scaling-stroke"/></symbol></svg>
+  <g fill="#071a45"><rect x="8" y="1" width="17" height="9" rx="2"/><rect x="8" y="30" width="17" height="9" rx="2"/><rect x="59" y="2.500" width="14" height="7.500" rx="2"/><rect x="59" y="30" width="14" height="7.500" rx="2"/><path d="M15 9h3v22h-3zM65 9h2.400v22H65z"/><rect x="0" y="8" width="8" height="24" rx="1"/></g>
+  <path d="M5 16.500h12l9-6.500h17l8 5.500 25 2.500v4L51 24.500l-8 5.500H26l-9-6.500H5z" fill="var(--c)"/><path d="M74 7h7v26h-7z" fill="var(--c)"/><path d="M2 8.500h3v23H2z" fill="#fff"/><ellipse cx="42" cy="20" rx="7.500" ry="4.200" fill="#071a45"/><circle cx="40.500" cy="20" r="3.200" fill="#fff"/></symbol></svg>
 <canvas id="gl" aria-hidden="true"></canvas>
 
 <main id="join" class="screen">
   <canvas id="demo" aria-hidden="true"></canvas>
-  <div class="infield"><h1 class="paint">Chalk GP</h1><p>Draw a track. Race it with everyone on your network.</p>
-  <form id="joinform">
-    <label for="name" class="sr">Your name</label>
-    <input id="name" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="Your name" required>
-    <button class="go">Drive in</button>
-  </form><p id="joinmsg" role="status"></p></div>
+  <div class="intro"><h1>Chalk GP</h1><p>Draw a circuit. Race it with up to ten people on your network.</p>
+    <p id="dare" hidden></p>
+    <form id="joinform"><label for="name">Driver name</label><div><input id="name" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go" required><button class="go">Enter</button></div></form>
+    <p id="joinmsg" role="status"></p></div>
 </main>
 
 <main id="hall" class="screen">
-  <header><h1 class="paint">On your network</h1><button id="hallmine">Settings</button></header>
-  <section id="folk"><ul id="people2"></ul><p id="alone"></p></section>
+  <header><h1>On your network</h1><button id="hallmine">Settings</button></header>
+  <section id="folk"><h2>Drivers</h2><ul id="people2"></ul><p id="alone"></p></section>
   <section id="roomsbox"><h2>Rooms</h2><ul id="rooms"></ul><p id="norooms">None open yet.</p><button id="openroom" class="go">Open a room</button>
-    <form id="codeform"><label for="code">Got a room code?</label><div><input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"><button>Join</button></div></form></section>
+    <form id="codeform"><label for="code">Room code</label><div><input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"><button>Join</button></div></form></section>
 </main>
 
 <main id="lobby" class="screen">
-  <aside>
-    <header><h2>Starting grid</h2><button id="tohall">People nearby<b id="near"></b></button></header>
+  <aside><header><h2>Grid</h2><button id="tohall" class="link">People nearby<b id="near"></b></button></header>
     <ol id="players"></ol>
-    <section id="invite"><canvas id="qr" aria-label="QR code to join"></canvas><div><h2>Bring a friend</h2><strong id="url"></strong><button id="helpbtn">Can't join?</button></div></section>
-  </aside>
-  <section id="wallbox">
-    <header><h2>Pick a track</h2><p id="hint"></p><button id="drawbtn">Draw a track</button></header>
-    <ul id="wall"></ul>
-  </section>
-  <footer>
-    <div id="rules"><button class="dial" id="laps"><small>Laps</small><b></b></button><button class="dial" id="grid"><small>Cars</small><b></b></button><button class="dial" id="pace"><small>Bots</small><b></b></button><button class="dial" id="time"><small>Light</small><b></b></button></div>
-    <button id="mine">Settings</button><button id="start" class="go flag">Start race</button><p id="waiting"></p>
-  </footer>
+    <section id="invite"><canvas id="qr" aria-label="QR code to join"></canvas><div><span>Join at</span><strong id="url"></strong><button id="helpbtn" class="link">Can't join?</button></div></section></aside>
+  <section id="focus"><header><div><h1 id="fname"></h1><p id="fdesc"></p></div><button id="drawbtn">Draw a circuit</button></header>
+    <canvas id="fplan"></canvas><dl id="fstats"></dl></section>
+  <section id="strip"><ul id="wall"></ul></section>
+  <footer><button id="setupbtn"><span>Race setup</span><b id="summary"></b></button><button id="mine">Settings</button><button id="start" class="go">Start race</button><p id="waiting"></p></footer>
 </main>
 
 <main id="draw" class="screen">
-  <canvas id="sheet"></canvas>
-  <div class="top"><h1 id="drawh" class="paint">Draw one loop</h1><p id="drawp">Press, drag, and come back to where you started. Crossing over makes a bridge.</p></div>
-  <button id="drawback">Back to tracks</button>
-  <form id="pin" hidden><p id="stats"></p><label for="tname" class="sr">Track name</label><input id="tname" maxlength="18" placeholder="Name this track" autocomplete="off"><button type="button" id="flip">Flip direction</button><button type="button" id="again">Start over</button><button class="go">Add this track</button></form>
+  <canvas id="sheet" tabindex="0" role="application" aria-label="Drawing board. Arrow keys move the crosshair, Space places a point, Enter closes the loop."></canvas>
+  <header><input id="tname" maxlength="18" aria-label="Circuit name" autocomplete="off" spellcheck="false"><nav><button id="undo">Undo</button><button id="clear">Clear</button><button id="last">Last drawing</button><button id="drawback">Back</button></nav></header>
+  <div id="coach"><h1>Draw a circuit</h1><p>Press anywhere and draw one closed loop. Cross your own line to make a bridge.</p></div>
+  <p id="note" role="status"></p>
+  <form id="pin"><dl id="stats"></dl><button type="button" id="close" hidden>Close the loop</button><div id="tools" hidden><div id="envs" class="seg" role="radiogroup" aria-label="Setting"></div><button type="button" id="flip">Flip direction</button><button class="go">Add this circuit</button></div></form>
 </main>
 
 <main id="race" class="screen">
-  <div id="steer"></div>
-  <div id="stick"><i></i><b></b></div>
+  <div id="steer"></div><div id="stick"><i></i><b></b></div>
   <div id="hud">
-    <div id="posbox"><b id="pos"></b><span id="of"></span></div>
-    <ol id="board"></ol>
-    <div id="clock"><span id="lap"></span><b id="now">0:00.0</b><span id="best"></span></div>
+    <section id="order"><h2 id="lap"></h2><ol id="board"></ol></section>
+    <section id="clock"><b id="now">0:00.000</b><dl><dt>Last</dt><dd id="lastl"></dd><dt>Best</dt><dd id="best"></dd><dt id="beatk">To beat</dt><dd id="beat"></dd></dl><div id="secs"><span>S1</span><span>S2</span><span>S3</span></div></section>
     <canvas id="map"></canvas>
-    <div id="speed"><svg viewBox="0 0 120 92" aria-hidden="true"><path class="bg" d="M14 86A52 52 0 1 1 106 86"/><path class="red" d="M14 86A52 52 0 1 1 106 86" pathLength="100"/><path id="rev" d="M14 86A52 52 0 1 1 106 86" pathLength="100"/></svg><b id="kmh">0</b><span>km/h</span><i id="gear">1</i></div>
+    <section id="speed"><div id="rev"><i></i></div><b id="kmh">0</b><i id="gear">1</i><span>km/h</span><div class="bar"><u>T</u><i id="tbar"></i></div><div class="bar"><u>B</u><i id="bbar"></i></div></section>
     <div id="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-    <p id="msg" role="status"></p>
-    <button id="putback" hidden>Put me back</button>
-    <nav><button id="cam" aria-label="Change camera"><svg viewBox="0 0 24 24"><path d="M3 7h11v10H3zM14 11l7-4v10l-7-4"/></svg></button><button id="menu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></nav>
+    <p id="hint2"></p><p id="msg" role="status"></p>
+    <button id="putback" hidden>Return to track</button>
+    <nav><button id="cam" aria-label="Change camera"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3zM12 10a3.500 3.500 0 1 0 .01 0"/></svg></button><button id="menu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button></nav>
     <div id="watch" hidden><button id="prev" aria-label="Previous car">&lsaquo;</button><span id="who"></span><button id="next" aria-label="Next car">&rsaquo;</button></div>
   </div>
-  <button id="brake" class="pedal">Brake</button><button id="gas" class="pedal">Gas</button>
-  <div id="loading"><canvas id="loadpic" width="640" height="400"></canvas><h1 class="paint" id="loadname"></h1><p id="loadby"></p></div>
-  <section id="results" hidden><h1 class="paint" id="winner"></h1><ol id="rows"></ol><div class="acts"><button id="rematch">Race it again</button><button id="tolobby" class="go">Back to tracks</button><p id="rwait"></p></div></section>
+  <button id="brake" class="pedal">Brake</button><button id="gas" class="pedal">Throttle</button>
+  <div id="loading"><canvas id="loadpic"></canvas><div><h1 id="loadname"></h1><p id="loadby"></p><ul id="loadgrid"></ul></div></div>
+  <section id="results" hidden><header><div><h1 id="winner"></h1><p id="rsub"></p></div><div class="seg" id="tabs" role="tablist"><button data-t="class">Classification</button><button data-t="laps">Lap times</button><button data-t="pos">Positions</button></div></header>
+    <div id="rbody"></div>
+    <footer><p id="rwait"></p><button id="share">Share</button><button id="rematch">Race again</button><button id="tolobby" class="go">Back to circuits</button></footer></section>
 </main>
 
+<dialog id="setup"><h2>Race setup</h2><div id="rules"></div><div class="acts"><button id="setupclose" class="go">Done</button></div></dialog>
+<dialog id="pause"><div class="pl"><h2 id="pname"></h2><p id="pwhere"></p><canvas id="pplan"></canvas><p class="dim">Yellow is the line you drove. The race keeps going while this is open.</p></div>
+  <div><table id="keys"><tbody><tr><th>Drive</th><td>Arrows or W A S D</td></tr><tr><th>Gears, if manual</th><td>Q and E</td></tr><tr><th>Camera</th><td>C</td></tr><tr><th>Return to track</th><td>R</td></tr><tr><th>Hide display</th><td>H</td></tr><tr><th>Sound</th><td>M</td></tr><tr><th>Menu</th><td>Esc or P</td></tr><tr><th>Gamepad</th><td>Left stick, triggers</td></tr></tbody></table>
+  <div class="acts"><button id="endrace" hidden>End race for everyone</button><button id="leaveroom2">Leave race</button><button id="psettings">Settings</button><button id="resume" class="go">Resume</button></div></div></dialog>
 <dialog id="opts"><h2>Settings</h2>
-  <div id="colors" role="radiogroup" aria-label="Chalk and car colour"></div>
+  <p class="lab">Car colour</p><div id="colors" role="radiogroup" aria-label="Car colour"></div>
   <label>Braking help <input type="checkbox" id="o-abs"><small>Slows you for corners if you forget.</small></label>
-  <label>Automatic gas <input type="checkbox" id="o-gas"><small>You only steer and brake.</small></label>
-  <label>Music <input type="checkbox" id="o-mus"><small></small></label>
-  <label>Sound effects <input type="checkbox" id="o-snd"><small></small></label>
+  <label>Automatic throttle <input type="checkbox" id="o-gas"><small>You only steer and brake.</small></label>
+  <label id="man">Manual gears <input type="checkbox" id="o-man"><small>Shift with Q and E.</small></label>
+  <label>Racing line <input type="checkbox" id="o-line"><small>Dashes on the road, red where you should brake.</small></label>
+  <label>Ghost car <input type="checkbox" id="o-ghost"><small>Drives the record lap next to you.</small></label>
+  <label>Music <input type="checkbox" id="o-mus"></label><label>Sound effects <input type="checkbox" id="o-snd"></label>
   <label>Graphics <select id="o-gfx"><option value="auto">Auto</option><option value="high">High</option><option value="mid">Medium</option><option value="low">Low</option></select><small id="perf"></small></label>
   <label>Visible to people on my network <input type="checkbox" id="o-vis"><small>They see your name and can challenge you.</small></label>
-  <p id="keys">Arrows or WASD to drive, C for camera, R to put yourself back on track. Gamepads work too.</p>
-  <div class="acts"><button id="leaveroom" hidden>Leave room</button><button id="endrace" hidden>End race for everyone</button><button id="full">Full screen</button><button id="optclose" class="go">Done</button></div>
-</dialog>
+  <div class="acts"><button id="leaveroom" hidden>Leave room</button><button id="full">Full screen</button><button id="optclose" class="go">Done</button></div></dialog>
 <dialog id="help"><h2>If someone can't join</h2>
   <ol><li>Everyone must be on the <b>same Wi-Fi or hotspot</b> as the host. Turn mobile data off on phones that say "no internet".</li>
   <li>On a Windows host, allow Chalk GP through the <b>firewall</b> when it asks.</li>
-  <li>Office, college and hotel Wi-Fi often stops devices seeing each other. Turn on a <b>phone hotspot</b> and put everyone on that. It needs no internet.</li>
+  <li>Office, college and hotel Wi-Fi often stops devices seeing each other. Put everyone on a <b>phone hotspot</b>. It needs no internet.</li>
   <li id="others">Still stuck? Try another address:<span id="alts"></span></li></ol>
   <div class="acts"><button id="helpclose" class="go">Got it</button></div></dialog>
+<dialog id="sharebox"><h2>Share this race</h2><canvas id="card"></canvas><div class="acts"><div class="seg" id="shape"><button data-s="0">Wide</button><button data-s="1">Tall</button></div><button id="saveimg">Save image</button><button id="copylink">Copy challenge link</button><button id="shareclose" class="go">Done</button></div><p class="dim">The link opens this circuit with your best lap as the time to beat.</p></dialog>
 <div id="asks" role="alertdialog" aria-label="Challenges"></div>
 <p id="toast" role="status"></p>
 <noscript>Chalk GP needs JavaScript.</noscript>
