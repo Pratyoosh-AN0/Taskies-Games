@@ -16,7 +16,7 @@ const byId = id => { for (const s of sessions) if (s.id === id) return s; };
 export function startHub(o) {
   opt = { ...opt, ...o };
   setInterval(() => { for (const r of rooms.values()) r.tick(); }, 4);
-  setInterval(() => { for (const g of dirty) publish(g); dirty.clear(); }, 400);
+  setInterval(() => { if (dirty.size) publish(); dirty.clear(); }, 400);
   setInterval(() => {
     // Clients ping every second; anyone silent for 25 s is gone.
     for (const s of [...sessions]) if (now() - s.seen > 25000) s.ws.close();
@@ -24,11 +24,11 @@ export function startHub(o) {
   }, 5000);
 }
 
-function openRoom(group, name, main = false) {
+function openRoom(group, name, main = false, by = null) {
   if (rooms.size >= 300) return null;
   let code; do code = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.random() * 24 | 0]).join(''); while (rooms.has(code));
   const r = createRoom({ code, name, group, main }, { urls: opt.urls, onChange: () => dirty.add(group), onKick: token => { const s = byToken(token); if (s) toHall(s, 'You were removed from the room.'); } });
-  rooms.set(code, r); return r;
+  r.by = by; r.near = by?.near || ''; rooms.set(code, r); return r;
 }
 const mainRoom = group => { for (const r of rooms.values()) if (r.main && r.group === group) return r; return openRoom(group, 'Main room', true); };
 
@@ -43,15 +43,17 @@ function toHall(s, msg) { const r = s.room; s.room = null; if (r) r.leave(s, tru
 function drop(s) { for (const q of sessions) if (q.asked?.has(s.id)) { q.asked.delete(s.id); tell(q, { t: 'unask', id: s.id }); } }
 
 const status = s => !s.room ? 'free' : s.room.phase === 'lobby' ? 'room' : 'racing';
-function view(group) {
+function view(group, near) {
+  const listed = r => r.group === group || (near && r.near === near && r.by?.visible);
   return { people: [...sessions].filter(s => s.group === group && s.visible).slice(0, 80).map(s => ({ id: s.id, name: s.name, color: s.color, state: status(s), room: s.room?.code || '' })),
-    rooms: [...rooms.values()].filter(r => r.group === group && r.count).slice(0, 40).map(r => ({ code: r.code, name: r.name, n: r.count, phase: r.phase, full: r.full() })) };
+    rooms: [...rooms.values()].filter(r => listed(r) && r.count).sort((a, b) => (b.group === group) - (a.group === group)).slice(0, 40).map(r => ({ code: r.code, name: r.name, n: r.count, phase: r.phase, full: r.full(), near: r.group !== group })) };
 }
 const hallMsg = (s, v) => ({ t: 'hall', me: s.id, visible: s.visible, people: v.people, rooms: v.rooms });
-const hallFor = s => tell(s, hallMsg(s, view(s.group)));
-function publish(group) { const v = view(group); for (const s of sessions) if (s.group === group && status(s) !== 'racing') tell(s, hallMsg(s, v)); }
+const hallFor = s => tell(s, hallMsg(s, view(s.group, s.near)));
+function publish() { const made = new Map(), towns = new Set([...sessions].filter(s => dirty.has(s.group)).map(s => s.near).filter(Boolean)); for (const s of sessions) if ((dirty.has(s.group) || towns.has(s.near)) && status(s) !== 'racing') { const k = s.group + '|' + s.near; if (!made.has(k)) made.set(k, view(s.group, s.near)); tell(s, hallMsg(s, made.get(k))); } }
 
-export function join(ws, group) {
+// `near` is a looser match than `group`: people there see your open rooms, not your name in the list.
+export function join(ws, group, near = '') {
   let me = null; const born = { seen: now() };
   const timer = setTimeout(() => { if (!me) ws.close(); }, 30000);
   return {
@@ -69,7 +71,7 @@ export function join(ws, group) {
   };
   function hello(m) {
     const token = clean(m.token, 60) || String(Math.random()), old = byToken(token);
-    const s = { id: nextId++, token, group, ws, name: clean(m.name, 12) || 'Racer', color: Number.isInteger(m.color) ? m.color : nextId % 10, room: null, player: null, visible: m.visible !== false, seen: now(), asked: new Map(), mute: new Map() };
+    const s = { id: nextId++, token, group, near, ws, name: clean(m.name, 12) || 'Racer', color: Number.isInteger(m.color) ? m.color : nextId % 10, room: null, player: null, visible: m.visible !== false, seen: now(), asked: new Map(), mute: new Map() };
     if (old) { sessions.delete(old); drop(old); if (!m.swap) tell(old, { t: 'replaced' }); const r = old.room; old.room = null; if (r && !m.resume) r.leave(old, false); old.player = null; old.ws.close(); }
     sessions.add(s); tell(s, { t: 'hi', id: s.id, inst, life: opt.life }); dirty.add(group);
     // Back after a dropout? Same seat. Came by link or QR? That room. Otherwise the host's main room, or the hall.
@@ -84,7 +86,7 @@ function handle(s, m) {
   switch (m.t) {
     case 'me': if (m.name) s.name = clean(m.name, 12) || s.name; if (Number.isInteger(m.color)) s.color = m.color; dirty.add(s.group); break;   // the room hears about it too
     case 'visible': s.visible = !!m.on; dirty.add(s.group); return hallFor(s);
-    case 'open': { const r = openRoom(s.group, `${s.name}'s room`); if (r) put(s, r); return; }
+    case 'open': { const r = openRoom(s.group, `${s.name}'s room`, false, s); if (r) put(s, r); return; }
     case 'enter': { const r = rooms.get(String(m.code || '').toUpperCase().trim()); if (!r) return tell(s, { t: 'toast', msg: 'No room with that code.' }); if (!put(s, r)) tell(s, { t: 'toast', msg: 'That room is full.' }); return; }
     case 'exit': return s.room ? toHall(s, '') : undefined;
     case 'challenge': {

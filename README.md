@@ -63,6 +63,13 @@ npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it n
 
 ## What is in it
 
+- **Driving help:** Assisted brakes and steers for you, and any steering you add moves the car off that line. Standard keeps anti-lock brakes and traction control. Pro has no help: brake too hard and the wheels lock, too much throttle and it slides.
+- **Tyres:** soft, medium, hard. They warm up, wear per corner of the car and fall away past 75% worn. `B` (or the Pit button, or Y on a gamepad) asks for a stop, `T` picks the tyre. The car drives itself through the pit lane.
+- **Boost:** Shift, RB or the Boost button. Braking recharges the battery.
+- **Stewards:** 3 deleted laps give a warning, each one after costs 5 s. Hitting a car from behind costs 5 or 10 s if it hurts them. Penalties are served at your next stop or added at the end. Off in time trial and practice.
+- **Bots** (`botInput` in `sim.js`): one decision per corner (follow the line, dive inside, go round, defend, or make a mistake), weighted by each driver's character. They manage tyres and pit.
+- **Commentary:** `src/client/lines.js` is the script. Stock lines are recorded by `tools/voice`. Lines with a player's name are spoken in the browser by Kitten TTS nano (`tts.js`, 38 MB with its runtime, loaded once). Licences: Kitten TTS and Kokoro are Apache 2.0; the `phonemizer` package contains eSpeak NG, which is GPL 3.
+- **Networks that block WebSockets** (some colleges and offices): the page switches to plain web requests by itself (`Pipe` in `net.js`).
 - **Draw:** undo, clear, carry on an unfinished line, drag the start line, five settings, corner numbers, sector and speed-trap marks. The line is read about 12 times a second while you draw: corners get numbers, crossings get a ring (solid: bridge, dashed: will be untangled).
 - **Drawing to circuit** (`src/shared/track.js`): scale to a sensible lap, widen corners tighter than 17 m, decide each crossing, push close strands apart, then set bridge heights. A crossing becomes a bridge if the lines meet at 25 degrees or more, the loop is at least 135 m, and there are at most four. Any other crossing is untangled: a small curl is cut off, otherwise the stretch between the two passes is reversed. If something still does not fit, the line is eased and tried again. `npm run test:draw` checks awkward drawings.
 - **Race:** sector times (purple is fastest of anyone, green is your best), track limits, slipstream, ten bot personalities, a lap record and ghost for every circuit, optional manual gears.

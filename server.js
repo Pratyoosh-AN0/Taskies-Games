@@ -4053,7 +4053,7 @@ var require_websocket = __commonJS({
     var tls = __require("tls");
     var { randomBytes, createHash } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
-    var { URL } = __require("url");
+    var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
     var Receiver2 = require_receiver();
     var Sender2 = require_sender();
@@ -4571,17 +4571,17 @@ var require_websocket = __commonJS({
         );
       }
       let parsedUrl;
-      if (address instanceof URL) {
+      if (address instanceof URL2) {
         parsedUrl = address;
       } else {
         try {
-          parsedUrl = new URL(address);
+          parsedUrl = new URL2(address);
         } catch {
           throw new SyntaxError(`Invalid URL: ${address}`);
         }
       }
       if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
-        parsedUrl = new URL(parsedUrl);
+        parsedUrl = new URL2(parsedUrl);
         parsedUrl.protocol = parsedUrl.protocol === "http:" ? "ws:" : "wss:";
       }
       websocket._url = parsedUrl.href;
@@ -4733,7 +4733,7 @@ var require_websocket = __commonJS({
           req.abort();
           let addr;
           try {
-            addr = new URL(location, address);
+            addr = new URL2(location, address);
           } catch (e) {
             const err = new SyntaxError(`Invalid URL: ${location}`);
             emitErrorAndClose(websocket, err);
@@ -5563,26 +5563,52 @@ var COLORS = ["#ff6b5e", "#5bc0f8", "#ffd84d", "#5fe3a1", "#b79cff", "#ff9f45", 
 var LAPS = [1, 3, 5, 10];
 var GRIDS = [0, 4, 6, 8, 10];
 var PACES = { easy: 0.8, quick: 0.9, fierce: 0.985 };
+var WEARS = { off: 0, normal: 1, fast: 2 };
 var TIMES = ["day", "sunset", "overcast", "dusk"];
 var ENVS = ["country", "town", "forest", "coast", "hills"];
 var LIMIT = HALF + 1.7;
 var F_BRAKE = 1;
 var F_SLIDE = 2;
 var F_OFF = 4;
+var F_PIT = 8;
+var F_LOCK = 16;
+var F_BOOST = 32;
 var F_AUTO = 128;
 
 // src/shared/sim.js
-var VMAX = 82;
-var LAT_A = 22;
-var LAT_B = 42e-4;
-var BRAKE_A = 24;
-var POWER = 800;
+var VMAX = 88;
+var LAT_A = 19.5;
+var LAT_B = 47e-4;
+var BRAKE_A = 20;
+var BRAKE_B = 45e-4;
+var PIT_V = 22;
+var POWER = 900;
 var DRAG = POWER / VMAX ** 3;
-var THRUST = 14;
+var THRUST = 13.5;
 var WALL = 1.05;
 var clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+var smooth = (x) => {
+  x = clamp(x, 0, 1);
+  return x * x * (3 - 2 * x);
+};
+var TYRES = [{ k: "S", name: "Soft", mu: 1.035, life: 7e3, color: "#ff3b4e" }, { k: "M", name: "Medium", mu: 1, life: 11e3, color: "#ffd21f" }, { k: "H", name: "Hard", mu: 0.968, life: 18e3, color: "#ffffff" }];
+function tyreGrip(c) {
+  if (!c.wm) return TYRES[c.ty].mu;
+  const w = c.w, heat = (c.temp - 98) / 100;
+  return TYRES[c.ty].mu * (1 - 0.055 * Math.min(w, 1) - 0.3 * Math.max(0, Math.min(w, 1.35) - 0.75)) * (1 - Math.min(0.09, heat * heat * 0.8));
+}
+function fit(c, ty, wm = c.wm) {
+  c.ty = ty;
+  c.wm = wm;
+  c.w = 0;
+  c.wt = [0, 0, 0, 0];
+  c.temp = 82;
+  c.mu = tyreGrip(c);
+}
 function newCar(id) {
-  return { id, x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, r: 0, steer: 0, i: 0, f: 0, d: 0, slope: 0, speed: 0, flags: 0, hit: 0, prog: 0, pi: 0 };
+  const c = { id, x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, r: 0, steer: 0, i: 0, f: 0, d: 0, slope: 0, speed: 0, flags: 0, hit: 0, prog: 0, pi: 0, ers: 0.8, pit: 0, box: false, next: 1, pen: 0, hold: 0, wm: 0, slot: 0, latG: 0, lonG: 0 };
+  fit(c, 1);
+  return c;
 }
 function locate(t, c, wide) {
   const n = t.n;
@@ -5634,6 +5660,7 @@ function placeOnGrid(t, c, slot) {
   locate(t, c);
   c.pi = (c.i + c.f) * t.ds;
   c.prog = c.pi - t.len;
+  c.slot = slot;
 }
 function recover(t, c) {
   const i = c.i;
@@ -5646,22 +5673,35 @@ function recover(t, c) {
   locate(t, c);
 }
 function stepCar(t, c, inp, dt, tow = 0) {
-  const off = Math.abs(c.d) > HALF + 0.5, grip = off ? 0.52 : 1;
-  const st = clamp(inp.steer, -1, 1), rate = (Math.abs(st) < Math.abs(c.steer) || st * c.steer < 0 ? 9 : 5.2) * dt;
+  if (c.merge > 0) c.merge -= dt;
+  const lane = c.pit >= 2, off = !lane && Math.abs(c.d) > HALF + 0.5, mu = c.mu = tyreGrip(c), grip = (off ? 0.5 : 1) * mu;
+  const st = clamp(inp.steer, -1, 1), rate = (Math.abs(st) < Math.abs(c.steer) || st * c.steer < 0 ? 10 : 5.6) * dt;
   c.steer += clamp(st - c.steer, -rate, rate);
   let sx = Math.sin(c.yaw), cz = Math.cos(c.yaw), u = c.vx * sx + c.vz * cz, w = -c.vx * cz + c.vz * sx;
-  const brake = inp.brake, lat = (LAT_A + LAT_B * u * u) * grip * (1 - 0.16 * brake);
-  const target = -c.steer * Math.sign(u || 1) * Math.min(Math.abs(u) / 7.5, lat * 1.03 / Math.max(Math.abs(u), 1));
-  c.r += (target - c.r) * Math.min(1, 11 * dt);
+  let brake = inp.brake, gas = brake > 0.05 ? 0 : inp.throttle;
+  const au = Math.abs(u), turn = Math.abs(c.steer), slow = clamp(1 - au / 42, 0, 1);
+  const lock = inp.abs === false && brake > 0.9 && u > 9 && !off;
+  if (lock) brake = 0.8;
+  let lat = (LAT_A + LAT_B * u * u) * grip * (1 - 0.05 * tow);
+  const front = lat * Math.sqrt(1 - (0.52 * brake) ** 2) * (lock ? 0.38 : 1 - 0.06 * gas * slow);
+  const target = -c.steer * Math.sign(u || 1) * Math.min(au / 6.8, front * 1.03 / Math.max(au, 1));
+  c.r += (target - c.r) * Math.min(1, (10 + 3 * brake) * dt);
+  let spin = 0;
+  const ask = gas * slow * turn;
+  if (inp.tc === false) spin = clamp((ask - 0.3) * 2.2, 0, 1);
+  else gas *= 1 - 0.35 * slow * turn * (mu < 0.95 ? 1.4 : 1);
+  if (spin) c.r += -Math.sign(c.steer) * spin * 3.4 * dt;
   c.yaw += c.r * dt;
+  const boost = inp.boost && c.ers > 0.01 && gas > 0.5 && u > 15 && !lane;
   let a = 0;
-  if (inp.throttle > 0 && !brake) a += inp.throttle * Math.min(THRUST * grip, POWER * (1 + tow * 0.22) / Math.max(u, 1));
-  else if (u > 1) a -= 1.8;
-  a -= DRAG * (1 - tow * 0.2) * u * Math.abs(u) + c.slope * 6 * (sx * c.cx + cz * c.cz) + (off ? 0.17 * u : 0);
+  if (gas > 0) a += gas * Math.min(THRUST * grip * (1 - 0.3 * spin), POWER * (1 + tow * 0.2 + (boost ? 0.2 : 0)) / Math.max(u, 1));
+  else if (u > 1) a -= 2.2;
+  a -= DRAG * (1 - tow * 0.2) * u * au + c.slope * 6 * (sx * c.cx + cz * c.cz) + (off ? 0.2 * u : 0) + 0.028 * Math.abs(c.r * u);
   if (brake) {
-    if (u > 0.6) a -= (BRAKE_A + 3e-3 * u * u) * grip * brake;
+    if (u > 0.6) a -= (BRAKE_A + BRAKE_B * u * u) * grip * brake;
     else a -= u > -7 ? 7 * brake : 0;
   }
+  c.ers = clamp(c.ers + (boost ? -dt / 8 : brake > 0.2 && u > 12 ? dt / 7 * brake : gas ? dt / 60 : dt / 22), 0, 1);
   sx = Math.sin(c.yaw);
   cz = Math.cos(c.yaw);
   u = c.vx * sx + c.vz * cz;
@@ -5669,9 +5709,11 @@ function stepCar(t, c, inp, dt, tow = 0) {
   const nu = u + a * dt;
   if (brake && u > 0 && nu < 0) u = 0;
   else u = nu;
-  if (!inp.throttle && !brake && Math.abs(u) < 0.4) u = 0;
-  const hold = lat * 1.12 * dt;
+  if (!gas && !brake && Math.abs(u) < 0.4) u = 0;
+  const hold = lat * (1.12 - 0.5 * spin) * dt;
   w = Math.abs(w) <= hold ? 0 : w - Math.sign(w) * hold;
+  const slide = Math.abs(w) > 1.2;
+  if (slide && u > 0) u -= Math.min(u, Math.abs(w) * 0.5 * dt);
   c.vx = sx * u - cz * w;
   c.vz = cz * u + sx * w;
   c.x += c.vx * dt;
@@ -5698,11 +5740,81 @@ function stepCar(t, c, inp, dt, tow = 0) {
     }
   }
   c.speed = u;
-  c.flags = (brake > 0.2 ? F_BRAKE : 0) | (Math.abs(w) > 1.6 || brake > 0.8 && u > 25 ? F_SLIDE : 0) | (off ? F_OFF : 0);
+  c.latG += (c.r * u / 9.8 - c.latG) * Math.min(1, dt * 10);
+  c.lonG += (a / 9.8 - c.lonG) * Math.min(1, dt * 10);
+  if (c.wm && !lane) {
+    const load = Math.min(1.2, Math.abs(c.r * u) / (LAT_A + LAT_B * u * u)), d = Math.abs(u) * dt / TYRES[c.ty].life * c.wm * (0.72 + 0.55 * load * load + (lock ? 5 : 0) + (slide ? 2.5 : 0) + spin * 3 + (off ? 0.6 : 0));
+    c.w += d;
+    const out = c.r > 0 ? 1 : -1, s = load * 0.7;
+    c.wt[0] += d * (1 - s * out + 0.25 * brake);
+    c.wt[1] += d * (1 + s * out + 0.25 * brake);
+    c.wt[2] += d * (1 - s * out + 0.2 * gas);
+    c.wt[3] += d * (1 + s * out + 0.2 * gas);
+    c.temp += (74 + 30 * load + 14 * brake + (slide || lock ? 34 : 0) + spin * 30 + c.w * 8 - c.temp) * dt / 7;
+  }
+  c.flags = (brake > 0.2 ? F_BRAKE : 0) | (slide || spin > 0.3 ? F_SLIDE : 0) | (off ? F_OFF : 0) | (c.pit || c.merge > 0 ? F_PIT : 0) | (lock ? F_LOCK : 0) | (boost ? F_BOOST : 0);
 }
+var rel = (t, c) => {
+  let s = (c.i + c.f) * t.ds;
+  return s > t.len / 2 ? s - t.len : s;
+};
+var boxAt = (t, slot) => t.pit.from + 40 + slot * t.pit.gap;
+function pitInput(t, c, dt) {
+  const P = t.pit;
+  if (!P || !c.pit && !c.box) return null;
+  const s = rel(t, c), u = Math.max(0, c.speed);
+  if (c.pit < 2) {
+    if (s > P.from + 14 || s < P.from - 190) {
+      c.pit = 0;
+      return null;
+    }
+    const go = P.from - s, v = Math.sqrt(PIT_V ** 2 + 2 * 21 * Math.max(0, go));
+    if (go > 45 && u < v - 1) return null;
+    c.pit = 1;
+    if (go <= 0) {
+      c.pit = 2;
+      c.box = false;
+    }
+    return { ...aim(t, c, P.side * (HALF - 2.2) * smooth(1 - go / 60)), ...pace(u, v) };
+  }
+  const box = boxAt(t, c.slot), left = box - s;
+  if (c.pit === 2) {
+    if (left < 0.5 && u < 1.2 || left < -1) {
+      c.pit = 3;
+      c.hold = 2.1 + Math.abs(Math.sin(c.slot * 7 + c.prog)) * 0.7 + c.pen;
+      c.held = c.hold;
+    }
+    return { ...aim(t, c, P.side * (P.lane + (P.box - P.lane) * smooth(1 - (left - 4) / 13))), ...pace(u, Math.min(PIT_V, Math.sqrt(2 * 9 * Math.max(0, left - 0.2)) + 0.4)) };
+  }
+  if (c.pit === 3) {
+    c.vx = c.vz = c.r = 0;
+    c.hold -= dt;
+    if (c.hold <= 0) {
+      fit(c, c.next);
+      c.pit = 4;
+      c.served = true;
+    }
+    return { steer: 0, throttle: 0, brake: 1 };
+  }
+  if (s > P.to) {
+    c.pit = 0;
+    c.merge = 2.5;
+    return null;
+  }
+  return { ...aim(t, c, P.side * (P.lane * (1 - smooth((s - P.to + 32) / 32)) + (P.box - P.lane) * smooth(1 - (s - box) / 13))), ...pace(u, s > P.to - 34 ? 60 : PIT_V) };
+}
+var pace = (u, v) => ({ throttle: u < v - 0.4 ? 1 : u < v ? 0.3 : 0, brake: u > v + 0.5 ? clamp((u - v) / 3, 0.15, 1) : 0 });
+function aim(t, c, d, reach = 0) {
+  const u = Math.max(c.speed, 0), Ld = reach || 9 + u * 0.3, k = Math.round(c.i + c.f + Ld / t.ds) % t.n, gx = t.x[k] - t.tz[k] * d - c.x, gz = t.z[k] + t.tx[k] * d - c.z;
+  let e = Math.atan2(gx, gz) - c.yaw;
+  e = Math.atan2(Math.sin(e), Math.cos(e));
+  const cap = Math.min(Math.max(u, 1) / 6.8, (LAT_A + LAT_B * u * u) * (c.mu || 1) / Math.max(u, 1));
+  return { steer: clamp(-(2 * Math.max(u, 4) * Math.sin(e) / Ld) / cap, -1, 1) };
+}
+var ghosted = (a, b) => (a.flags | b.flags) & F_PIT || a.pit || b.pit;
 function bump(a, b, half) {
   const dx = a.x - b.x, dz = a.z - b.z;
-  if (dx * dx + dz * dz > 36 || Math.abs(a.y - b.y) > 3) return 0;
+  if (dx * dx + dz * dz > 36 || Math.abs(a.y - b.y) > 3 || ghosted(a, b)) return 0;
   const as = Math.sin(a.yaw) * 1.35, ac = Math.cos(a.yaw) * 1.35, bs = Math.sin(b.yaw) * 1.35, bc = Math.cos(b.yaw) * 1.35;
   let hit = 0;
   for (let p = -1; p <= 1; p += 2) for (let q = -1; q <= 1; q += 2) {
@@ -5721,6 +5833,14 @@ function bump(a, b, half) {
   }
   return hit;
 }
+function touch(a, b) {
+  const dx = a.x - b.x, dz = a.z - b.z;
+  if (dx * dx + dz * dz > 27 || Math.abs(a.y - b.y) > 3 || ghosted(a, b)) return null;
+  const f = dx * b.cx + dz * b.cz, side = Math.abs(a.d - b.d);
+  if (Math.abs(f) > 4.7 || side > 1.8) return null;
+  const l = Math.hypot(dx, dz) || 1;
+  return { v: -((a.vx - b.vx) * dx + (a.vz - b.vz) * dz) / l, f, along: -Math.sign(f) * ((a.vx - b.vx) * b.cx + (a.vz - b.vz) * b.cz) };
+}
 function towFrom(a, others) {
   let best = 0;
   if (a.speed < 30) return 0;
@@ -5734,44 +5854,90 @@ function towFrom(a, others) {
 }
 function safeSpeed(t, c, ahead) {
   const k = c.i + c.f + Math.max(0, c.speed) * ahead / t.ds, i = Math.floor(k);
-  return t.v[i % t.n] + (t.v[(i + 1) % t.n] - t.v[i % t.n]) * (k - i);
+  return (t.v[i % t.n] + (t.v[(i + 1) % t.n] - t.v[i % t.n]) * (k - i)) * Math.sqrt(Math.min(1.03, c.mu || 1));
 }
 function botInput(t, c, bot, others) {
-  const u = Math.max(c.speed, 0);
-  let want = bot.lane;
+  const u = Math.max(c.speed, 0), n = t.n, ac = t.cn.length ? t.cn[t.nx[c.i]] : null, gap = ac ? (ac[0] - c.i + n) % n * t.ds : 999, inside = ac ? ac[1] : 1, A = bot.aggr ?? 0.4;
+  let ahead = null, af = 40, behind = null, bf = -26;
   for (const o of others) {
-    if (o === c || Math.abs(o.y - c.y) > 3) continue;
-    const dx = o.x - c.x, dz = o.z - c.z, f = dx * c.cx + dz * c.cz, side = o.d - c.d;
-    if (f > 0 && f < 9 + u * 0.25 && Math.abs(side) < 2.7 && o.speed < u + 2) want += (o.d > 0 ? -1 : 1) * (bot.clean ? 3.8 : 3.1);
-    else if (bot.guard && f < 0 && f > -14 && o.speed > u - 1) want += Math.sign(side || 1) * 0.9;
-    else if (Math.abs(f) < 5.5 && Math.abs(side) < 3) want -= Math.sign(side || 1) * 1.2;
-  }
-  bot.off = (bot.off || 0) + (want - (bot.off || 0)) * 0.035;
-  const Ld = 9 + u * 0.3, k = Math.round(c.i + c.f + Ld / t.ds) % t.n, d = clamp(t.line[k] + bot.off, -HALF + 1.2, HALF - 1.2);
-  const gx = t.x[k] - t.tz[k] * d - c.x, gz = t.z[k] + t.tx[k] * d - c.z;
-  let e = Math.atan2(gx, gz) - c.yaw;
-  e = Math.atan2(Math.sin(e), Math.cos(e));
-  const cap = Math.min(Math.max(u, 1) / 7.5, (LAT_A + LAT_B * u * u) / Math.max(u, 1)), steer = clamp(-(2 * Math.max(u, 4) * Math.sin(e) / Ld) / cap, -1, 1);
-  const v = safeSpeed(t, c, 0.1) * bot.pace;
-  let ahead = false;
-  if (u < 8 && v > 14) for (const o of others) {
-    if (o === c || Math.abs(o.y - c.y) > 3) continue;
-    const dx = o.x - c.x, dz = o.z - c.z, f = dx * c.cx + dz * c.cz;
-    if (dx * dx + dz * dz < 25 && (f > 0.05 || Math.abs(f) <= 0.05 && o.id < c.id)) {
-      ahead = true;
-      break;
+    if (o === c || Math.abs(o.y - c.y) > 3 || o.pit || o.flags & F_PIT) continue;
+    const f = (o.x - c.x) * c.cx + (o.z - c.z) * c.cz, s = Math.abs(o.d - c.d);
+    if (s > 9) continue;
+    if (f > 1 && f < af) {
+      af = f;
+      ahead = o;
+    }
+    if (f < 0 && f > bf) {
+      bf = f;
+      behind = o;
     }
   }
-  bot.jam = ahead ? (bot.jam || 0) + 1 : Math.max(0, (bot.jam || 0) - 3);
-  if (bot.jam > 70) {
+  if (ac && bot.ck !== t.nx[c.i]) {
+    bot.ck = t.nx[c.i];
+    bot.plan = 0;
+    bot.late = 1;
+    bot.rolled = false;
+    bot.wide = Math.random() < (bot.push ?? 0.3);
+  }
+  if (ac && !bot.rolled && gap < 60 + u * 1.3 && !bot.done && !bot.tame) {
+    const R = Math.random(), pressed = behind && bf > -14;
+    bot.rolled = true;
+    if (ahead && af < 11 + u * 0.24 && u > ahead.speed - 4 && R < A) {
+      const shut = ahead.d * inside > 1.6;
+      bot.plan = shut ? 2 : 1;
+      bot.late = shut ? 1.01 : 1.045 + A * 0.065;
+    } else if (pressed && behind.speed > u - 3 && R < (bot.def ?? 0.35)) bot.plan = 3;
+    else if (Math.random() < (bot.slip ?? 0.025) * (pressed ? 1.8 : 1)) {
+      bot.plan = 4;
+      bot.late = 1.06 + Math.random() * 0.05;
+    }
+  }
+  const Ld = 9 + u * 0.3, k = Math.round(c.i + c.f + Ld / t.ds) % n;
+  let want = t.line[k] + bot.lane, room = 3.1;
+  if (bot.plan === 1) {
+    want = inside * (HALF - 1.5);
+    room = 0;
+  } else if (bot.plan === 2) want = -inside * (HALF - 1.6);
+  else if (bot.plan === 3) want = gap > 40 ? inside * (HALF - 2.6) : want * 0.5 + inside * (HALF - 2.6) * 0.5;
+  let v = safeSpeed(t, c, 0.1) * bot.pace * (gap > 12 ? bot.late || 1 : 1), stuck = false, yields = false, shove = 0, rub = 0;
+  for (const o of others) {
+    if (o === c || Math.abs(o.y - c.y) > 3 || o.pit || o.flags & F_PIT) continue;
+    const dx = o.x - c.x, dz = o.z - c.z, f = dx * c.cx + dz * c.cz, side = o.d - c.d, as = Math.abs(side);
+    if (f > 0 && f < 9 + u * 0.25 && as < 2.7 && o.speed < u + 2) {
+      if (room) want += (o.d > 0 ? -1 : 1) * (bot.clean ? 3.8 : room);
+    } else if (Math.abs(f) < 5.5 && as < 3) want -= Math.sign(side || 1) * (bot.wide && gap > 60 ? -(bot.push ?? 0.3) * 0.9 : 1.2);
+    if (Math.abs(f) < 4.7 && as < 2.05) {
+      rub = -Math.sign(side || 1);
+    }
+    const du = u - o.speed;
+    if (f > 0 && f < 10 + Math.max(0, du) ** 2 / 26 && du > -2) {
+      const soon = side + ((o.vx - c.vx) * -c.cz + (o.vz - c.vz) * c.cx) * Math.min(0.5, f / Math.max(du, 8));
+      if (Math.min(as, Math.abs(soon)) < (bot.plan === 1 ? 1.75 : 2.1)) v = Math.min(v, Math.max(o.speed < 9 ? 7 : 0, o.speed + Math.sqrt(2 * 17 * Math.max(0, f - 6.2)) - (f < 5.6 ? 1.5 : 0) + (bot.push > 0.5 ? 1.2 : 0)));
+    }
+    if (u < 8 && v > 14 && dx * dx + dz * dz < 25) {
+      stuck = true;
+      yields = f > 0.3 || f > -0.3 && o.id < c.id;
+      shove = Math.sign(side || 1);
+    }
+  }
+  bot.off = bot.off ?? c.d;
+  bot.off += (want - bot.off) * (bot.plan === 1 ? 0.06 : 0.04);
+  if (rub) {
+    const to = c.d + rub * (u < 15 ? 2.2 : 1.1);
+    if ((to - bot.off) * rub > 0) bot.off += (to - bot.off) * 0.3;
+  }
+  bot.jam = stuck ? (bot.jam || 0) + 1 : Math.max(0, (bot.jam || 0) - 3);
+  if (bot.jam > 60) {
     bot.jam = 0;
-    bot.lift = 45;
+    if (yields) bot.lift = 45;
+    else bot.off = c.d - shove * 2.4;
   }
   if (bot.lift > 0) {
     bot.lift--;
     return { steer: 0, throttle: 0, brake: u > 0.5 ? 1 : 0 };
   }
-  return { steer, throttle: u < v ? 1 : u < v + 1 ? 0.4 : 0, brake: u > v + 1.5 ? clamp((u - v) / 5, 0.2, 1) : 0 };
+  const boost = gap > 90 && u > 35 && !bot.done && (ahead && af < 26 ? c.ers > 0.12 : behind ? c.ers > 0.3 : c.ers > 0.85);
+  return { ...aim(t, c, clamp(bot.off, -HALF + 1.2, HALF - 1.2), Ld), throttle: u < v ? 1 : u < v + 1 ? 0.4 : 0, brake: u > v + 1.5 ? clamp((u - v) / 4.5, 0.2, 1) : 0, boost };
 }
 
 // src/shared/track.js
@@ -5805,7 +5971,7 @@ var length = (P) => {
   }
   return L;
 };
-function smooth(P, passes) {
+function smooth2(P, passes) {
   const n = P.length;
   for (let k = 0; k < passes; k++) {
     const Q = P.map((p) => [p[0], p[1]]);
@@ -6015,11 +6181,11 @@ function buildTrack(points, flip = false, start = 0) {
     const last = round >= 13;
     fixed = [];
     let Q = resample(P.map((p) => [(p[0] - cx) * k, (p[1] - cy) * k]), st);
-    Q = smooth(Q, 5 + (round > 4 ? (round - 4) ** 2 * 5 : 0));
+    Q = smooth2(Q, 5 + (round > 4 ? (round - 4) ** 2 * 5 : 0));
     if (round > 8) fatten(Q, 45 * (round - 8));
     if (last) {
       const n = Q.length;
-      Q = resample(smooth(resample(Q, length(Q) / 60), 6 + (round - 13) * 40), st);
+      Q = resample(smooth2(resample(Q, length(Q) / 60), 6 + (round - 13) * 40), st);
     }
     const L0 = length(Q);
     if (!(L0 > 60)) return { ok: false, msg: "Draw a bigger loop." };
@@ -6034,7 +6200,7 @@ function buildTrack(points, flip = false, start = 0) {
     }
     const tight = [];
     {
-      const K = curvature(smooth(Q.map((q) => q.slice()), 1)), n = Q.length;
+      const K = curvature(smooth2(Q.map((q) => q.slice()), 1)), n = Q.length;
       for (let i = 0; i < n; i++) if (Math.abs(K[i]) > 1 / (RMIN - 2) && Math.abs(K[i]) >= Math.abs(K[mod(i - 1, n)]) && Math.abs(K[i]) > Math.abs(K[(i + 1) % n])) tight.push(Q[i].slice());
     }
     Q = openCorners(Q, st);
@@ -6043,7 +6209,7 @@ function buildTrack(points, flip = false, start = 0) {
       if (shortArc(c, Q.length, st) > 48) fixed.push([c.x, c.y]);
       Q = untangle(Q, c, st);
       if (Q.length < 24) return false;
-      Q = openCorners(smooth(resample(Q, st), 4), st);
+      Q = openCorners(smooth2(resample(Q, st), 4), st);
       X = verdicts(crossings(Q), Q.length, st);
       return true;
     };
@@ -6056,14 +6222,14 @@ function buildTrack(points, flip = false, start = 0) {
     if (!alive || X.some((c) => !c.bridge)) continue;
     for (let r = 0; r < 60; r++) {
       if (!tooClose(Q, st, X, true)) break;
-      smooth(Q, 1);
+      smooth2(Q, 1);
       if (r % 6 === 5) {
         Q = openCorners(resample(Q, st), st);
         X = crossings(Q);
       }
     }
     Q = openCorners(resample(Q, st), st);
-    Q = smooth(resample(Q, DS), 4);
+    Q = smooth2(resample(Q, DS), 4);
     Q = resample(Q, DS);
     X = verdicts(crossings(Q), Q.length, DS);
     const L = length(Q), close = tooClose(Q, DS, X, false);
@@ -6091,7 +6257,7 @@ function buildTrack(points, flip = false, start = 0) {
     let h = solveHeights(Q, X, DS);
     if (!h) {
       const c = X.sort((a, b) => shortArc(a, Q.length, DS) - shortArc(b, Q.length, DS))[0];
-      Q = openCorners(smooth(resample(untangle(Q, c, DS), DS), 6), DS);
+      Q = openCorners(smooth2(resample(untangle(Q, c, DS), DS), 6), DS);
       fixed.push([c.x, c.y]);
       X = verdicts(crossings(Q), Q.length, DS);
       if (X.some((c2) => !c2.bridge) || (h = tooClose(Q, DS, X, false)) && h.d < SEP - 2.2 || !(h = solveHeights(Q, X, DS))) continue;
@@ -6231,13 +6397,26 @@ function hydrate(t) {
   const cap = v.slice();
   t.brake = new Uint8Array(n);
   for (let k = 0; k < 2; k++) for (let i = n - 1; i >= 0; i--) {
-    const m = Math.sqrt(v[(i + 1) % n] ** 2 + 2 * BRAKE_A * 0.82 * seg(i));
+    const m = Math.sqrt(v[(i + 1) % n] ** 2 + 2 * (BRAKE_A + BRAKE_B * v[(i + 1) % n] ** 2) * 0.8 * seg(i));
     if (m < v[i]) v[i] = m;
   }
   for (let i = 0; i < n; i++) {
     const m = v[(i + 1) % n];
     t.brake[i] = v[i] < cap[i] - 1 && m < v[i] - 0.15 ? 1 : 0;
   }
+  t.nx = new Uint16Array(n);
+  if (t.cn.length) for (let i = 0; i < n; i++) {
+    let b = 0, m = 1e9;
+    t.cn.forEach(([c], k) => {
+      const d2 = (c - i + n) % n;
+      if (d2 < m) {
+        m = d2;
+        b = k;
+      }
+    });
+    t.nx[i] = b;
+  }
+  t.pit = pitLane(t);
   t.v = v;
   t.corners = t.cn.length;
   t.trap = Math.round(n * 0.12);
@@ -6249,6 +6428,26 @@ function hydrate(t) {
     }
   }
   return t;
+}
+function pitLane(t) {
+  const n = t.n, run = (side, wide) => {
+    const ok = (i) => t.h[mod(i, n)] < 0.6 && (!wide || (side > 0 ? t.lr : t.ll)[mod(i, n)] > HALF + 5.8), most = Math.min(140, t.len * 0.14);
+    let a = 0, b = 0;
+    while (a * t.ds < most && ok(-a - 1)) a++;
+    while (b * t.ds < 100 && ok(b + 1)) b++;
+    return { side, wide, from: -a * t.ds, to: b * t.ds };
+  };
+  const L = (p2) => p2.to - p2.from, fits = (p2) => p2.from < -50 && p2.to > 30 && L(p2) > 125;
+  let p = [run(1, true), run(-1, true)].sort((a, b) => L(b) - L(a))[0];
+  if (!fits(p)) p = { ...run(1, false), wide: false };
+  if (L(p) < 110) {
+    p.from = -80;
+    p.to = 60;
+  }
+  p.lane = p.wide ? HALF + 2.1 : HALF - 1.9;
+  p.box = p.wide ? HALF + 4.45 : HALF - 0.6;
+  p.gap = Math.min(7.5, (L(p) - 85) / 9);
+  return p;
 }
 
 // src/shared/presets.js
@@ -6302,7 +6501,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
   }
   for (const w of READY) wall.push({ ...w });
   for (const w of wall) if (recs[w.id]) w.rec = recs[w.id];
-  const set = { laps: 3, grid: 6, pace: "quick", time: "day", ...rules };
+  const set = { laps: 3, grid: 6, pace: "quick", time: "day", wear: "normal", pens: true, kind: "race", ...rules };
   let nextId2 = 1, nextTrack = 1, leader = 0, race = null, phase = "lobby";
   const send = (p, o) => {
     if (p.ws?.open) p.ws.send(JSON.stringify(o));
@@ -6460,6 +6659,9 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
         if (!boss) return;
         if (LAPS.includes(m.laps)) set.laps = m.laps;
         if (GRIDS.includes(m.grid)) set.grid = m.grid;
+        if (Object.hasOwn(WEARS, m.wear)) set.wear = m.wear;
+        if (typeof m.pens === "boolean") set.pens = m.pens;
+        if (m.kind === "race" || m.kind === "practice") set.kind = m.kind;
         if (Object.hasOwn(PACES, m.pace)) set.pace = m.pace;
         if (TIMES.includes(m.time)) set.time = m.time;
         return lobby();
@@ -6481,18 +6683,37 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       case "loaded":
         p.loaded = true;
         return maybeGo();
+      case "tyre":
+        if (TYRES[m.ty]) {
+          p.ty = m.ty;
+          const c = race?.cars.find((c2) => c2.id === p.id);
+          if (c && !(race.goAt && now() > race.goAt)) fit(c, m.ty);
+        }
+        return;
+      case "pitin":
+      case "pitout": {
+        const c = race?.cars.find((c2) => c2.id === p.id);
+        if (!c || c.auto || !TYRES[m.ty] || now() - (c.pitAt || -9e9) < 1e3) return;
+        if (m.t === "pitout") c.pitAt = now();
+        return pitted(c, m.t === "pitout", m.ty);
+      }
       case "ghost": {
         const w = wall.find((x) => x.id === m.id);
         if (!w?.rec || w.rec.pid !== p.id || w.rec.ms !== m.ms || !Array.isArray(m.d) || m.d.length > 7200 || m.d.length % 3 || !m.d.every(Number.isFinite)) return;
         w.rec.ghost = m.d;
         return;
       }
+      case "touch": {
+        const a = race?.cars.find((c) => c.id === p.id), b = race?.cars.find((c) => c.id === m.id);
+        if (!race?.pens || phase !== "race" || !a || !b || a === b || a.auto || ![m.v, m.f, m.along].every(Number.isFinite) || Math.hypot(a.x - b.x, a.z - b.z) > 25 || a.pit || b.pit || (a.flags | b.flags) & F_PIT) return;
+        return contact(a, b, m, now());
+      }
       case "back": {
         const c = race?.cars.find((c2) => c2.id === p.id);
         if (c && c.auto && !c.done) {
           c.auto = false;
           c.at = now();
-          send(p, { t: "control", x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi });
+          send(p, { t: "control", x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi, ty: c.ty, w: c.w, ers: c.ers, pen: c.pen });
         }
         return;
       }
@@ -6508,16 +6729,16 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     }
   }
   const BOTS = [
-    { name: "Okafor", how: "Sits close and looks for a gap at every corner.", hunt: 1 },
-    { name: "Lindqvist", how: "Hard to pass. Covers the inside.", guard: 1 },
-    { name: "Moreau", how: "The same lap, every lap.", flat: 1 },
-    { name: "Tanaka", how: "Quick, and sometimes too quick.", wild: 1 },
-    { name: "Haddad", how: "Gets faster when the end is in sight.", late: 1 },
-    { name: "Pires", how: "Best starts on the grid.", jump: 1 },
-    { name: "Novak", how: "Races clean and leaves you room.", clean: 1 },
-    { name: "Baines", how: "Slow to start, then relentless.", late: 1, hunt: 1 },
-    { name: "Iyer", how: "Brakes later than is sensible.", wild: 1, hunt: 1 },
-    { name: "Duval", how: "Never puts a wheel wrong.", flat: 1, clean: 1 }
+    { name: "Okafor", how: "Sits close and looks for a gap at every corner.", hunt: 1, aggr: 0.7, push: 0.4 },
+    { name: "Lindqvist", how: "Hard to pass. Covers the inside.", guard: 1, def: 0.85, push: 0.6 },
+    { name: "Moreau", how: "The same lap, every lap.", flat: 1, slip: 4e-3 },
+    { name: "Tanaka", how: "Quick, and sometimes too quick.", wild: 1, aggr: 0.6, slip: 0.07 },
+    { name: "Haddad", how: "Gets faster when the end is in sight.", late: 1, aggr: 0.5 },
+    { name: "Pires", how: "Best starts on the grid.", jump: 1, def: 0.5 },
+    { name: "Novak", how: "Races clean and leaves you room.", clean: 1, aggr: 0.3, push: 0 },
+    { name: "Baines", how: "Slow to start, then relentless.", late: 1, hunt: 1, aggr: 0.6, push: 0.5 },
+    { name: "Iyer", how: "Brakes later than is sensible.", wild: 1, hunt: 1, aggr: 0.85, push: 0.7, slip: 0.055 },
+    { name: "Duval", how: "Never puts a wheel wrong.", flat: 1, clean: 1, aggr: 0.3, push: 0.1, slip: 3e-3 }
   ];
   function pickTrack(force) {
     const f = wall.find((w) => w.id === force);
@@ -6536,7 +6757,11 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       const c = newCar(200 + k);
       const b = names[k];
       c.how = b.how;
-      c.bot = { ...b, base: PACES[set.pace] * (1 - k * 7e-3), pace: 0.8, lane: b.guard ? 1.1 : (k % 5 - 2) * 0.5, react: b.jump ? 0 : 120 + Math.random() * 380 };
+      c.bot = { ...b, base: PACES[set.pace] * (1 - k * 7e-3), pace: 0.8, lane: b.guard ? 1.1 : (k % 5 - 2) * 0.5, react: b.jump ? 0 : 120 + Math.random() * 380, stopAt: 0.74 + Math.random() * 0.12, form: 0 };
+      if (set.pace === "easy") {
+        c.bot.aggr = (b.aggr ?? 0.4) * 0.45;
+        c.bot.push = (b.push ?? 0.3) * 0.4;
+      }
       c.name = b.name;
       c.color = spare[k];
       cars.push(c);
@@ -6545,12 +6770,19 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       const c = newCar(p.id);
       c.name = p.name;
       c.color = p.color;
-      c.bot = { base: 0.9, pace: 0.9, lane: 0, react: 0 };
+      c.bot = { base: 0.9, pace: 0.9, lane: 0, react: 0, tame: 1 };
       c.human = true;
       cars.push(c);
     }
+    const far = set.laps * track.len, wm = WEARS[set.wear], practice = set.kind === "practice";
     cars.forEach((c, k) => {
       placeOnGrid(track, c, k);
+      fit(c, c.human ? players.get(c.id)?.ty ?? 1 : startTyre(far, wm), wm);
+      c.pen = 0;
+      c.pits = 0;
+      c.cuts = 0;
+      c.used = [c.ty];
+      c.noted = 0;
       c.slot = k;
       c.auto = !c.human;
       c.stamp = c.at = 0;
@@ -6567,17 +6799,17 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       c.cut = false;
     });
     for (const p of humans) p.loaded = false;
-    race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
+    race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: practice ? 999 : set.laps, practice, pens: set.pens && !practice, wm, inc: [], pairs: /* @__PURE__ */ new Map(), time: set.time, goAt: 0, made: now(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
     phase = "race";
     lobby();
     all(raceMsg());
   }
-  const raceMsg = () => ({ t: "race", id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, wall: race.wallId, env: race.w.env, desc: race.w.desc || "", rec: race.w.rec ? { name: race.w.rec.name, ms: race.w.rec.ms, ghost: race.w.rec.ghost || null } : null, laps: race.laps, time: race.time, cars: race.cars.map((c) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot, how: c.how })) });
+  const raceMsg = () => ({ t: "race", id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, wall: race.wallId, env: race.w.env, desc: race.w.desc || "", rec: race.w.rec ? { name: race.w.rec.name, ms: race.w.rec.ms, ghost: race.w.rec.ghost || null } : null, laps: race.laps, practice: race.practice, pens: race.pens, wm: race.wm, time: race.time, cars: race.cars.map((c) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot, how: c.how, ty: c.ty })) });
   function maybeGo() {
     if (!race || race.goAt || phase !== "race") return;
     const w = online().filter((p) => race.cars.some((c) => c.id === p.id) && !p.loaded);
     if (w.length && now() - race.made < 15e3) return;
-    race.goAt = now() + (watch ? 400 : 8200);
+    race.goAt = now() + (watch ? 400 : race.practice ? 5200 : 8200);
     for (const c of race.cars) c.at = race.goAt;
     all({ t: "go", at: race.goAt });
   }
@@ -6608,10 +6840,11 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     const lapped = advance(race.track, c), L = race.track.len, S = L / 3;
     if (c.done) return;
     if (c.speed > c.top) c.top = c.speed;
-    if (!c.cut && Math.abs(c.d) > LIMIT && c.speed > 12 && c.prog > 0) {
+    if (!c.cut && Math.abs(c.d) > LIMIT && c.speed > 12 && c.prog > 0 && !(c.flags & F_PIT) && c.pit < 2) {
       c.cut = true;
       const p2 = players.get(c.id);
       if (p2 && !c.auto) send(p2, { t: "cut" });
+      strike(c);
     }
     for (let b = Math.floor(prev / S) + 1; b <= Math.floor(c.prog / S); b++) if (b >= 1 && b > c.sb) {
       const at2 = t0 + (t1 - t0) * Math.min(1, Math.max(0, (b * S - prev) / (c.prog - prev || 1))) - race.goAt, ms2 = Math.round(at2 - c.sAt), k = (b - 1) % 3;
@@ -6656,16 +6889,90 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       if (c.human) race.humanIn = true;
     }
   }
+  const total = (c) => c.done + c.pen * 1e3;
+  function penalise(c, sec, why) {
+    if (!race.pens || c.done && race.fin) return;
+    c.pen += sec;
+    all({ t: "pen", id: c.id, sec, why, pen: c.pen });
+  }
+  function strike(c) {
+    if (!race.pens) return;
+    c.cuts++;
+    if (c.cuts === 3) all({ t: "warn", id: c.id });
+    else if (c.cuts > 3) penalise(c, 5, "track limits");
+  }
+  function contact(a, b, h, at) {
+    if (h.v < 5.5) return;
+    const key = Math.min(a.id, b.id) * 1e3 + Math.max(a.id, b.id);
+    if (at - (race.pairs.get(key) || -9e9) < 5e3) return;
+    race.pairs.set(key, at);
+    all({ t: "hit", a: a.id, b: b.id, v: Math.round(h.v) });
+    if (Math.abs(h.f) < 1.6 || h.along < 4 || at - race.goAt < 7e3) return;
+    const front = h.f > 0 ? a : b, rear = h.f > 0 ? b : a;
+    race.inc.push({ at: at + 2e3, front, rear, v: h.along, u: front.speed, off: front.flags & F_OFF });
+  }
+  function watchContact(at) {
+    if (!race.pens) return;
+    const C = race.cars;
+    for (let i = 0; i < C.length; i++) for (let j = i + 1; j < C.length; j++) {
+      const h = touch(C[i], C[j]);
+      if (h) contact(C[i], C[j], h, at);
+    }
+    while (race.inc.length && race.inc[0].at < at) {
+      const q = race.inc.shift(), f = q.front;
+      if (f.done || q.rear.done || q.off) continue;
+      if (at - (q.rear.judged || -9e9) < 12e3) continue;
+      if (f.flags & F_OFF && f.prog < q.rear.prog + 40 || f.speed < q.u * 0.5 && f.speed < safeHere(f) * 0.5 || q.v > 9 && f.prog < q.rear.prog) {
+        q.rear.judged = at;
+        penalise(q.rear, q.v > 15 ? 10 : 5, "causing a collision");
+      }
+    }
+  }
+  const safeHere = (c) => race.track.v[c.i];
+  function startTyre(far, wm) {
+    const r = Math.random();
+    if (!wm) return r < 0.5 ? 0 : 1;
+    const life = (k) => TYRES[k].life / wm;
+    return far < life(0) * 0.95 ? r < 0.75 ? 0 : 1 : far < life(1) ? r < 0.35 ? 0 : r < 0.9 ? 1 : 2 : r < 0.4 ? 0 : r < 0.8 ? 1 : 2;
+  }
+  function plan(c) {
+    const wm = race.wm, left = race.laps * race.track.len - c.prog;
+    if (!wm || c.done || c.box || c.pit || race.practice) return;
+    const end = c.w + left / (TYRES[c.ty].life / wm);
+    if (c.w > c.bot.stopAt && end > 1.12 && left > race.track.len * 1.1) {
+      c.box = true;
+      c.next = left < TYRES[0].life / wm * 0.9 ? 0 : left < TYRES[1].life / wm ? 1 : 2;
+    }
+  }
+  function pitted(c, out, ty) {
+    if (!out) return all({ t: "pitin", id: c.id });
+    c.pits++;
+    const served = c.pen;
+    c.pen = 0;
+    if (c.human && !c.auto) {
+      c.ty = ty;
+      c.w = 0;
+    }
+    c.used.push(c.ty);
+    all({ t: "pitout", id: c.id, ty: c.ty, served });
+  }
   function standings() {
-    const o = [...race.cars].sort((a, b) => a.done && b.done ? a.done - b.done : a.done ? -1 : b.done ? 1 : b.prog - a.prog || a.slot - b.slot);
+    const o = [...race.cars].sort((a, b) => race.practice ? (a.best || 9e9) - (b.best || 9e9) || a.slot - b.slot : a.done && b.done ? total(a) - total(b) : a.done ? -1 : b.done ? 1 : b.prog - a.prog || a.slot - b.slot);
     return o;
   }
   function finish2() {
+    if (!race.practice && race.cars.some((c) => c.done)) {
+      for (const c of race.cars) if (!c.done) {
+        const t = now() - race.goAt;
+        c.done = Math.round(t + Math.max(0.1, race.laps * race.track.len - c.prog) / Math.max(15, c.prog / t * 1e3) * 1e3);
+        c.proj = true;
+      }
+    }
     const o = standings();
     phase = "results";
-    const w = o.find((c) => c.done && c.human) && o[0].human ? players.get(o[0].id) : null;
+    const w = o.find((c) => c.done && c.human && !c.proj) && o[0].human ? players.get(o[0].id) : null;
     if (w) w.wins++;
-    race.results = { t: "results", name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done, best: Math.round(c.best), lap: c.lap, laps: c.laps, hist: c.hist, top: Math.round(c.top * 3.6), slot: c.slot + 1 })) };
+    race.results = { t: "results", name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done && total(c), proj: c.proj, pen: c.pen, pits: c.pits, used: c.used, best: Math.round(c.best), lap: c.lap, laps: c.laps, hist: c.hist, top: Math.round(c.top * 3.6), slot: c.slot + 1 })) };
     all(race.results);
     lobby();
   }
@@ -6685,10 +6992,10 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     if (race && phase === "race" && t - slowT > 250) {
       slowT = t;
       maybeGo();
-      const o = standings(), L = race.track.len, ord = o.map((c) => [c.id, c.lap, Math.round(c.prog), c.done]);
+      const o = standings(), L = race.track.len, ord = o.map((c) => [c.id, c.lap, Math.round(c.prog), c.done, c.pen, c.ty, c.pits, Math.round(c.best || 0)]);
       all({ t: "ord", o: ord });
       const hum = race.cars.filter((c) => c.human), cars0 = () => race.cars;
-      if (race.goAt && ((hum.length ? hum : cars0()).every((c) => c.done || c.human && !players.get(c.id)?.ws) || race.endAt && now() > race.endAt)) {
+      if (race.goAt && !(race.practice && hum.some((c) => players.get(c.id)?.ws)) && ((hum.length ? hum : cars0()).every((c) => c.done || c.human && !players.get(c.id)?.ws) || race.endAt && now() > race.endAt)) {
         if (!race.fin) race.fin = now() + 2500;
         else if (now() > race.fin) finish2();
       }
@@ -6709,13 +7016,24 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
         else continue;
       }
       const b = c.bot, since = at - race.goAt, frac = c.prog / (race.laps * track.len), prev = c.prog;
-      if (!c.done) b.pace = b.base * (1 + (b.late ? -0.02 + 0.05 * Math.max(0, frac) : 0) + (b.wild ? 0.025 * Math.sin(since / 5200 + c.slot * 2) + 0.012 : 0) + (b.flat ? 6e-3 : 0));
-      const inp = botInput(track, c, b, seen);
+      if (!c.done) b.pace = b.base * (1 + (b.late ? -0.02 + 0.05 * Math.max(0, frac) : 0) + (b.wild ? 0.025 * Math.sin(since / 5200 + c.slot * 2) + 0.012 : 0) + (b.flat ? 6e-3 : 0) + (b.form || 0));
+      if (!c.human && c.lap !== b.lapSeen) {
+        b.lapSeen = c.lap;
+        b.form = b.flat ? 0 : Math.max(-0.012, Math.min(0.012, (b.form || 0) + (Math.random() - 0.5) * 0.014));
+      }
+      if (!c.human) plan(c);
+      const was = c.pit;
+      const inp = pitInput(track, c, STEP) || botInput(track, c, b, seen);
+      if (c.pit === 2 && was < 2) pitted(c, false);
+      if (c.served) {
+        c.served = false;
+        pitted(c, true, c.ty);
+      }
       if (since < b.react) inp.throttle = 0;
       else if (b.jump && since < 3500) inp.throttle = 1;
       stepCar(track, c, inp, STEP, towFrom(c, seen) * (b.hunt ? 1.25 : 1));
       for (const o of seen) if (o !== c) bump(c, o, o.auto ? 0.5 : 1);
-      c.stuck = Math.abs(c.speed) < 2 ? c.stuck + STEP : 0;
+      c.stuck = Math.abs(c.speed) < 2 && c.pit < 2 ? c.stuck + STEP : 0;
       if (c.stuck > 2.5) {
         recover(track, c);
         c.stuck = 0;
@@ -6723,6 +7041,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       c.stamp = Math.round(at);
       passLine(c, prev, at - STEP * 1e3, at);
     }
+    watchContact(at);
   }
   function snapshot() {
     buf.setUint8(0, 2);
@@ -6771,7 +7090,7 @@ function startHub(o) {
     for (const r of rooms.values()) r.tick();
   }, 4);
   setInterval(() => {
-    for (const g of dirty) publish(g);
+    if (dirty.size) publish();
     dirty.clear();
   }, 400);
   setInterval(() => {
@@ -6783,7 +7102,7 @@ function startHub(o) {
     }
   }, 5e3);
 }
-function openRoom(group, name, main = false) {
+function openRoom(group, name, main = false, by = null) {
   if (rooms.size >= 300) return null;
   let code;
   do
@@ -6793,6 +7112,8 @@ function openRoom(group, name, main = false) {
     const s = byToken(token);
     if (s) toHall(s, "You were removed from the room.");
   } });
+  r.by = by;
+  r.near = by?.near || "";
   rooms.set(code, r);
   return r;
 }
@@ -6832,19 +7153,24 @@ function drop(s) {
   }
 }
 var status = (s) => !s.room ? "free" : s.room.phase === "lobby" ? "room" : "racing";
-function view(group) {
+function view(group, near) {
+  const listed = (r) => r.group === group || near && r.near === near && r.by?.visible;
   return {
     people: [...sessions].filter((s) => s.group === group && s.visible).slice(0, 80).map((s) => ({ id: s.id, name: s.name, color: s.color, state: status(s), room: s.room?.code || "" })),
-    rooms: [...rooms.values()].filter((r) => r.group === group && r.count).slice(0, 40).map((r) => ({ code: r.code, name: r.name, n: r.count, phase: r.phase, full: r.full() }))
+    rooms: [...rooms.values()].filter((r) => listed(r) && r.count).sort((a, b) => (b.group === group) - (a.group === group)).slice(0, 40).map((r) => ({ code: r.code, name: r.name, n: r.count, phase: r.phase, full: r.full(), near: r.group !== group }))
   };
 }
 var hallMsg = (s, v) => ({ t: "hall", me: s.id, visible: s.visible, people: v.people, rooms: v.rooms });
-var hallFor = (s) => tell(s, hallMsg(s, view(s.group)));
-function publish(group) {
-  const v = view(group);
-  for (const s of sessions) if (s.group === group && status(s) !== "racing") tell(s, hallMsg(s, v));
+var hallFor = (s) => tell(s, hallMsg(s, view(s.group, s.near)));
+function publish() {
+  const made = /* @__PURE__ */ new Map(), towns = new Set([...sessions].filter((s) => dirty.has(s.group)).map((s) => s.near).filter(Boolean));
+  for (const s of sessions) if ((dirty.has(s.group) || towns.has(s.near)) && status(s) !== "racing") {
+    const k = s.group + "|" + s.near;
+    if (!made.has(k)) made.set(k, view(s.group, s.near));
+    tell(s, hallMsg(s, made.get(k)));
+  }
 }
-function join(ws, group) {
+function join(ws, group, near = "") {
   let me = null;
   const born = { seen: now() };
   const timer = setTimeout(() => {
@@ -6888,7 +7214,7 @@ function join(ws, group) {
   };
   function hello(m) {
     const token = clean(m.token, 60) || String(Math.random()), old = byToken(token);
-    const s = { id: nextId++, token, group, ws, name: clean(m.name, 12) || "Racer", color: Number.isInteger(m.color) ? m.color : nextId % 10, room: null, player: null, visible: m.visible !== false, seen: now(), asked: /* @__PURE__ */ new Map(), mute: /* @__PURE__ */ new Map() };
+    const s = { id: nextId++, token, group, near, ws, name: clean(m.name, 12) || "Racer", color: Number.isInteger(m.color) ? m.color : nextId % 10, room: null, player: null, visible: m.visible !== false, seen: now(), asked: /* @__PURE__ */ new Map(), mute: /* @__PURE__ */ new Map() };
     if (old) {
       sessions.delete(old);
       drop(old);
@@ -6929,7 +7255,7 @@ function handle(s, m) {
       dirty.add(s.group);
       return hallFor(s);
     case "open": {
-      const r = openRoom(s.group, `${s.name}'s room`);
+      const r = openRoom(s.group, `${s.name}'s room`, false, s);
       if (r) put(s, r);
       return;
     }
@@ -7016,6 +7342,11 @@ function attach(server2, { vercel = false } = {}) {
     }
     return "net:" + ip;
   }
+  const nearOf = (q) => {
+    if (!vercel) return "";
+    const c = q.headers["x-vercel-ip-city"], k = q.headers["x-vercel-ip-country"];
+    return c && k ? `${k}:${c}` : "";
+  };
   const wss = new import_websocket_server.default({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
   server2.on("upgrade", (q, s, h) => {
     if (!/^\/(api\/)?ws$/.test(q.url.split("?")[0]) || wss.clients.size >= 2e3) return s.destroy();
@@ -7025,34 +7356,93 @@ function attach(server2, { vercel = false } = {}) {
         return ws.readyState === 1;
       }, get queued() {
         return ws.bufferedAmount;
-      } }, groupOf(q));
+      } }, groupOf(q), nearOf(q));
       ws.on("message", (d, bin) => c.message(bin ? d : d.toString(), bin));
       ws.on("close", c.close);
       ws.on("error", () => {
       });
     });
   });
-  return { PUBLIC: PUBLIC2 };
+  const pipes = /* @__PURE__ */ new Map();
+  function http2(q, r) {
+    const u = new URL(q.url, "http://x"), id = u.searchParams.get("s") || "";
+    if (!/^\/(api\/)?ws$/.test(u.pathname) || !/^[\w-]{16,60}$/.test(id)) return false;
+    if (q.method === "GET") {
+      if (pipes.has(id) || pipes.size > 1e3) {
+        r.writeHead(409);
+        r.end();
+        return true;
+      }
+      r.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+      r.write(":" + " ".repeat(2048) + "\n\n");
+      let open = true;
+      const c = join({ send: (d) => {
+        if (open) r.write(typeof d === "string" ? `data: ${d}
+
+` : `event: b
+data: ${Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString("base64")}
+
+`);
+      }, close: () => r.end(), get open() {
+        return open;
+      }, get queued() {
+        return r.writableLength;
+      } }, groupOf(q), nearOf(q));
+      pipes.set(id, c);
+      const end = () => {
+        if (!open) return;
+        open = false;
+        pipes.delete(id);
+        c.close();
+      };
+      r.on("close", end);
+      return true;
+    }
+    if (q.method === "POST") {
+      const c = pipes.get(id);
+      if (!c) {
+        r.writeHead(410);
+        r.end();
+        return true;
+      }
+      let b = "";
+      q.setEncoding("utf8");
+      q.on("data", (d) => {
+        b += d;
+        if (b.length > 65536) q.destroy();
+      });
+      q.on("end", () => {
+        for (const l of b.split("\n")) if (l) l[0] === "{" ? c.message(l, false) : c.message(Buffer.from(l, "base64"), true);
+        r.writeHead(204);
+        r.end();
+      });
+      return true;
+    }
+    return false;
+  }
+  return { PUBLIC: PUBLIC2, http: http2 };
 }
 
 // src/server/main.js
-var PACKED = typeof __EMBED__ === "undefined" ? null : __EMBED__;
+var sea = typeof __EMBED__ === "undefined" ? null : __EMBED__();
+var PACKED = sea && JSON.parse(sea.getAsset("files.json", "utf8"));
 var ROOT = PACKED ? "" : path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 var WANT = +(process.env.PORT || process.argv[2]) || 4455;
-var MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".mp3": "audio/mpeg", ".webmanifest": "application/manifest+json" };
+var MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".mp3": "audio/mpeg", ".wasm": "application/wasm", ".json": "application/json", ".webmanifest": "application/manifest+json" };
 var files = /* @__PURE__ */ new Map();
-for (const f of PACKED ? Object.keys(PACKED) : fs.readdirSync(ROOT)) {
-  const body = PACKED ? Buffer.from(PACKED[f], "base64") : fs.readFileSync(path.join(ROOT, f)), ext = path.extname(f);
-  files.set("/" + f, { body, type: MIME[ext] || "application/octet-stream", gz: /\.(js|css|html|svg)$/.test(f) ? zlib.gzipSync(body, { level: 9 }) : null });
+for (const f of PACKED || fs.readdirSync(ROOT)) {
+  const body = PACKED ? Buffer.from(sea.getRawAsset(f)) : fs.readFileSync(path.join(ROOT, f)), ext = path.extname(f);
+  files.set("/" + f, { body, type: MIME[ext] || "application/octet-stream", gz: /\.(js|css|html|svg|json|wasm)$/.test(f) ? zlib.gzipSync(body, { level: f.endsWith(".wasm") ? 5 : 9 }) : null });
 }
 files.set("/", files.get("/index.html"));
 var server = http.createServer((q, r) => {
+  if (/^\/ws\?/.test(q.url) && on.http(q, r)) return;
   const f = files.get(q.url.split("?")[0]);
   if (!f) {
     r.writeHead(404);
     return r.end("Not found");
   }
-  const h = { "Content-Type": f.type, "Cache-Control": /font|audio/.test(f.type) ? "max-age=604800" : "no-cache" };
+  const h = { "Content-Type": f.type, "Cache-Control": /font|audio|wasm|octet/.test(f.type) ? "max-age=604800" : "no-cache" };
   if (f.gz && /gzip/.test(q.headers["accept-encoding"] || "")) {
     h["Content-Encoding"] = "gzip";
     r.writeHead(200, h);
@@ -7080,7 +7470,26 @@ var urls = () => {
   const a = addresses();
   return (a.length ? a : ["localhost"]).map((ip) => `http://${ip}:${port}`);
 };
-var { PUBLIC } = attach(server);
+var on = attach(server);
+var { PUBLIC } = on;
+function openFirewall() {
+  const net2 = ['delete rule name=all program="' + process.execPath + '"', 'delete rule name="Chalk GP"', 'add rule name="Chalk GP" dir=in action=allow protocol=TCP localport=4455-4465 remoteip=localsubnet profile=any'].map((a) => "netsh advfirewall firewall " + a).join(" & ");
+  const c = spawn("powershell.exe", ["-NoProfile", "-Command", `Start-Process cmd.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '/c ${net2.replace(/'/g, "''")}'`], { stdio: "ignore" });
+  console.log("  Windows will ask for permission. Choose Yes, then reload the page on the phone.\n");
+  c.on("error", () => console.log("  Could not open the Windows prompt.\n"));
+  c.on("exit", (k) => console.log(k ? "  Nothing was changed.\n" : "  Done. Devices on this Wi-Fi can reach the game now.\n"));
+}
+function keys() {
+  if (process.platform !== "win32" || !process.stdin.isTTY) return;
+  console.log("  Phone can't open the page? Press F here to let it through the Windows firewall.\n");
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  process.stdin.on("data", (d) => {
+    const k = d.toString().toLowerCase();
+    if (k === "f") openFirewall();
+    else if (k === "") process.exit(0);
+  });
+}
 function banner() {
   const u = urls(), q = (0, import_qrcode_generator.default)(0, "L");
   q.addData(u[0]);
@@ -7104,7 +7513,7 @@ function banner() {
 
 ${s}`);
   if (u.length > 1) console.log("  If that address does not load, try:\n" + u.slice(1).map((x) => "     " + x).join("\n") + "\n");
-  console.log("  Playing on this computer too? Open the same address here.\n  Keep this window open while you play. Ctrl+C stops the game.\n");
+  console.log("  They tap Play friends, and you will see each other.\n  Playing on this computer too? Open the same address here.\n  Keep this window open while you play. Ctrl+C stops the game.\n");
 }
 server.on("error", (e) => {
   if (e.code === "EADDRINUSE" && !PUBLIC && port < WANT + 10) server.listen(++port, "0.0.0.0");
@@ -7128,6 +7537,7 @@ server.on("listening", () => {
   startHub({ urls: PUBLIC ? () => [] : urls, main: process.env.MAIN_ROOM === "1" });
   if (PUBLIC) return console.log(`Chalk GP is running in website mode on port ${port}.`);
   banner();
+  keys();
   if (!process.env.NO_OPEN) openBrowser();
 });
 server.listen(port, "0.0.0.0");

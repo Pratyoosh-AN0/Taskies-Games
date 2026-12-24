@@ -50,7 +50,7 @@ export function buildWorld(t, race, tier) {
   /* road, runoff, kerbs, walls */
   const road = new Geo(), grass = new Geo(), solid = new Geo(), fence = new Geo(), white = lin('#eceae4'), dark = lin('#7d7f85'), conc = lin('#a9a8a2'), kerbA = lin('#f3f1ea'), kerbB = lin(race.color === 7 ? '#ff6b5e' : COLORS[race.color] || '#ff6b5e'), g1 = lin(pal.grass), one = lin(pal.road), under = lin('#5f6066'), g2 = lin('#' + new THREE.Color(pal.grass).lerp(new THREE.Color(pal.grass2), .75).getHexString()), gravel = lin(race.time === 'dusk' ? '#6d6a68' : '#b8a37c'), metal = lin('#a7adb3'), metalD = lin('#6d7379'), kred = lin('#c4242f'), town = env === 'town';
   const open = new Uint8Array(n); for (let i = 0; i < n; i++) if (t.h[i] > 4) for (let j = 0; j < n; j++) if (t.h[i] - t.h[j] > 4 && (t.x[i] - t.x[j]) ** 2 + (t.z[i] - t.z[j]) ** 2 < 260) { open[i] = 1; break; }
-  const up = [0, 1, 0], E = HALF - .32;
+  const up = [0, 1, 0], E = HALF - .32, tar = lin(race.time === 'dusk' ? '#55575e' : '#7b7d83'), inPit = (i, s) => { const m = i * t.ds > t.len / 2 ? i * t.ds - t.len : i * t.ds; return t.pit.wide && s === t.pit.side && m > t.pit.from + 6 && m < t.pit.to - 6; };
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n, v0 = i * t.ds / 9, v1 = (i + 1) * t.ds / 9;
     const strip = (g, o0, u0, o1, u1, p0, q0, p1, q1, col, uv, nn) => g.quad(at(i, o0, u0), at(i, p0, q0), at(j, p1, q1), at(j, o1, u1), col, uv, nn);
@@ -62,7 +62,7 @@ export function buildWorld(t, race, tier) {
       ribbon(solid, E, 0, E, 0, HALF - .1, 0, HALF - .1, 0, white, null, up);
       const k = HALF + .75;
       ribbon(solid, HALF - .1, 0, HALF - .1, 0, k, kerb ? .06 : 0, k, kerb ? .06 : 0, kerb ? kc : one, null, up);
-      if (L0 > k + .05 || L1 > k + .05) { const a = at(i, s * k, 0), b = at(i, s * L0, 0), c = at(j, s * L1, 0), d = at(j, s * k, 0), uv = q => [q[0] / 14, q[2] / 14]; ribbon(grass, k, 0, k, 0, L0, 0, L1, 0, t.h[i] > .8 ? dark : town ? conc : Math.abs(curv[i]) > 1 / 95 && (curv[i] > 0 ? s < 0 : s > 0) ? gravel : (i >> 2) & 1 ? g1 : g2, [uv(a), uv(b), uv(c), uv(d)], up); }
+      if (L0 > k + .05 || L1 > k + .05) { const a = at(i, s * k, 0), b = at(i, s * L0, 0), c = at(j, s * L1, 0), d = at(j, s * k, 0), uv = q => [q[0] / 14, q[2] / 14]; ribbon(grass, k, 0, k, 0, L0, 0, L1, 0, t.h[i] > .8 ? dark : inPit(i, s) ? tar : town ? conc : Math.abs(curv[i]) > 1 / 95 && (curv[i] > 0 ? s < 0 : s > 0) ? gravel : (i >> 2) & 1 ? g1 : g2, [uv(a), uv(b), uv(c), uv(d)], up); }
       const H = .85, solidWall = town || t.h[i] > .5 || t.h[j] > .5;
       if (solidWall) { const pc = kerb && !town ? ((i >> 1) & 1 ? white : kred) : conc; ribbon(solid, L0, 0, L1, 0, L0, H, L1, H, pc); ribbon(solid, L0, H, L1, H, L0 + .35, H, L1 + .35, H, white, null, up); }
       else {   // steel guardrail: two ridges on posts
@@ -84,6 +84,10 @@ export function buildWorld(t, race, tier) {
     const back = 9 + s * 8 - 3, i = ((Math.round(-back / t.ds) % n) + n) % n, side = s % 2 ? 2.6 : -2.6, P = (o, a) => { const p = at(i, side + o, .02); return [p[0] + t.tx[i] * a, p[1], p[2] + t.tz[i] * a]; };
     paint.quad(P(-1.3, 0), P(1.3, 0), P(1.3, .16), P(-1.3, .16), white, null, up); for (const q of [-1.3, 1.14]) paint.quad(P(q, -1.3), P(q + .16, -1.3), P(q + .16, 0), P(q, 0), white, null, up);
   }
+  /* pit lane beside the start line: entry line, speed-limit line, one box per car */
+  { const P = t.pit, s = P.side, idx = m => ((Math.round(m / t.ds) % n) + n) % n, pw = (m, off, a, w, l, col) => { const i = idx(m), q = (o, b) => { const p = at(i, s * (off + o), .022); return [p[0] + t.tx[i] * b, p[1], p[2] + t.tz[i] * b]; }, k = s > 0 ? [q(0, a), q(w, a), q(w, a + l), q(0, a + l)] : [q(w, a), q(0, a), q(0, a + l), q(w, a + l)]; paint.quad(...k, col, null, up); };
+    if (P.wide) { for (let m = P.from + 26; m < P.to - 26; m += t.ds) pw(m, HALF + .82, 0, .18, t.ds + .05, white); for (const m of [P.from + 14, P.to - 30]) pw(m, HALF + .9, 0, 4.6, .5, lin('#ff3048')); }
+    const edge = P.wide ? P.box - 1.35 : HALF - 1.7; for (const c of race.cars) { const m = P.from + 40 + c.slot * P.gap, L = Math.min(5.2, P.gap - 1), col = lin(COLORS[c.color]); pw(m, edge, -L / 2, P.wide ? 2.5 : 1.5, .22, col); pw(m, edge, L / 2 - .2, P.wide ? 2.5 : 1.5, .22, col); pw(m, edge + (P.wide ? 2.3 : 1.3), -L / 2, .22, L, col); } }
   /* the chalk line itself: ideal path, red where you should be braking */
   const wear = new Geo(); for (let i = 0; i < n; i++) { const j = (i + 1) % n, w = 1.75, C = [1, 1, 1], q = k => Math.max(-HALF + 2.1, Math.min(HALF - 2.1, t.line[k])); wear.quad(at(i, q(i) - w, .012), at(i, q(i) + w, .012), at(j, q(j) + w, .012), at(j, q(j) - w, .012), C, [[0, i * .12], [1, i * .12], [1, i * .12 + .12], [0, i * .12 + .12]], up); }
   const line = new Geo(), lc = lin('#ffffff'), bc = lin('#ff3048');

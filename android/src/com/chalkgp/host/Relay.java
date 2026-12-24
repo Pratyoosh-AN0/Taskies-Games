@@ -75,15 +75,15 @@ public class Relay {
         String name = path.equals("/") ? "index.html" : path.substring(1); byte[][] f = name.matches("[A-Za-z0-9_-]+\\.[a-z0-9]+") ? file(name) : null;
         if (f == null) { out.write(utf("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")); out.flush(); return true; }
         boolean gz = f[1] != null && String.valueOf(h.get("accept-encoding")).contains("gzip"); byte[] b = gz ? f[1] : f[0];
-        String type = name.endsWith(".html") ? "text/html; charset=utf-8" : name.endsWith(".js") ? "text/javascript; charset=utf-8" : name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".woff2") ? "font/woff2" : name.endsWith(".mp3") ? "audio/mpeg" : "application/octet-stream";
+        String type = name.endsWith(".html") ? "text/html; charset=utf-8" : name.endsWith(".js") ? "text/javascript; charset=utf-8" : name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".woff2") ? "font/woff2" : name.endsWith(".mp3") ? "audio/mpeg" : name.endsWith(".wasm") ? "application/wasm" : name.endsWith(".json") ? "application/json" : "application/octet-stream";
         out.write(utf("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nCache-Control: no-cache\r\nContent-Length: " + b.length + (gz ? "\r\nContent-Encoding: gzip" : "") + "\r\n\r\n")); out.write(b); out.flush(); return true;
     }
     private byte[][] file(String name) {
         byte[][] f = cache.get(name); if (f != null) return f;
         try {
             InputStream in = files.open(name); ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[16384]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n); in.close();
-            byte[] raw = o.toByteArray(), zip = null; if (!name.matches(".*(woff2|mp3)")) { ByteArrayOutputStream z = new ByteArrayOutputStream(); GZIPOutputStream g = new GZIPOutputStream(z); g.write(raw); g.close(); zip = z.toByteArray(); }
-            f = new byte[][]{raw, zip}; cache.put(name, f); return f;
+            byte[] raw = o.toByteArray(), zip = null; if (!name.matches(".*(woff2|mp3|onnx|bin)")) { ByteArrayOutputStream z = new ByteArrayOutputStream(); GZIPOutputStream g = new GZIPOutputStream(z); g.write(raw); g.close(); zip = z.toByteArray(); }
+            f = new byte[][]{raw, zip}; if (raw.length < 20000000) cache.put(name, f); return f;
         } catch (IOException e) { return null; }
     }
     private void upgrade(Socket c, InputStream in, String path, Map<String, String> h) throws Exception {

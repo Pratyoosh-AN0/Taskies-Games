@@ -1,15 +1,28 @@
+// Stands in for a WebSocket on networks that block them: a held-open download for what the host
+// says, small uploads for what we say. Slower, but it gets through.
+class Pipe {
+  constructor(url) {
+    this.url = url + '?s=' + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); this.readyState = 0; this.out = []; this.state = null; this.busy = 0; this.bufferedAmount = 0;
+    const e = this.es = new EventSource(this.url); e.onopen = () => { if (this.readyState) return; this.readyState = 1; this.onopen?.(); }; e.onmessage = m => this.onmessage?.({ data: m.data }); e.addEventListener('b', m => { const s = atob(m.data), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); this.onmessage?.({ data: b.buffer }); }); e.onerror = () => this.close();
+  }
+  send(d) { if (this.readyState !== 1) return; if (typeof d === 'string') this.out.push(d); else this.state = btoa(String.fromCharCode(...new Uint8Array(d))); this.t ||= setTimeout(() => this.flush(), typeof d === 'string' ? 8 : 40); }
+  async flush() { this.t = 0; if (this.busy > 2) { this.t = setTimeout(() => this.flush(), 30); return; } const b = [...this.out, this.state].filter(Boolean).join('\n'); this.out = []; this.state = null; if (!b) return; this.busy++; try { const r = await fetch(this.url, { method: 'POST', body: b }); if (r.status === 410) this.close(); } catch { this.close(); } this.busy--; }
+  close() { if (this.readyState === 3) return; this.readyState = 3; clearTimeout(this.t); this.es.close(); setTimeout(() => this.onclose?.({}), 0); }
+}
 // One WebSocket to the host: JSON for the lobby, tiny binary packets for cars.
 export class Net {
-  constructor(on) { this.on = on; this.samples = []; this.offset = 0; this.rtt = 0; this.open = false; this.stop = false; }
+  constructor(on) { this.on = on; this.samples = []; this.offset = 0; this.rtt = 0; this.open = false; this.stop = false; this.slow = false; this.fails = 0; }
   connect(hello) {
     this.hello = hello; this.stop = false; clearTimeout(this.swapT); const ws = this.ws = this.dial(); let up = false;
-    ws.onopen = () => { up = true; this.open = true; this.samples = []; this.send({ t: 'hello', ...this.hello() }); this.sync(); this.on({ t: 'open' }); };
-    this.listen(ws); ws.onclose = () => this.lost(ws, up);
+    ws.onopen = () => { clearTimeout(giveUp); this.fails = 0; up = true; this.open = true; this.samples = []; this.send({ t: 'hello', ...this.hello() }); this.sync(); this.on({ t: 'open' }); };
+    // Blocked networks either refuse at once or never answer. Two failures, or six silent seconds, and we go the other way round.
+    const giveUp = setTimeout(() => { if (!up && this.ws === ws) { this.slow = !this.slow; ws.onclose = null; ws.close(); this.lost(ws, false); } }, 6000);
+    this.listen(ws); ws.onclose = () => { clearTimeout(giveUp); if (!up && ++this.fails >= 2) { this.fails = 0; this.slow = !this.slow; } this.lost(ws, up); };
     clearInterval(this.timer); this.timer = setInterval(() => this.ping(), 1000);
   }
-  dial() { const ws = new WebSocket((document.querySelector('meta[name=chalk-server]')?.content || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`) + '/ws'); ws.binaryType = 'arraybuffer'; return ws; }
+  dial() { const base = (document.querySelector('meta[name=chalk-server]')?.content || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`) + '/ws'; if (this.slow) return new Pipe(base.replace(/^ws/, 'http')); const ws = new WebSocket(base); ws.binaryType = 'arraybuffer'; return ws; }
   sync() { for (let i = 0; i < 6; i++) setTimeout(() => this.ping(), i * 90); }
-  lost(ws, wasUp) { if (this.ws !== ws) return; this.open = false; if (!this.stop) { this.on({ t: 'down' }); setTimeout(() => { if (this.ws === ws && !this.stop) this.connect(this.hello); }, wasUp ? 150 : 1200); } }
+  lost(ws, wasUp) { if (this.ws !== ws) return; this.open = false; if (!this.stop) { this.on({ t: 'down' }); setTimeout(() => { if (this.ws === ws && !this.stop) this.connect(this.hello); }, wasUp ? 150 : 500); } }
   listen(ws) {
     ws.onmessage = e => {
       if (this.ws !== ws) return;

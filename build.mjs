@@ -2,6 +2,8 @@ import { build } from 'esbuild';
 import fs from 'node:fs';
 fs.rmSync('public', { recursive: true, force: true }); fs.mkdirSync('public');
 await build({ entryPoints: ['src/client/main.js'], bundle: true, minify: true, format: 'esm', target: ['es2020', 'safari15'], outfile: 'public/game.js', legalComments: 'none' });
+await build({ entryPoints: ['src/client/tts.js'], bundle: true, minify: true, format: 'esm', target: ['es2020', 'safari15'], outfile: 'public/tts.js', legalComments: 'none' });
+fs.copyFileSync('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', 'public/ort.wasm'); for (const f of ['kitten.onnx', 'kitten-voice.bin', 'voice.bin', 'voice.json', 'KITTEN-LICENSE.txt']) fs.copyFileSync('assets/voice/' + f, 'public/' + f);
 await build({ entryPoints: ['src/client/host.js'], bundle: true, minify: true, format: 'iife', target: ['es2020'], outfile: 'public/host.js', legalComments: 'none' });
 await build({ entryPoints: ['src/server/main.js'], bundle: true, platform: 'node', format: 'esm', target: 'node20', outfile: 'server.js', legalComments: 'none',
   banner: { js: "import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);" } });

@@ -1,9 +1,9 @@
 // One room: lobby, votes, bots, stopwatch and car relay. It knows nothing about
 // sockets, so the same file runs under Node, in the Windows exe and inside the
 // Android app. hub.js decides who is in which room.
-import { MAX_PLAYERS, COLORS, LAPS, GRIDS, PACES, TIMES, STEP, SEND_HZ, F_AUTO, ENVS, LIMIT } from './const.js';
+import { MAX_PLAYERS, COLORS, LAPS, GRIDS, PACES, TIMES, STEP, SEND_HZ, F_AUTO, F_OFF, F_PIT, F_LOCK, ENVS, LIMIT, WEARS } from './const.js';
 import { buildTrack, packTrack } from './track.js';
-import { newCar, placeOnGrid, stepCar, locate, advance, bump, towFrom, botInput, recover } from './sim.js';
+import { newCar, placeOnGrid, stepCar, locate, advance, bump, towFrom, botInput, recover, fit, pitInput, touch, TYRES } from './sim.js';
 import { PRESETS } from './presets.js';
 import { clock } from './clock.js';
 
@@ -19,7 +19,7 @@ export function createRoom(meta, { urls, onKick, onChange, extra = [], recs = {}
 const players = new Map();   // id -> {id, token, name, color, ws, wins, vote, loaded}
 const wall = []; for (const w of extra) { const b = buildTrack(w.pts, w.flip, w.start || 0); if (b.ok) wall.push({ by: '', color: 7, start: 0, ...w, ...info(b.track) }); }
 for (const w of READY) wall.push({ ...w }); for (const w of wall) if (recs[w.id]) w.rec = recs[w.id];
-const set = { laps: 3, grid: 6, pace: 'quick', time: 'day', ...rules };
+const set = { laps: 3, grid: 6, pace: 'quick', time: 'day', wear: 'normal', pens: true, kind: 'race', ...rules };
 let nextId = 1, nextTrack = 1, leader = 0, race = null, phase = 'lobby';
 
 const send = (p, o) => { if (p.ws?.open) p.ws.send(JSON.stringify(o)); };
@@ -94,28 +94,36 @@ function handle(p, m) {
     case 'set':
       if (!boss) return;
       if (LAPS.includes(m.laps)) set.laps = m.laps; if (GRIDS.includes(m.grid)) set.grid = m.grid;
+      if (Object.hasOwn(WEARS, m.wear)) set.wear = m.wear; if (typeof m.pens === 'boolean') set.pens = m.pens; if (m.kind === 'race' || m.kind === 'practice') set.kind = m.kind;
       if (Object.hasOwn(PACES, m.pace)) set.pace = m.pace; if (TIMES.includes(m.time)) set.time = m.time;
       return lobby();
     case 'start': if (boss && phase !== 'race') startRace(m.again ? race?.wallId : null); return;
     case 'restart': if (boss && race && online().length === 1) startRace(race.wallId); return;
     case 'lobby': if (boss && race) { race = null; phase = 'lobby'; for (const q of [...players.values()]) if (!q.ws) drop(q); all({ t: 'tolobby' }); lobby(); } return;
     case 'loaded': p.loaded = true; return maybeGo();
+    case 'tyre': if (TYRES[m.ty]) { p.ty = m.ty; const c = race?.cars.find(c => c.id === p.id); if (c && !(race.goAt && now() > race.goAt)) fit(c, m.ty); } return;
+    case 'pitin': case 'pitout': {   // your device drives its own stop and reports it
+      const c = race?.cars.find(c => c.id === p.id); if (!c || c.auto || !TYRES[m.ty] || now() - (c.pitAt || -9e9) < 1000) return; if (m.t === 'pitout') c.pitAt = now(); return pitted(c, m.t === 'pitout', m.ty); }
     case 'ghost': {   // the lap that set the record, for everyone to chase
       const w = wall.find(x => x.id === m.id); if (!w?.rec || w.rec.pid !== p.id || w.rec.ms !== m.ms || !Array.isArray(m.d) || m.d.length > 7200 || m.d.length % 3 || !m.d.every(Number.isFinite)) return;
       w.rec.ghost = m.d; return;
     }
-    case 'back': { const c = race?.cars.find(c => c.id === p.id); if (c && c.auto && !c.done) { c.auto = false; c.at = now(); send(p, { t: 'control', x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi }); } return; }
+    case 'touch': {   // cars bounce apart before the next position update, so each device reports its own contacts
+      const a = race?.cars.find(c => c.id === p.id), b = race?.cars.find(c => c.id === m.id); if (!race?.pens || phase !== 'race' || !a || !b || a === b || a.auto || ![m.v, m.f, m.along].every(Number.isFinite) || Math.hypot(a.x - b.x, a.z - b.z) > 25 || a.pit || b.pit || (a.flags | b.flags) & F_PIT) return; return contact(a, b, m, now()); }
+    case 'back': { const c = race?.cars.find(c => c.id === p.id); if (c && c.auto && !c.done) { c.auto = false; c.at = now(); send(p, { t: 'control', x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi, ty: c.ty, w: c.w, ers: c.ers, pen: c.pen }); } return; }
     case 'kick': if (boss && m.id !== p.id) { const q = players.get(m.id); if (q && phase === 'lobby') { q.ws ? onKick(q.token) : drop(q); lobby(); } } return;
   }
 }
 
 /* ---------- race ---------- */
+// aggr: how often they dive for a gap. def: how often they cover the inside. push: how little room
+// they leave. slip: how often they get a corner wrong.
 const BOTS = [
-  { name: 'Okafor', how: 'Sits close and looks for a gap at every corner.', hunt: 1 }, { name: 'Lindqvist', how: 'Hard to pass. Covers the inside.', guard: 1 },
-  { name: 'Moreau', how: 'The same lap, every lap.', flat: 1 }, { name: 'Tanaka', how: 'Quick, and sometimes too quick.', wild: 1 },
-  { name: 'Haddad', how: 'Gets faster when the end is in sight.', late: 1 }, { name: 'Pires', how: 'Best starts on the grid.', jump: 1 },
-  { name: 'Novak', how: 'Races clean and leaves you room.', clean: 1 }, { name: 'Baines', how: 'Slow to start, then relentless.', late: 1, hunt: 1 },
-  { name: 'Iyer', how: 'Brakes later than is sensible.', wild: 1, hunt: 1 }, { name: 'Duval', how: 'Never puts a wheel wrong.', flat: 1, clean: 1 }];
+  { name: 'Okafor', how: 'Sits close and looks for a gap at every corner.', hunt: 1, aggr: .7, push: .4 }, { name: 'Lindqvist', how: 'Hard to pass. Covers the inside.', guard: 1, def: .85, push: .6 },
+  { name: 'Moreau', how: 'The same lap, every lap.', flat: 1, slip: .004 }, { name: 'Tanaka', how: 'Quick, and sometimes too quick.', wild: 1, aggr: .6, slip: .07 },
+  { name: 'Haddad', how: 'Gets faster when the end is in sight.', late: 1, aggr: .5 }, { name: 'Pires', how: 'Best starts on the grid.', jump: 1, def: .5 },
+  { name: 'Novak', how: 'Races clean and leaves you room.', clean: 1, aggr: .3, push: 0 }, { name: 'Baines', how: 'Slow to start, then relentless.', late: 1, hunt: 1, aggr: .6, push: .5 },
+  { name: 'Iyer', how: 'Brakes later than is sensible.', wild: 1, hunt: 1, aggr: .85, push: .7, slip: .055 }, { name: 'Duval', how: 'Never puts a wheel wrong.', flat: 1, clean: 1, aggr: .3, push: .1, slip: .003 }];
 function pickTrack(force) {
   const f = wall.find(w => w.id === force); if (f) return f;
   const n = new Map(); for (const p of online()) if (p.vote) n.set(p.vote, (n.get(p.vote) || 0) + 1);
@@ -128,19 +136,20 @@ function startRace(force) {
   // Last race's winner starts at the back; bots fill the front rows.
   const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - .5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
   const used = new Set(humans.map(p => p.color)), spare = COLORS.map((_, i) => i).filter(i => !used.has(i)), names = roster ? roster.map(n => BOTS.find(b => b.name === n)).filter(Boolean) : [...BOTS].sort(() => Math.random() - .5);
-  for (let k = 0; k < nBots; k++) { const c = newCar(200 + k); const b = names[k]; c.how = b.how; c.bot = { ...b, base: PACES[set.pace] * (1 - k * .007), pace: .8, lane: b.guard ? 1.1 : (k % 5 - 2) * .5, react: b.jump ? 0 : 120 + Math.random() * 380 }; c.name = b.name; c.color = spare[k]; cars.push(c); }
-  for (const p of order) { const c = newCar(p.id); c.name = p.name; c.color = p.color; c.bot = { base: .9, pace: .9, lane: 0, react: 0 }; c.human = true; cars.push(c); }
-  cars.forEach((c, k) => { placeOnGrid(track, c, k); c.slot = k; c.auto = !c.human; c.stamp = c.at = 0; c.best = 0; c.last = 0; c.lap = 0; c.done = 0; c.stuck = 0; c.sb = c.sAt = 0; c.pbs = [0, 0, 0]; c.laps = []; c.hist = []; c.top = 0; c.cut = false; });
+  for (let k = 0; k < nBots; k++) { const c = newCar(200 + k); const b = names[k]; c.how = b.how; c.bot = { ...b, base: PACES[set.pace] * (1 - k * .007), pace: .8, lane: b.guard ? 1.1 : (k % 5 - 2) * .5, react: b.jump ? 0 : 120 + Math.random() * 380, stopAt: .74 + Math.random() * .12, form: 0 }; if (set.pace === 'easy') { c.bot.aggr = (b.aggr ?? .4) * .45; c.bot.push = (b.push ?? .3) * .4; } c.name = b.name; c.color = spare[k]; cars.push(c); }
+  for (const p of order) { const c = newCar(p.id); c.name = p.name; c.color = p.color; c.bot = { base: .9, pace: .9, lane: 0, react: 0, tame: 1 }; c.human = true; cars.push(c); }
+  const far = set.laps * track.len, wm = WEARS[set.wear], practice = set.kind === 'practice';
+  cars.forEach((c, k) => { placeOnGrid(track, c, k); fit(c, c.human ? players.get(c.id)?.ty ?? 1 : startTyre(far, wm), wm); c.pen = 0; c.pits = 0; c.cuts = 0; c.used = [c.ty]; c.noted = 0; c.slot = k; c.auto = !c.human; c.stamp = c.at = 0; c.best = 0; c.last = 0; c.lap = 0; c.done = 0; c.stuck = 0; c.sb = c.sAt = 0; c.pbs = [0, 0, 0]; c.laps = []; c.hist = []; c.top = 0; c.cut = false; });
   for (const p of humans) p.loaded = false;
-  race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
+  race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: practice ? 999 : set.laps, practice, pens: set.pens && !practice, wm, inc: [], pairs: new Map(), time: set.time, goAt: 0, made: now(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
   phase = 'race'; lobby(); all(raceMsg());
 }
-const raceMsg = () => ({ t: 'race', id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, wall: race.wallId, env: race.w.env, desc: race.w.desc || '', rec: race.w.rec ? { name: race.w.rec.name, ms: race.w.rec.ms, ghost: race.w.rec.ghost || null } : null, laps: race.laps, time: race.time, cars: race.cars.map(c => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot, how: c.how })) });
+const raceMsg = () => ({ t: 'race', id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, wall: race.wallId, env: race.w.env, desc: race.w.desc || '', rec: race.w.rec ? { name: race.w.rec.name, ms: race.w.rec.ms, ghost: race.w.rec.ghost || null } : null, laps: race.laps, practice: race.practice, pens: race.pens, wm: race.wm, time: race.time, cars: race.cars.map(c => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot, how: c.how, ty: c.ty })) });
 function maybeGo() {
   if (!race || race.goAt || phase !== 'race') return;
   const w = online().filter(p => race.cars.some(c => c.id === p.id) && !p.loaded);
   if (w.length && now() - race.made < 15000) return;
-  race.goAt = now() + (watch ? 400 : 8200); for (const c of race.cars) c.at = race.goAt; all({ t: 'go', at: race.goAt });
+  race.goAt = now() + (watch ? 400 : race.practice ? 5200 : 8200); for (const c of race.cars) c.at = race.goAt; all({ t: 'go', at: race.goAt });
 }
 function carState(p, b) {
   if (!race || phase !== 'race' || b.byteLength < 31) return; const v0 = new DataView(b.buffer, b.byteOffset, b.byteLength); if (v0.getUint8(0) !== 1) return;
@@ -154,7 +163,7 @@ function carState(p, b) {
 function passLine(c, prev, t0, t1) {
   const lapped = advance(race.track, c), L = race.track.len, S = L / 3; if (c.done) return;
   if (c.speed > c.top) c.top = c.speed;
-  if (!c.cut && Math.abs(c.d) > LIMIT && c.speed > 12 && c.prog > 0) { c.cut = true; const p = players.get(c.id); if (p && !c.auto) send(p, { t: 'cut' }); }
+  if (!c.cut && Math.abs(c.d) > LIMIT && c.speed > 12 && c.prog > 0 && !(c.flags & F_PIT) && c.pit < 2) { c.cut = true; const p = players.get(c.id); if (p && !c.auto) send(p, { t: 'cut' }); strike(c); }
   for (let b = Math.floor(prev / S) + 1; b <= Math.floor(c.prog / S); b++) if (b >= 1 && b > c.sb) {
     const at = t0 + (t1 - t0) * Math.min(1, Math.max(0, (b * S - prev) / (c.prog - prev || 1))) - race.goAt, ms = Math.round(at - c.sAt), k = (b - 1) % 3; c.sAt = at; c.sb = b;
     const top = !race.sbest[k] || ms < race.sbest[k], own = !c.pbs[k] || ms < c.pbs[k]; if (top) race.sbest[k] = ms; if (own) c.pbs[k] = ms;
@@ -172,14 +181,46 @@ function passLine(c, prev, t0, t1) {
     const end = now() + (c.human ? 45000 : 70000); if (!race.endAt || (c.human && !race.humanIn && end < race.endAt)) { race.endAt = end; all({ t: 'closing', at: end }); } if (c.human) race.humanIn = true;
   }
 }
+/* ---------- stewards ---------- */
+const total = c => c.done + c.pen * 1000;
+function penalise(c, sec, why) { if (!race.pens || c.done && race.fin) return; c.pen += sec; all({ t: 'pen', id: c.id, sec, why, pen: c.pen }); }
+// Three deleted laps earn a warning, and every one after that costs five seconds.
+function strike(c) { if (!race.pens) return; c.cuts++; if (c.cuts === 3) all({ t: 'warn', id: c.id }); else if (c.cuts > 3) penalise(c, 5, 'track limits'); }
+// h.f above zero means a is in front. h.along is how fast the gap was closing.
+function contact(a, b, h, at) {
+  if (h.v < 5.5) return; const key = Math.min(a.id, b.id) * 1000 + Math.max(a.id, b.id); if (at - (race.pairs.get(key) || -9e9) < 5000) return; race.pairs.set(key, at);
+  all({ t: 'hit', a: a.id, b: b.id, v: Math.round(h.v) }); if (Math.abs(h.f) < 1.6 || h.along < 4 || at - race.goAt < 7000) return;   // side by side, or the first corner: racing incident
+  const front = h.f > 0 ? a : b, rear = h.f > 0 ? b : a; race.inc.push({ at: at + 2000, front, rear, v: h.along, u: front.speed, off: front.flags & F_OFF });
+}
+// A hard hit from behind is noted, then judged two seconds later by what it did to the car in front.
+function watchContact(at) {
+  if (!race.pens) return; const C = race.cars;
+  for (let i = 0; i < C.length; i++) for (let j = i + 1; j < C.length; j++) {
+    const h = touch(C[i], C[j]); if (h) contact(C[i], C[j], h, at);
+  }
+  while (race.inc.length && race.inc[0].at < at) { const q = race.inc.shift(), f = q.front; if (f.done || q.rear.done || q.off) continue; if (at - (q.rear.judged || -9e9) < 12000) continue;
+    if (f.flags & F_OFF && f.prog < q.rear.prog + 40 || f.speed < q.u * .5 && f.speed < safeHere(f) * .5 || (q.v > 9 && f.prog < q.rear.prog)) { q.rear.judged = at; penalise(q.rear, q.v > 15 ? 10 : 5, 'causing a collision'); } }
+}
+const safeHere = c => race.track.v[c.i];
+
+/* ---------- tyres and strategy ---------- */
+function startTyre(far, wm) { const r = Math.random(); if (!wm) return r < .5 ? 0 : 1; const life = k => TYRES[k].life / wm; return far < life(0) * .95 ? (r < .75 ? 0 : 1) : far < life(1) ? (r < .35 ? 0 : r < .9 ? 1 : 2) : r < .4 ? 0 : r < .8 ? 1 : 2; }
+function plan(c) {
+  const wm = race.wm, left = race.laps * race.track.len - c.prog; if (!wm || c.done || c.box || c.pit || race.practice) return; const end = c.w + left / (TYRES[c.ty].life / wm);
+  if (c.w > c.bot.stopAt && end > 1.12 && left > race.track.len * 1.1) { c.box = true; c.next = left < TYRES[0].life / wm * .9 ? 0 : left < TYRES[1].life / wm ? 1 : 2; }
+}
+function pitted(c, out, ty) { if (!out) return all({ t: 'pitin', id: c.id }); c.pits++; const served = c.pen; c.pen = 0; if (c.human && !c.auto) { c.ty = ty; c.w = 0; } c.used.push(c.ty); all({ t: 'pitout', id: c.id, ty: c.ty, served }); }
+
 function standings() {
-  const o = [...race.cars].sort((a, b) => a.done && b.done ? a.done - b.done : a.done ? -1 : b.done ? 1 : b.prog - a.prog || a.slot - b.slot);
+  const o = [...race.cars].sort((a, b) => race.practice ? (a.best || 9e9) - (b.best || 9e9) || a.slot - b.slot : a.done && b.done ? total(a) - total(b) : a.done ? -1 : b.done ? 1 : b.prog - a.prog || a.slot - b.slot);
   return o;
 }
 function finish() {
+  // Anyone still on the road when the race closes is placed by where they would have finished.
+  if (!race.practice && race.cars.some(c => c.done)) for (const c of race.cars) if (!c.done) { const t = now() - race.goAt; c.done = Math.round(t + Math.max(.1, race.laps * race.track.len - c.prog) / Math.max(15, c.prog / t * 1000) * 1000); c.proj = true; }
   const o = standings(); phase = 'results';
-  const w = o.find(c => c.done && c.human) && o[0].human ? players.get(o[0].id) : null; if (w) w.wins++;
-  race.results = { t: 'results', name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done, best: Math.round(c.best), lap: c.lap, laps: c.laps, hist: c.hist, top: Math.round(c.top * 3.6), slot: c.slot + 1 })) };
+  const w = o.find(c => c.done && c.human && !c.proj) && o[0].human ? players.get(o[0].id) : null; if (w) w.wins++;
+  race.results = { t: 'results', name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done && total(c), proj: c.proj, pen: c.pen, pits: c.pits, used: c.used, best: Math.round(c.best), lap: c.lap, laps: c.laps, hist: c.hist, top: Math.round(c.top * 3.6), slot: c.slot + 1 })) };
   all(race.results); lobby();
 }
 
@@ -190,9 +231,9 @@ function tick() {
   while (t - simT >= STEP * 1000) { simT += STEP * 1000; if (race && phase !== 'lobby' && race.goAt && simT >= race.goAt) simulate(simT); }
   if (race && phase !== 'lobby' && t - sendT >= 1000 / SEND_HZ - 2) { sendT = t; snapshot(); }
   if (race && phase === 'race' && t - slowT > 250) {
-    slowT = t; maybeGo(); const o = standings(), L = race.track.len, ord = o.map(c => [c.id, c.lap, Math.round(c.prog), c.done]); all({ t: 'ord', o: ord });
+    slowT = t; maybeGo(); const o = standings(), L = race.track.len, ord = o.map(c => [c.id, c.lap, Math.round(c.prog), c.done, c.pen, c.ty, c.pits, Math.round(c.best || 0)]); all({ t: 'ord', o: ord });
     const hum = race.cars.filter(c => c.human), cars0 = () => race.cars;
-    if (race.goAt && ((hum.length ? hum : cars0()).every(c => c.done || (c.human && !players.get(c.id)?.ws)) || (race.endAt && now() > race.endAt))) { if (!race.fin) race.fin = now() + 2500; else if (now() > race.fin) finish(); }
+    if (race.goAt && !(race.practice && hum.some(c => players.get(c.id)?.ws)) && ((hum.length ? hum : cars0()).every(c => c.done || (c.human && !players.get(c.id)?.ws)) || (race.endAt && now() > race.endAt))) { if (!race.fin) race.fin = now() + 2500; else if (now() > race.fin) finish(); }
   }
 }
 function simulate(at) {
@@ -202,13 +243,16 @@ function simulate(at) {
   for (const c of cars) {
     if (!c.auto) { if (now() - c.at > 1500) c.auto = true; else continue; }   // phone locked, tab hidden: autopilot takes the wheel
     const b = c.bot, since = at - race.goAt, frac = c.prog / (race.laps * track.len), prev = c.prog;
-    if (!c.done) b.pace = b.base * (1 + (b.late ? -.02 + .05 * Math.max(0, frac) : 0) + (b.wild ? .025 * Math.sin(since / 5200 + c.slot * 2) + .012 : 0) + (b.flat ? .006 : 0));
-    const inp = botInput(track, c, b, seen); if (since < b.react) inp.throttle = 0; else if (b.jump && since < 3500) inp.throttle = 1;
+    if (!c.done) b.pace = b.base * (1 + (b.late ? -.02 + .05 * Math.max(0, frac) : 0) + (b.wild ? .025 * Math.sin(since / 5200 + c.slot * 2) + .012 : 0) + (b.flat ? .006 : 0) + (b.form || 0));
+    if (!c.human && c.lap !== b.lapSeen) { b.lapSeen = c.lap; b.form = b.flat ? 0 : Math.max(-.012, Math.min(.012, (b.form || 0) + (Math.random() - .5) * .014)); }   // good laps and bad laps
+    if (!c.human) plan(c); const was = c.pit;
+    const inp = pitInput(track, c, STEP) || botInput(track, c, b, seen); if (c.pit === 2 && was < 2) pitted(c, false); if (c.served) { c.served = false; pitted(c, true, c.ty); } if (since < b.react) inp.throttle = 0; else if (b.jump && since < 3500) inp.throttle = 1;
     stepCar(track, c, inp, STEP, towFrom(c, seen) * (b.hunt ? 1.25 : 1));
     for (const o of seen) if (o !== c) bump(c, o, o.auto ? .5 : 1);
-    c.stuck = Math.abs(c.speed) < 2 ? c.stuck + STEP : 0; if (c.stuck > 2.5) { recover(track, c); c.stuck = 0; }
+    c.stuck = Math.abs(c.speed) < 2 && c.pit < 2 ? c.stuck + STEP : 0; if (c.stuck > 2.5) { recover(track, c); c.stuck = 0; }
     c.stamp = Math.round(at); passLine(c, prev, at - STEP * 1000, at);
   }
+  watchContact(at);
 }
 function snapshot() {
   buf.setUint8(0, 2); buf.setUint32(1, now(), true); buf.setUint8(5, race.cars.length); let o = 6;

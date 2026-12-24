@@ -5,6 +5,6 @@
 import http from 'node:http';
 import { startHub } from '../shared/hub.js';
 import { attach } from './sockets.js';
-const server = http.createServer((q, r) => { r.writeHead(426); r.end('WebSocket only'); });
-attach(server, { vercel: true }); startHub({ urls: () => [], main: false, life: 300 });
+const server = http.createServer((q, r) => { if (!on.http(q, r)) { r.writeHead(426); r.end('WebSocket only'); } });
+const on = attach(server, { vercel: true }); startHub({ urls: () => [], main: false, life: 300 });
 export default server;

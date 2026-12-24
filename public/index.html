@@ -18,13 +18,14 @@
 <canvas id="gl" aria-hidden="true"></canvas>
 
 <main id="home" class="screen"><div class="panel">
-  <h1>Chalk GP</h1><p class="tag">Draw a circuit, then race it.</p>
+  <h1>Chalk GP</h1><label class="tag" id="who0"><span>Driver</span><input id="name0" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" placeholder="Your name"></label>
   <nav id="modes">
     <button id="m-dare" class="go" hidden><b></b><small></small></button>
     <button id="m-draw" class="go"><b>Draw a circuit</b><small>One loop, and it becomes a real track</small></button>
     <button id="m-quick"><b>Quick race</b><small>Pick a circuit and go</small></button>
     <button id="m-tour"><b>Tour</b><small id="tourline">Six circuits, points for every finish</small></button>
     <button id="m-time"><b>Time trial</b><small>Just you, the clock and your ghost</small></button>
+    <button id="m-prac"><b>Free practice</b><small>No race. Learn the circuit, try every tyre</small></button>
     <button id="m-friends"><b>Play friends</b><small>On the same Wi-Fi, or with a code</small></button>
   </nav>
   <div class="seg even" id="level" role="radiogroup" aria-label="Difficulty"><button data-v="easy">Easy</button><button data-v="quick">Normal</button><button data-v="fierce">Hard</button></div>
@@ -32,13 +33,13 @@
 </div></main>
 
 <main id="hall" class="screen"><div class="panel wide">
-  <header><h1>Play friends</h1><button id="hallback">Main menu</button></header>
+  <header><h1>Play friends</h1><button id="hallback">Main menu</button></header><p id="link" class="dim"></p>
   <div class="two"><section>
     <label class="lab" for="name">Your name</label><input id="name" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done">
     <p class="lab">Your car</p><div class="colors"></div>
     <button id="openroom" class="go">Host a game</button>
     <form id="codeform"><label class="lab" for="code">Or join one</label><div><input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Code"><button>Join with code</button></div></form></section>
-  <section><p class="lab">Players on this Wi-Fi</p><ul id="people2"></ul><p id="alone"></p><div id="roomsbox"><p class="lab">Open games</p><ul id="rooms"></ul></div></section></div>
+  <section><p class="lab">Players on this Wi-Fi</p><ul id="people2"></ul><p id="alone"></p><div id="roomsbox"><p class="lab">Open games on this Wi-Fi and nearby</p><ul id="rooms"></ul></div></section></div>
   <p id="joinmsg" role="status"></p>
 </div></main>
 
@@ -66,14 +67,15 @@
     <section id="order"><h2 id="lap"></h2><ol id="board"></ol></section>
     <section id="clock"><b id="now">0:00.000</b><dl><dt>Last</dt><dd id="lastl"></dd><dt>Best</dt><dd id="best"></dd><dt id="beatk">To beat</dt><dd id="beat"></dd></dl><div id="secs"><span>S1</span><span>S2</span><span>S3</span></div></section>
     <canvas id="map"></canvas>
-    <section id="speed"><div id="rev"><i></i></div><b id="kmh">0</b><i id="gear">1</i><span>km/h</span><div class="bar"><u>T</u><i id="tbar"></i></div><div class="bar"><u>B</u><i id="bbar"></i></div></section>
+    <section id="speed"><div id="tyres"></div><div id="dial"></div><button id="pitbtn" type="button"></button></section>
+    <p id="cap" aria-hidden="true"></p><p id="feed"></p>
     <div id="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
     <p id="hint2"></p><p id="msg" role="status"></p>
     <button id="putback" hidden>Return to track</button>
     <nav><button id="cam" aria-label="Change camera"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3zM12 10a3.500 3.500 0 1 0 .01 0"/></svg></button><button id="menu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button></nav>
     <div id="watch" hidden><button id="prev" aria-label="Previous car">&lsaquo;</button><span id="who"></span><button id="next" aria-label="Next car">&rsaquo;</button></div>
   </div>
-  <button id="brake" class="pedal">Brake</button><button id="gas" class="pedal">Throttle</button>
+  <button id="boostb" class="pedal">Boost</button><button id="brake" class="pedal">Brake</button><button id="gas" class="pedal">Throttle</button>
   <div id="loading"><canvas id="loadpic"></canvas><div><h1 id="loadname"></h1><p id="loadby"></p><ul id="loadgrid"></ul></div></div>
   <section id="results" hidden><header><div><h1 id="winner"></h1><p id="rsub"></p></div><div class="seg" id="tabs" role="tablist"><button data-t="class">Classification</button><button data-t="laps">Lap times</button><button data-t="pos">Positions</button><button data-t="tour" hidden>Standings</button></div></header>
     <div id="rbody"></div>
@@ -82,22 +84,22 @@
 
 <dialog id="setup"><h2>Race setup</h2><div id="rules"></div><div class="acts"><button id="setupclose" class="go">Done</button></div></dialog>
 <dialog id="pause"><div class="pl"><h2 id="ptitle">Paused</h2><p id="pwhere"></p><canvas id="pplan"></canvas><p class="dim" id="pnote"></p></div>
-  <div><table id="keys"><tbody><tr><th>Drive</th><td>Arrows or W A S D</td></tr><tr><th>Gears, if manual</th><td>Q and E</td></tr><tr><th>Camera</th><td>C</td></tr><tr><th>Return to track</th><td>R</td></tr><tr><th>Hide display</th><td>H</td></tr><tr><th>Sound</th><td>M</td></tr><tr><th>Menu</th><td>Esc or P</td></tr><tr><th>Gamepad</th><td>Left stick, triggers</td></tr></tbody></table>
+  <div><table id="keys"><tbody><tr><th>Drive</th><td>Arrows or W A S D</td></tr><tr><th>Boost</th><td>Shift</td></tr><tr><th>Pit stop</th><td>B, and T to pick the tyre</td></tr><tr><th>Gears, if manual</th><td>Q and E</td></tr><tr><th>Camera</th><td>C</td></tr><tr><th>Return to track</th><td>R</td></tr><tr><th>Hide display</th><td>H</td></tr><tr><th>Sound</th><td>M</td></tr><tr><th>Menu</th><td>Esc or P</td></tr><tr><th>Gamepad</th><td>Stick, triggers, RB boost, Y pit</td></tr></tbody></table>
   <div class="acts"><button id="endrace" hidden>End race for everyone</button><button id="leaveroom2">Quit</button><button id="restart">Restart</button><button id="psettings">Settings</button><button id="resume" class="go">Resume</button></div></div></dialog>
 <dialog id="opts"><h2>Settings</h2>
   <p class="lab">Car colour</p><div class="colors"></div>
-  <label>Braking help <input type="checkbox" id="o-abs"><small>Slows you for corners if you forget.</small></label>
+  <p class="lab">Driving help</p><div class="seg" id="aid" role="radiogroup" aria-label="Driving help"><button type="button" data-v="full">Assisted</button><button type="button" data-v="some">Standard</button><button type="button" data-v="none">Pro</button></div><p class="dim" id="aidnote"></p>
   <label>Automatic throttle <input type="checkbox" id="o-gas"><small>You only steer and brake.</small></label>
   <label id="man">Manual gears <input type="checkbox" id="o-man"><small>Shift with Q and E.</small></label>
   <label>Racing line <input type="checkbox" id="o-line"><small>Dashes on the road, red where you should brake.</small></label>
   <label>Ghost car <input type="checkbox" id="o-ghost"><small>Drives the record lap next to you.</small></label>
-  <label>Music <input type="checkbox" id="o-mus"></label><label>Sound effects <input type="checkbox" id="o-snd"></label>
+  <label>Commentary <input type="checkbox" id="o-com"></label><label>Commentators say your name <input type="checkbox" id="o-nam"><small id="namnote"></small></label><label>Music <input type="checkbox" id="o-mus"></label><label>Sound effects <input type="checkbox" id="o-snd"></label>
   <label>Graphics <select id="o-gfx"><option value="auto">Auto</option><option value="high">High</option><option value="mid">Medium</option><option value="low">Low</option></select><small id="perf"></small></label>
-  <label>Visible to people on my network <input type="checkbox" id="o-vis"><small>They see your name and can challenge you.</small></label>
+  <label>Visible to people on my network <input type="checkbox" id="o-vis"><small>They see your name and can challenge you. Games you host are also listed to players in your city.</small></label>
   <div class="acts"><button id="leaveroom" hidden>Leave room</button><button id="full">Full screen</button><button id="optclose" class="go">Done</button></div></dialog>
 <dialog id="help"><h2>If someone can't join</h2>
   <ol><li>Everyone must be on the <b>same Wi-Fi or hotspot</b> as the host. Turn mobile data off on phones that say "no internet".</li>
-  <li>On a Windows host, allow Chalk GP through the <b>firewall</b> when it asks.</li>
+  <li>On a Windows host, press <b>F</b> in the black Chalk GP window. It lets phones through the Windows firewall.</li>
   <li>Office, college and hotel Wi-Fi often stops devices seeing each other. Put everyone on a <b>phone hotspot</b>. It needs no internet.</li>
   <li id="others">Still stuck? Try another address:<span id="alts"></span></li></ol>
   <div class="acts"><button id="helpclose" class="go">Got it</button></div></dialog>
