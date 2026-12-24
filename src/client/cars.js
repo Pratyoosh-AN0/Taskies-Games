@@ -61,10 +61,11 @@ function tag(name, color) {
 }
 
 export class Fleet {
-  constructor(scene, cars, tier, pal, env) {
+  constructor(scene, cars, tier, pal, env, wet) {
+    this.wet = wet;
     this.scene = scene; this.tier = tier; const n = cars.length, hi = tier === 'high';
-    const lo = tier === 'low', mat = lo ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .32, metalness: .12, envMap: env, envMapIntensity: .62 });
-    this.mat = mat; this.items = new Map(); this.lampOn = new THREE.MeshBasicMaterial({ color: '#ff2a3c' }); this.lampOff = new THREE.MeshBasicMaterial({ color: '#5a1a22' }); const lg = new THREE.BoxGeometry(.16, .16, .05);
+    const lo = tier === 'low', mat = lo ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: wet ? .2 : .32, metalness: .12, envMap: env, envMapIntensity: wet ? 1.5 : .62 });
+    this.mat = mat; this.items = new Map(); this.lampOn = new THREE.MeshBasicMaterial({ color: wet ? new THREE.Color(5, .2, .18) : '#ff2a3c' }); this.lampOff = new THREE.MeshBasicMaterial({ color: '#5a1a22' }); const lg = new THREE.BoxGeometry(.16, .16, .05);
     cars.forEach((c, k) => {
       const root = new THREE.Group(), shell = new THREE.Group(), m = new THREE.Mesh(body(COLORS[c.color], c.slot, lo), mat), l = new THREE.Mesh(lg, this.lampOff); l.position.set(0, .34, -2.08); m.castShadow = hi; m.receiveShadow = hi; shell.add(m, l, decals(c, c.id % 99 + 1, lo, c.slot)); root.add(shell); root.rotation.order = 'YXZ';
       const t = tag(c.name, c.color); scene.add(root, t); this.items.set(c.id, { k, root, shell, lamp: l, tag: t, spin: 0, roll: 0, pitch: 0, u: 0, last: [null, null] });
@@ -84,6 +85,11 @@ export class Fleet {
     this.dust = new THREE.Points(dg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { s: this.uS }, vertexShader: 'attribute vec4 data;varying vec4 v;uniform float s;void main(){v=data;vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;gl_PointSize=min(220.,s*(1.+(1.-data.a)*2.4)/max(.5,-p.z));}', fragmentShader: 'varying vec4 v;void main(){float d=length(gl_PointCoord-.5)*2.;float a=v.a*(1.-smoothstep(.2,1.,d))*.42;if(a<.01)discard;gl_FragColor=vec4(v.rgb,a);\n#include <colorspace_fragment>\n}' })); this.dust.frustumCulled = false; this.dust.renderOrder = 8; scene.add(this.dust);
     this.cSmoke = lin('#eeeae4'); this.cDust = lin(pal.grass); this.M = new THREE.Matrix4(); this.W = new THREE.Matrix4(); this.E = new THREE.Euler(0, 0, 0, 'YXZ'); this.Q = new THREE.Quaternion(); this.V = new THREE.Vector3(); this.S = new THREE.Vector3();
   }
+  // rain lights: a red glow behind every car, blinking like the real ones, seen through the spray
+  glow(cars) {
+    if (!this.gl) { const c = document.createElement('canvas'); c.width = c.height = 64; const q = c.getContext('2d'), g = q.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,200,190,1)'); g.addColorStop(.12, 'rgba(255,60,50,.75)'); g.addColorStop(.45, 'rgba(255,20,20,.16)'); g.addColorStop(1, 'rgba(255,0,0,0)'); q.fillStyle = g; q.fillRect(0, 0, 64, 64); const b = new THREE.BufferGeometry(); this.ga = new THREE.BufferAttribute(new Float32Array(cars.length * 3), 3).setUsage(THREE.DynamicDrawUsage); b.setAttribute('position', this.ga); this.gl = new THREE.Points(b, new THREE.PointsMaterial({ map: new THREE.CanvasTexture(c), size: 2, color: new THREE.Color(1.25, 1.25, 1.25), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); this.gl.frustumCulled = false; this.gl.renderOrder = 10; this.gl.layers.enable(1); this.scene.add(this.gl); this.scene.traverse(o => { if (o.isMesh && !o.isSprite && !(o === this.blob || o === this.skids || o === this.dust) && this.items.size) { let p = o; while (p && p !== this.scene) { for (const it of this.items.values()) if (p === it.root) o.layers.enable(1); p = p.parent; } } }); this.wheels.layers.enable(1); this.bands.layers.enable(1); }
+    const on = performance.now() % 260 < 170; cars.forEach((c, i) => { const s = Math.sin(c.yaw), k = Math.cos(c.yaw), v = on || c.flags & F_BRAKE; this.ga.setXYZ(i, c.x - s * 2.22, v ? c.y + .36 : -99, c.z - k * 2.22); this.items.get(c.id).lamp.material = v ? this.lampOn : this.lampOff; }); this.ga.needsUpdate = true;
+  }
   tyre(id, ty) { const k = this.items.get(id)?.k; if (k === undefined) return; for (let w = 0; w < 4; w++) this.bands.setColorAt(k * 4 + w, this.C.set(TYRES[ty].color)); this.bands.instanceColor.needsUpdate = true; }
   puff(x, y, z, vx, vz, col) { const i = this.di = (this.di + 1) % this.dn; this.dp.set([x, y, z], i * 3); this.dv.set([vx, .9, vz], i * 3); this.dd.set([col[0], col[1], col[2], 1], i * 4); }
   mark(it, w, x, y, z, rx, rz) {
@@ -102,7 +108,7 @@ export class Fleet {
     this.M.copy(it.root.matrix).multiply(this.W.makeTranslation(0, .035, 0)); this.blob.setMatrixAt(it.k, this.M);
     const dist = Math.hypot(cam.position.x - p.x, cam.position.z - p.z), slide = p.flags & (F_SLIDE | F_LOCK), off = p.flags & F_OFF;
     if (slide && !off && dist < 120) { const e = p.flags & F_LOCK ? -1.6 : 1.5; for (let w = 0; w < 2; w++) { const s = w ? .79 : -.79; this.mark(it, w, p.x - sn * e - cs * s, p.y + .025, p.z - cs * e + sn * s, -cs, sn); } } else it.last[0] = it.last[1] = null;
-    if ((slide || off) && Math.abs(p.speed) > 9 && dist < 70 && Math.random() < dt * (this.tier === 'low' ? 14 : 34)) { const s = Math.random() < .5 ? .8 : -.8; this.puff(p.x - sn * 1.7 - cs * s, p.y + .3, p.z - cs * 1.7 + sn * s, p.vx * .25, p.vz * .25, off ? this.cDust : this.cSmoke); }
+    if ((slide || off) && !(this.wet && !off) && Math.abs(p.speed) > 9 && dist < 70 && Math.random() < dt * (this.tier === 'low' ? 14 : 34)) { const s = Math.random() < .5 ? .8 : -.8; this.puff(p.x - sn * 1.7 - cs * s, p.y + .3, p.z - cs * 1.7 + sn * s, p.vx * .25, p.vz * .25, off ? this.cDust : this.cSmoke); }
     it.tag.visible = !mine && dist < 130 && dist > 5; if (it.tag.visible) { const z = Math.max(2.6, dist * .115); it.tag.position.set(p.x, p.y + 1.7 + z * .14, p.z); it.tag.scale.set(z, z * .22, 1); it.tag.material.opacity = Math.min(1, (130 - dist) / 40); }
   }
   end(dt, px) {

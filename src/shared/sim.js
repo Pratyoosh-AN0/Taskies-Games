@@ -9,10 +9,11 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v, smooth = x => { x = clamp(
 
 /* ---------- tyres ---------- */
 export const TYRES = [{ k: 'S', name: 'Soft', mu: 1.035, life: 7000, color: '#ff3b4e' }, { k: 'M', name: 'Medium', mu: 1, life: 11000, color: '#ffd21f' }, { k: 'H', name: 'Hard', mu: .968, life: 18000, color: '#ffffff' }];
+export const WET = .9;   // a soaked road holds this much of a dry one
 export function tyreGrip(c) {
-  if (!c.wm) return TYRES[c.ty].mu;
+  const wet = c.wet ? WET : 1; if (!c.wm) return TYRES[c.ty].mu * wet;
   const w = c.w, heat = (c.temp - 98) / 100;
-  return TYRES[c.ty].mu * (1 - .055 * Math.min(w, 1) - .3 * Math.max(0, Math.min(w, 1.35) - .75)) * (1 - Math.min(.09, heat * heat * .8));
+  return wet * TYRES[c.ty].mu * (1 - .055 * Math.min(w, 1) - .3 * Math.max(0, Math.min(w, 1.35) - .75)) * (1 - Math.min(.09, heat * heat * .8));
 }
 export function fit(c, ty, wm = c.wm) { c.ty = ty; c.wm = wm; c.w = 0; c.wt = [0, 0, 0, 0]; c.temp = 82; c.mu = tyreGrip(c); }
 

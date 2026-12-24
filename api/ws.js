@@ -3870,7 +3870,7 @@ var LAPS = [1, 3, 5, 10];
 var GRIDS = [0, 4, 6, 8, 10];
 var PACES = { easy: 0.8, quick: 0.9, fierce: 0.985 };
 var WEARS = { off: 0, normal: 1, fast: 2 };
-var TIMES = ["day", "sunset", "overcast", "dusk"];
+var TIMES = ["day", "sunset", "overcast", "dusk", "rain"];
 var ENVS = ["country", "town", "forest", "coast", "hills"];
 var LIMIT = HALF + 1.7;
 var F_BRAKE = 1;
@@ -3898,10 +3898,12 @@ var smooth = (x) => {
   return x * x * (3 - 2 * x);
 };
 var TYRES = [{ k: "S", name: "Soft", mu: 1.035, life: 7e3, color: "#ff3b4e" }, { k: "M", name: "Medium", mu: 1, life: 11e3, color: "#ffd21f" }, { k: "H", name: "Hard", mu: 0.968, life: 18e3, color: "#ffffff" }];
+var WET = 0.9;
 function tyreGrip(c) {
-  if (!c.wm) return TYRES[c.ty].mu;
+  const wet = c.wet ? WET : 1;
+  if (!c.wm) return TYRES[c.ty].mu * wet;
   const w = c.w, heat = (c.temp - 98) / 100;
-  return TYRES[c.ty].mu * (1 - 0.055 * Math.min(w, 1) - 0.3 * Math.max(0, Math.min(w, 1.35) - 0.75)) * (1 - Math.min(0.09, heat * heat * 0.8));
+  return wet * TYRES[c.ty].mu * (1 - 0.055 * Math.min(w, 1) - 0.3 * Math.max(0, Math.min(w, 1.35) - 0.75)) * (1 - Math.min(0.09, heat * heat * 0.8));
 }
 function fit(c, ty, wm = c.wm) {
   c.ty = ty;
@@ -5083,6 +5085,7 @@ function createRoom(meta, { urls, onKick, onChange, extra = [], recs = {}, rules
     const far = set.laps * track.len, wm = WEARS[set.wear], practice = set.kind === "practice";
     cars.forEach((c, k) => {
       placeOnGrid(track, c, k);
+      c.wet = set.time === "rain";
       fit(c, c.human ? players.get(c.id)?.ty ?? 1 : startTyre(far, wm), wm);
       c.pen = 0;
       c.pits = 0;
