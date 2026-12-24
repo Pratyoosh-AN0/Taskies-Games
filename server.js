@@ -74,9 +74,9 @@ var require_buffer_util = __commonJS({
       const target = Buffer.allocUnsafe(totalLength);
       let offset = 0;
       for (let i = 0; i < list.length; i++) {
-        const buf2 = list[i];
-        target.set(buf2, offset);
-        offset += buf2.length;
+        const buf = list[i];
+        target.set(buf, offset);
+        offset += buf.length;
       }
       if (offset < totalLength) {
         return new FastBuffer(target.buffer, target.byteOffset, offset);
@@ -86,18 +86,18 @@ var require_buffer_util = __commonJS({
     function concatSlow(list, totalLength) {
       if (list.length === 0) return EMPTY_BUFFER;
       if (list.length === 1) {
-        const buf2 = list[0];
-        if (buf2.length === buf2.buffer.byteLength) return buf2;
-        const target2 = Buffer.allocUnsafeSlow(buf2.length);
-        target2.set(buf2);
+        const buf = list[0];
+        if (buf.length === buf.buffer.byteLength) return buf;
+        const target2 = Buffer.allocUnsafeSlow(buf.length);
+        target2.set(buf);
         return target2;
       }
       const target = Buffer.allocUnsafeSlow(totalLength);
       let offset = 0;
       for (let i = 0; i < list.length; i++) {
-        const buf2 = list[i];
-        target.set(buf2, offset);
-        offset += buf2.length;
+        const buf = list[i];
+        target.set(buf, offset);
+        offset += buf.length;
       }
       if (offset < totalLength) {
         return new FastBuffer(target.buffer, target.byteOffset, offset);
@@ -114,25 +114,25 @@ var require_buffer_util = __commonJS({
         buffer[i] ^= mask[i & 3];
       }
     }
-    function toArrayBuffer(buf2) {
-      if (buf2.length === buf2.buffer.byteLength) {
-        return buf2.buffer;
+    function toArrayBuffer(buf) {
+      if (buf.length === buf.buffer.byteLength) {
+        return buf.buffer;
       }
-      return buf2.buffer.slice(buf2.byteOffset, buf2.byteOffset + buf2.length);
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length);
     }
     function toBuffer(data) {
       toBuffer.readOnly = true;
       if (Buffer.isBuffer(data)) return data;
-      let buf2;
+      let buf;
       if (isAnyArrayBuffer(data)) {
-        buf2 = new FastBuffer(data);
+        buf = new FastBuffer(data);
       } else if (ArrayBuffer.isView(data)) {
-        buf2 = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
+        buf = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
       } else {
-        buf2 = Buffer.from(data);
+        buf = Buffer.from(data);
         toBuffer.readOnly = false;
       }
-      return buf2;
+      return buf;
     }
     module.exports = {
       concat,
@@ -753,26 +753,26 @@ var require_validation = __commonJS({
     function isValidStatusCode(code) {
       return code >= 1e3 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006 || code >= 3e3 && code <= 4999;
     }
-    function _isValidUTF8(buf2) {
-      const len = buf2.length;
+    function _isValidUTF8(buf) {
+      const len = buf.length;
       let i = 0;
       while (i < len) {
-        if ((buf2[i] & 128) === 0) {
+        if ((buf[i] & 128) === 0) {
           i++;
-        } else if ((buf2[i] & 224) === 192) {
-          if (i + 1 === len || (buf2[i + 1] & 192) !== 128 || (buf2[i] & 254) === 192) {
+        } else if ((buf[i] & 224) === 192) {
+          if (i + 1 === len || (buf[i + 1] & 192) !== 128 || (buf[i] & 254) === 192) {
             return false;
           }
           i += 2;
-        } else if ((buf2[i] & 240) === 224) {
-          if (i + 2 >= len || (buf2[i + 1] & 192) !== 128 || (buf2[i + 2] & 192) !== 128 || buf2[i] === 224 && (buf2[i + 1] & 224) === 128 || // Overlong
-          buf2[i] === 237 && (buf2[i + 1] & 224) === 160) {
+        } else if ((buf[i] & 240) === 224) {
+          if (i + 2 >= len || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128 || buf[i] === 224 && (buf[i + 1] & 224) === 128 || // Overlong
+          buf[i] === 237 && (buf[i + 1] & 224) === 160) {
             return false;
           }
           i += 3;
-        } else if ((buf2[i] & 248) === 240) {
-          if (i + 3 >= len || (buf2[i + 1] & 192) !== 128 || (buf2[i + 2] & 192) !== 128 || (buf2[i + 3] & 192) !== 128 || buf2[i] === 240 && (buf2[i + 1] & 240) === 128 || // Overlong
-          buf2[i] === 244 && buf2[i + 1] > 143 || buf2[i] > 244) {
+        } else if ((buf[i] & 248) === 240) {
+          if (i + 3 >= len || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128 || (buf[i + 3] & 192) !== 128 || buf[i] === 240 && (buf[i + 1] & 240) === 128 || // Overlong
+          buf[i] === 244 && buf[i + 1] > 143 || buf[i] > 244) {
             return false;
           }
           i += 4;
@@ -792,14 +792,14 @@ var require_validation = __commonJS({
       tokenChars
     };
     if (isUtf8) {
-      module.exports.isValidUTF8 = function(buf2) {
-        return buf2.length < 24 ? _isValidUTF8(buf2) : isUtf8(buf2);
+      module.exports.isValidUTF8 = function(buf) {
+        return buf.length < 24 ? _isValidUTF8(buf) : isUtf8(buf);
       };
     } else if (!process.env.WS_NO_UTF_8_VALIDATE) {
       try {
         const isValidUTF8 = __require("utf-8-validate");
-        module.exports.isValidUTF8 = function(buf2) {
-          return buf2.length < 32 ? _isValidUTF8(buf2) : isValidUTF8(buf2);
+        module.exports.isValidUTF8 = function(buf) {
+          return buf.length < 32 ? _isValidUTF8(buf) : isValidUTF8(buf);
         };
       } catch (e) {
       }
@@ -947,20 +947,20 @@ var require_receiver = __commonJS({
           dst = Buffer.allocUnsafe(n);
         }
         do {
-          const buf2 = this._buffers[this._headIndex];
+          const buf = this._buffers[this._headIndex];
           const offset = dst.length - n;
-          if (n >= buf2.length) {
-            dst.set(buf2, offset);
+          if (n >= buf.length) {
+            dst.set(buf, offset);
             this._headIndex++;
           } else {
-            dst.set(new Uint8Array(buf2.buffer, buf2.byteOffset, n), offset);
+            dst.set(new Uint8Array(buf.buffer, buf.byteOffset, n), offset);
             this._buffers[this._headIndex] = new FastBuffer(
-              buf2.buffer,
-              buf2.byteOffset + n,
-              buf2.length - n
+              buf.buffer,
+              buf.byteOffset + n,
+              buf.length - n
             );
           }
-          n -= buf2.length;
+          n -= buf.length;
         } while (n > 0);
         return dst;
       }
@@ -1020,18 +1020,18 @@ var require_receiver = __commonJS({
           this._loop = false;
           return;
         }
-        let buf2 = this._buffers[this._headIndex];
-        if (buf2.length > 2) {
+        let buf = this._buffers[this._headIndex];
+        if (buf.length > 2) {
           this._bufferedBytes -= 2;
           this._buffers[this._headIndex] = new FastBuffer(
-            buf2.buffer,
-            buf2.byteOffset + 2,
-            buf2.length - 2
+            buf.buffer,
+            buf.byteOffset + 2,
+            buf.length - 2
           );
         } else {
-          buf2 = this.consume(2);
+          buf = this.consume(2);
         }
-        if ((buf2[0] & 48) !== 0) {
+        if ((buf[0] & 48) !== 0) {
           const error = this.createError(
             RangeError,
             "RSV2 and RSV3 must be clear",
@@ -1042,7 +1042,7 @@ var require_receiver = __commonJS({
           cb(error);
           return;
         }
-        const compressed = (buf2[0] & 64) === 64;
+        const compressed = (buf[0] & 64) === 64;
         if (compressed && !this._extensions[PerMessageDeflate2.extensionName]) {
           const error = this.createError(
             RangeError,
@@ -1054,9 +1054,9 @@ var require_receiver = __commonJS({
           cb(error);
           return;
         }
-        this._fin = (buf2[0] & 128) === 128;
-        this._opcode = buf2[0] & 15;
-        this._payloadLength = buf2[1] & 127;
+        this._fin = (buf[0] & 128) === 128;
+        this._opcode = buf[0] & 15;
+        this._payloadLength = buf[1] & 127;
         if (this._opcode === 0) {
           if (compressed) {
             const error = this.createError(
@@ -1140,7 +1140,7 @@ var require_receiver = __commonJS({
           return;
         }
         if (!this._fin && !this._fragmented) this._fragmented = this._opcode;
-        this._masked = (buf2[1] & 128) === 128;
+        this._masked = (buf[1] & 128) === 128;
         if (this._isServer) {
           if (!this._masked) {
             const error = this.createError(
@@ -1193,8 +1193,8 @@ var require_receiver = __commonJS({
           this._loop = false;
           return;
         }
-        const buf2 = this.consume(8);
-        const num = buf2.readUInt32BE(0);
+        const buf = this.consume(8);
+        const num = buf.readUInt32BE(0);
         if (num > Math.pow(2, 53 - 32) - 1) {
           const error = this.createError(
             RangeError,
@@ -1206,7 +1206,7 @@ var require_receiver = __commonJS({
           cb(error);
           return;
         }
-        this._payloadLength = num * Math.pow(2, 32) + buf2.readUInt32BE(4);
+        this._payloadLength = num * Math.pow(2, 32) + buf.readUInt32BE(4);
         this.haveLength(cb);
       }
       /**
@@ -1300,10 +1300,10 @@ var require_receiver = __commonJS({
        */
       decompress(data, cb) {
         const perMessageDeflate = this._extensions[PerMessageDeflate2.extensionName];
-        perMessageDeflate.decompress(data, this._fin, (err, buf2) => {
+        perMessageDeflate.decompress(data, this._fin, (err, buf) => {
           if (err) return cb(err);
-          if (buf2.length) {
-            this._messageLength += buf2.length;
+          if (buf.length) {
+            this._messageLength += buf.length;
             if (this._messageLength > this._maxPayload && this._maxPayload > 0) {
               const error = this.createError(
                 RangeError,
@@ -1315,7 +1315,7 @@ var require_receiver = __commonJS({
               cb(error);
               return;
             }
-            this._fragments.push(buf2);
+            this._fragments.push(buf);
           }
           this.dataMessage(cb);
           if (this._state === GET_INFO) this.startLoop(cb);
@@ -1362,8 +1362,8 @@ var require_receiver = __commonJS({
             });
           }
         } else {
-          const buf2 = concat(fragments, messageLength);
-          if (!this._skipUTF8Validation && !isValidUTF8(buf2)) {
+          const buf = concat(fragments, messageLength);
+          if (!this._skipUTF8Validation && !isValidUTF8(buf)) {
             const error = this.createError(
               Error,
               "invalid UTF-8 sequence",
@@ -1375,12 +1375,12 @@ var require_receiver = __commonJS({
             return;
           }
           if (this._state === INFLATING || this._allowSynchronousEvents) {
-            this.emit("message", buf2, false);
+            this.emit("message", buf, false);
             this._state = GET_INFO;
           } else {
             this._state = DEFER_EVENT;
             setImmediate(() => {
-              this.emit("message", buf2, false);
+              this.emit("message", buf, false);
               this._state = GET_INFO;
               this.startLoop(cb);
             });
@@ -1413,12 +1413,12 @@ var require_receiver = __commonJS({
               cb(error);
               return;
             }
-            const buf2 = new FastBuffer(
+            const buf = new FastBuffer(
               data.buffer,
               data.byteOffset + 2,
               data.length - 2
             );
-            if (!this._skipUTF8Validation && !isValidUTF8(buf2)) {
+            if (!this._skipUTF8Validation && !isValidUTF8(buf)) {
               const error = this.createError(
                 Error,
                 "invalid UTF-8 sequence",
@@ -1430,7 +1430,7 @@ var require_receiver = __commonJS({
               return;
             }
             this._loop = false;
-            this.emit("conclude", code, buf2);
+            this.emit("conclude", code, buf);
             this.end();
           }
           this._state = GET_INFO;
@@ -1624,31 +1624,31 @@ var require_sender = __commonJS({
        * @public
        */
       close(code, data, mask, cb) {
-        let buf2;
+        let buf;
         if (code === void 0) {
-          buf2 = EMPTY_BUFFER;
+          buf = EMPTY_BUFFER;
         } else if (typeof code !== "number" || !isValidStatusCode(code)) {
           throw new TypeError("First argument must be a valid error code number");
         } else if (data === void 0 || !data.length) {
-          buf2 = Buffer.allocUnsafe(2);
-          buf2.writeUInt16BE(code, 0);
+          buf = Buffer.allocUnsafe(2);
+          buf.writeUInt16BE(code, 0);
         } else {
           const length2 = Buffer.byteLength(data);
           if (length2 > 123) {
             throw new RangeError("The message must not be greater than 123 bytes");
           }
-          buf2 = Buffer.allocUnsafe(2 + length2);
-          buf2.writeUInt16BE(code, 0);
+          buf = Buffer.allocUnsafe(2 + length2);
+          buf.writeUInt16BE(code, 0);
           if (typeof data === "string") {
-            buf2.write(data, 2);
+            buf.write(data, 2);
           } else if (isUint8Array(data)) {
-            buf2.set(data, 2);
+            buf.set(data, 2);
           } else {
             throw new TypeError("Second argument must be a string or a Uint8Array");
           }
         }
         const options = {
-          [kByteLength]: buf2.length,
+          [kByteLength]: buf.length,
           fin: true,
           generateMask: this._generateMask,
           mask,
@@ -1658,9 +1658,9 @@ var require_sender = __commonJS({
           rsv1: false
         };
         if (this._state !== DEFAULT) {
-          this.enqueue([this.dispatch, buf2, false, options, cb]);
+          this.enqueue([this.dispatch, buf, false, options, cb]);
         } else {
-          this.sendFrame(_Sender.frame(buf2, options), cb);
+          this.sendFrame(_Sender.frame(buf, options), cb);
         }
       }
       /**
@@ -1901,7 +1901,7 @@ var require_sender = __commonJS({
         const perMessageDeflate = this._extensions[PerMessageDeflate2.extensionName];
         this._bufferedBytes += options[kByteLength];
         this._state = DEFLATING;
-        perMessageDeflate.compress(data, options.fin, (_, buf2) => {
+        perMessageDeflate.compress(data, options.fin, (_, buf) => {
           if (this._socket.destroyed) {
             const err = new Error(
               "The socket was closed while data was being compressed"
@@ -1912,7 +1912,7 @@ var require_sender = __commonJS({
           this._bufferedBytes -= options[kByteLength];
           this._state = DEFAULT;
           options.readOnly = false;
-          this.sendFrame(_Sender.frame(buf2, options), cb);
+          this.sendFrame(_Sender.frame(buf, options), cb);
           this.dequeue();
         });
       }
@@ -2361,7 +2361,7 @@ var require_websocket = __commonJS({
     var EventEmitter = __require("events");
     var https = __require("https");
     var http2 = __require("http");
-    var net = __require("net");
+    var net2 = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
     var { randomBytes, createHash } = __require("crypto");
@@ -3146,12 +3146,12 @@ var require_websocket = __commonJS({
     }
     function netConnect(options) {
       options.path = options.socketPath;
-      return net.connect(options);
+      return net2.connect(options);
     }
     function tlsConnect(options) {
       options.path = void 0;
       if (!options.servername && options.servername !== "") {
-        options.servername = net.isIP(options.host) ? "" : options.host;
+        options.servername = net2.isIP(options.host) ? "" : options.host;
       }
       return tls.connect(options);
     }
@@ -3378,7 +3378,7 @@ var require_stream = __commonJS({
           callback();
           if (duplex._readableState.endEmitted) duplex.destroy();
         } else {
-          ws._socket.once("finish", function finish3() {
+          ws._socket.once("finish", function finish2() {
             callback();
           });
           ws.close();
@@ -4391,12 +4391,12 @@ var require_qrcode = __commonJS({
       };
       qrcode3.stringToBytesFuncs = {
         "default": function(s) {
-          var bytes2 = [];
+          var bytes = [];
           for (var i = 0; i < s.length; i += 1) {
             var c = s.charCodeAt(i);
-            bytes2.push(c & 255);
+            bytes.push(c & 255);
           }
-          return bytes2;
+          return bytes;
         }
       };
       qrcode3.stringToBytes = qrcode3.stringToBytesFuncs["default"];
@@ -4428,26 +4428,26 @@ var require_qrcode = __commonJS({
         })();
         var unknownChar = "?".charCodeAt(0);
         return function(s) {
-          var bytes2 = [];
+          var bytes = [];
           for (var i = 0; i < s.length; i += 1) {
             var c = s.charCodeAt(i);
             if (c < 128) {
-              bytes2.push(c);
+              bytes.push(c);
             } else {
               var b = unicodeMap[s.charAt(i)];
               if (typeof b == "number") {
                 if ((b & 255) == b) {
-                  bytes2.push(b);
+                  bytes.push(b);
                 } else {
-                  bytes2.push(b >>> 8);
-                  bytes2.push(b & 255);
+                  bytes.push(b >>> 8);
+                  bytes.push(b & 255);
                 }
               } else {
-                bytes2.push(unknownChar);
+                bytes.push(unknownChar);
               }
             }
           }
-          return bytes2;
+          return bytes;
         };
       };
       var QRMode = {
@@ -5489,9 +5489,9 @@ var require_qrcode = __commonJS({
         var b = byteArrayOutputStream();
         gif.write(b);
         var base64 = base64EncodeOutputStream();
-        var bytes2 = b.toByteArray();
-        for (var i = 0; i < bytes2.length; i += 1) {
-          base64.writeByte(bytes2[i]);
+        var bytes = b.toByteArray();
+        for (var i = 0; i < bytes.length; i += 1) {
+          base64.writeByte(bytes[i]);
         }
         base64.flush();
         return "data:image/gif;base64," + base64;
@@ -5549,6 +5549,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import net from "node:net";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -6141,399 +6142,601 @@ var PRESETS = [
 
 // src/shared/room.js
 var now = () => Math.round(performance.now());
-var urls = () => [];
-var players = /* @__PURE__ */ new Map();
-var wall = PRESETS.map((p) => ({ id: p.id, name: p.name, by: "", color: 7, pts: p.pts, flip: false }));
-for (const w of wall) {
-  const b = buildTrack(w.pts, w.flip);
-  Object.assign(w, info(b.track));
-}
-var set = { laps: 3, grid: 6, pace: "quick", time: "day" };
-var nextId = 1;
-var nextTrack = 1;
-var leader = 0;
-var race = null;
-var phase = "lobby";
-function info(t) {
-  return { len: Math.round(t.len), corners: t.corners, bridges: t.bridges };
-}
-var send = (p, o) => {
-  if (p.ws?.open) p.ws.send(JSON.stringify(o));
-};
-var all = (o) => {
-  const s = JSON.stringify(o);
-  for (const p of players.values()) if (p.ws?.open) p.ws.send(s);
-};
-var online = () => [...players.values()].filter((p) => p.ws);
-function lobby() {
-  if (!players.get(leader)?.ws) leader = online()[0]?.id || 0;
-  all({ t: "lobby", phase, leader, set, urls: urls(), players: [...players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall.map((w) => w.id) });
-}
-var wallMsg = (w) => ({ t: "track", id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, len: w.len, corners: w.corners, bridges: w.bridges });
 var clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
-var freeColor = (want) => {
-  const used = new Set([...players.values()].map((p) => p.color));
-  if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want;
-  return COLORS.findIndex((_, i) => !used.has(i));
-};
-var live = /* @__PURE__ */ new Set();
-function drop(p) {
-  players.delete(p.id);
-  for (const q of players.values()) if (!wall.some((w) => w.id === q.vote)) q.vote = null;
-}
-function join(ws) {
-  let me = null;
-  ws.seen = now();
-  live.add(ws);
-  return { message, close };
-  function message(data, bin) {
-    ws.seen = now();
-    if (bin) {
-      if (me && me.ws === ws) carState(me, data);
-      return;
-    }
-    let m;
-    try {
-      m = JSON.parse(data);
-    } catch {
-      return;
-    }
-    if (!m || typeof m !== "object") return;
-    if (m.t === "ping") return ws.send(JSON.stringify({ t: "pong", c: m.c, s: now() }));
-    if (m.t === "hello") {
-      if (me) return;
-      const token = clean(m.token, 40);
-      me = token && [...players.values()].find((p) => p.token === token);
-      if (me) {
-        const old = me.ws;
-        me.ws = null;
-        if (old && old !== ws) {
-          try {
-            old.send('{"t":"replaced"}');
-          } catch {
-          }
-          old.close();
-        }
-        if (m.name) me.name = clean(m.name, 12) || me.name;
-      } else {
-        for (const p of players.values()) if (players.size >= MAX_PLAYERS && !p.ws && !race?.cars.some((c) => c.id === p.id)) drop(p);
-        if (players.size >= MAX_PLAYERS) {
-          ws.send(JSON.stringify({ t: "full" }));
-          return ws.close();
-        }
-        me = { id: nextId++, token: token || String(Math.random()), name: clean(m.name, 12) || "Racer", color: freeColor(m.color), wins: 0, vote: null };
-        if (nextId > 199) nextId = 1;
-        while (players.has(nextId)) nextId++;
-        players.set(me.id, me);
-      }
-      me.ws = ws;
-      clearTimeout(me.bye);
-      send(me, { t: "welcome", id: me.id, color: me.color, now: now() });
-      for (const w of wall) send(me, wallMsg(w));
-      lobby();
-      if (race) {
-        me.loaded = false;
-        send(me, raceMsg());
-        if (race.goAt) send(me, { t: "go", at: race.goAt });
-        if (phase === "results") send(me, race.results);
-      }
-      return;
-    }
-    if (me && me.ws === ws) try {
-      handle(me, m);
-    } catch (e) {
-      console.error("Ignored a bad message:", e.message);
-    }
+var info = (t) => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges });
+var READY = PRESETS.map((p) => ({ id: p.id, name: p.name, by: "", color: 7, pts: p.pts, flip: false, ...info(buildTrack(p.pts).track) }));
+function createRoom(meta, { urls: urls2, onKick, onChange }) {
+  const players = /* @__PURE__ */ new Map();
+  const wall = READY.map((w) => ({ ...w }));
+  const set = { laps: 3, grid: 6, pace: "quick", time: "day" };
+  let nextId2 = 1, nextTrack = 1, leader = 0, race = null, phase = "lobby";
+  const send = (p, o) => {
+    if (p.ws?.open) p.ws.send(JSON.stringify(o));
+  };
+  const all = (o) => {
+    const s = JSON.stringify(o);
+    for (const p of players.values()) if (p.ws?.open) p.ws.send(s);
+  };
+  const online = () => [...players.values()].filter((p) => p.ws);
+  function lobby() {
+    if (!players.get(leader)?.ws) leader = online()[0]?.id || 0;
+    onChange();
+    all({ t: "lobby", phase, leader, set, urls: urls2(), players: [...players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall.map((w) => w.id) });
   }
-  function close() {
-    live.delete(ws);
-    if (!me || me.ws !== ws) return;
-    me.ws = null;
-    const c = race?.cars.find((c2) => c2.id === me.id);
+  const wallMsg = (w) => ({ t: "track", id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, len: w.len, corners: w.corners, bridges: w.bridges });
+  const freeColor = (want) => {
+    const used = new Set([...players.values()].map((p) => p.color));
+    if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want;
+    return COLORS.findIndex((_, i) => !used.has(i));
+  };
+  function drop2(p) {
+    players.delete(p.id);
+    for (const q of players.values()) if (!wall.some((w) => w.id === q.vote)) q.vote = null;
+  }
+  const holds = (token) => [...players.values()].some((p) => p.token === token);
+  const full = () => [...players.values()].filter((p) => p.ws || race?.cars.some((c) => c.id === p.id)).length >= MAX_PLAYERS;
+  function enter(s) {
+    let me = [...players.values()].find((p) => p.token === s.token);
+    if (me) me.name = s.name;
+    else {
+      for (const p of [...players.values()]) if (players.size >= MAX_PLAYERS && !p.ws && !race?.cars.some((c) => c.id === p.id)) drop2(p);
+      if (players.size >= MAX_PLAYERS) return false;
+      while (players.has(nextId2) || race?.cars.some((c) => c.id === nextId2)) nextId2 = nextId2 % 199 + 1;
+      me = { id: nextId2, token: s.token, name: s.name, color: freeColor(s.color), wins: 0, vote: null };
+      nextId2 = nextId2 % 199 + 1;
+      players.set(me.id, me);
+    }
+    me.ws = s.ws;
+    clearTimeout(me.bye);
+    s.player = me;
+    send(me, { t: "welcome", id: me.id, color: me.color, now: now(), room: { code: api.code, name: api.name, main: api.main } });
+    for (const w of wall) send(me, wallMsg(w));
+    lobby();
+    if (race) {
+      me.loaded = false;
+      send(me, raceMsg());
+      if (race.goAt) send(me, { t: "go", at: race.goAt });
+      if (phase === "results") send(me, race.results);
+    }
+    return true;
+  }
+  function leave(s, onPurpose) {
+    const p = s.player;
+    s.player = null;
+    if (!p || p.ws !== s.ws) return;
+    p.ws = null;
+    const c = race?.cars.find((c2) => c2.id === p.id);
     if (c) c.auto = true;
-    const p = me;
-    p.bye = setTimeout(() => {
+    if (onPurpose) drop2(p);
+    else p.bye = setTimeout(() => {
       if (!p.ws && !race?.cars.some((c2) => c2.id === p.id)) {
-        drop(p);
+        drop2(p);
         lobby();
       }
     }, 15e3);
     if (!online().length) {
       race = null;
       phase = "lobby";
+      emptyAt = now();
     }
     lobby();
     maybeGo();
   }
-}
-function handle(p, m) {
-  const boss = p.id === leader;
-  switch (m.t) {
-    case "me":
-      if (m.name) p.name = clean(m.name, 12) || p.name;
-      if (phase === "lobby" && Number.isInteger(m.color) && m.color !== p.color) p.color = freeColor(m.color) === m.color ? m.color : p.color;
-      return lobby();
-    case "vote":
-      if (wall.some((w) => w.id === m.id)) p.vote = p.vote === m.id ? null : m.id;
-      return lobby();
-    case "draw": {
-      if (!Array.isArray(m.pts) || m.pts.length > 400 || now() - (p.lastDraw || -9e9) < 700) return;
-      p.lastDraw = now();
-      const pts = m.pts.filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map((q) => [Math.round(Math.max(-5e3, Math.min(5e3, q[0]))), Math.round(Math.max(-5e3, Math.min(5e3, q[1])))]);
-      const b = buildTrack(pts, !!m.flip);
-      if (!b.ok) return send(p, { t: "toast", msg: b.msg });
-      const w = { id: "t" + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, ...info(b.track) };
-      const own = wall.filter((x) => !x.id.startsWith("p"));
-      if (own.length >= 16) {
-        const dead = wall.indexOf(own[0]);
-        wall.splice(dead, 1);
-        for (const q of players.values()) if (q.vote === own[0].id) q.vote = null;
-      }
-      wall.unshift(w);
-      p.vote = w.id;
-      all(wallMsg(w));
-      return lobby();
-    }
-    case "set":
-      if (!boss) return;
-      if (LAPS.includes(m.laps)) set.laps = m.laps;
-      if (GRIDS.includes(m.grid)) set.grid = m.grid;
-      if (Object.hasOwn(PACES, m.pace)) set.pace = m.pace;
-      if (TIMES.includes(m.time)) set.time = m.time;
-      return lobby();
-    case "start":
-      if (boss && phase !== "race") startRace(m.again ? race?.wallId : null);
-      return;
-    case "lobby":
-      if (boss && race) {
-        race = null;
-        phase = "lobby";
-        for (const q of [...players.values()]) if (!q.ws) drop(q);
-        all({ t: "tolobby" });
+  let emptyAt = now();
+  const api = {
+    ...meta,
+    enter,
+    leave,
+    tick,
+    holds,
+    full,
+    message: (s, m) => s.player && handle2(s.player, m),
+    state: (s, d) => s.player && carState(s.player, d),
+    rename: (s) => {
+      if (s.player) {
+        s.player.name = s.name;
         lobby();
       }
-      return;
-    case "loaded":
-      p.loaded = true;
-      return maybeGo();
-    case "back": {
-      const c = race?.cars.find((c2) => c2.id === p.id);
-      if (c && c.auto && !c.done) {
-        c.auto = false;
-        c.at = now();
-        send(p, { t: "control", x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi });
-      }
-      return;
+    },
+    invite: () => {
+      set.grid = 0;
+    },
+    get count() {
+      return online().length;
+    },
+    get phase() {
+      return phase;
+    },
+    get idle() {
+      return online().length ? 0 : now() - emptyAt;
+    },
+    close() {
+      for (const p of players.values()) clearTimeout(p.bye);
     }
-    case "kick":
-      if (boss && m.id !== p.id) {
-        const q = players.get(m.id);
-        if (q && phase === "lobby") {
-          send(q, { t: "kicked" });
-          q.ws?.close();
-          q.ws = null;
-          drop(q);
+  };
+  function handle2(p, m) {
+    const boss = p.id === leader;
+    switch (m.t) {
+      case "me":
+        if (m.name) p.name = clean(m.name, 12) || p.name;
+        if (phase === "lobby" && Number.isInteger(m.color) && m.color !== p.color) p.color = freeColor(m.color) === m.color ? m.color : p.color;
+        return lobby();
+      case "vote":
+        if (wall.some((w) => w.id === m.id)) p.vote = p.vote === m.id ? null : m.id;
+        return lobby();
+      case "draw": {
+        if (!Array.isArray(m.pts) || m.pts.length > 400 || now() - (p.lastDraw || -9e9) < 700) return;
+        p.lastDraw = now();
+        const pts = m.pts.filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map((q) => [Math.round(Math.max(-5e3, Math.min(5e3, q[0]))), Math.round(Math.max(-5e3, Math.min(5e3, q[1])))]);
+        const b = buildTrack(pts, !!m.flip);
+        if (!b.ok) return send(p, { t: "toast", msg: b.msg });
+        const w = { id: "t" + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, ...info(b.track) };
+        const own = wall.filter((x) => !x.id.startsWith("p"));
+        if (own.length >= 16) {
+          const dead = wall.indexOf(own[0]);
+          wall.splice(dead, 1);
+          for (const q of players.values()) if (q.vote === own[0].id) q.vote = null;
+        }
+        wall.unshift(w);
+        p.vote = w.id;
+        all(wallMsg(w));
+        return lobby();
+      }
+      case "set":
+        if (!boss) return;
+        if (LAPS.includes(m.laps)) set.laps = m.laps;
+        if (GRIDS.includes(m.grid)) set.grid = m.grid;
+        if (Object.hasOwn(PACES, m.pace)) set.pace = m.pace;
+        if (TIMES.includes(m.time)) set.time = m.time;
+        return lobby();
+      case "start":
+        if (boss && phase !== "race") startRace(m.again ? race?.wallId : null);
+        return;
+      case "lobby":
+        if (boss && race) {
+          race = null;
+          phase = "lobby";
+          for (const q of [...players.values()]) if (!q.ws) drop2(q);
+          all({ t: "tolobby" });
           lobby();
         }
+        return;
+      case "loaded":
+        p.loaded = true;
+        return maybeGo();
+      case "back": {
+        const c = race?.cars.find((c2) => c2.id === p.id);
+        if (c && c.auto && !c.done) {
+          c.auto = false;
+          c.at = now();
+          send(p, { t: "control", x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi });
+        }
+        return;
       }
-      return;
-  }
-}
-var BOTS = ["Duster", "Scuff", "Smudge", "Biscuit", "Gravel", "Pip", "Wobble", "Nib", "Crumb", "Skid"];
-function pickTrack(force) {
-  const f = wall.find((w) => w.id === force);
-  if (f) return f;
-  const n = /* @__PURE__ */ new Map();
-  for (const p of online()) if (p.vote) n.set(p.vote, (n.get(p.vote) || 0) + 1);
-  const top = Math.max(0, ...n.values()), pool = top ? wall.filter((w) => n.get(w.id) === top) : wall;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-function startRace(force) {
-  const w = pickTrack(force), track = buildTrack(w.pts, w.flip).track, humans = online(), cars = [];
-  for (const p of [...players.values()]) if (!p.ws) drop(p);
-  const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - 0.5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
-  const used = new Set(humans.map((p) => p.color)), spare = COLORS.map((_, i) => i).filter((i) => !used.has(i)), names = [...BOTS].sort(() => Math.random() - 0.5);
-  for (let k = 0; k < nBots; k++) {
-    const c = newCar(200 + k);
-    c.bot = { pace: PACES[set.pace] * (1 - k * 8e-3), lane: (k % 5 - 2) * 0.55 };
-    c.name = names[k];
-    c.color = spare[k];
-    cars.push(c);
-  }
-  for (const p of order) {
-    const c = newCar(p.id);
-    c.name = p.name;
-    c.color = p.color;
-    c.bot = { pace: 0.9, lane: 0 };
-    c.human = true;
-    cars.push(c);
-  }
-  cars.forEach((c, k) => {
-    placeOnGrid(track, c, k);
-    c.slot = k;
-    c.auto = !c.human;
-    c.stamp = c.at = 0;
-    c.best = 0;
-    c.last = 0;
-    c.lap = 0;
-    c.done = 0;
-    c.stuck = 0;
-  });
-  for (const p of humans) p.loaded = false;
-  race = { wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [] };
-  phase = "race";
-  lobby();
-  all(raceMsg());
-}
-var raceMsg = () => ({ t: "race", track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, laps: race.laps, time: race.time, cars: race.cars.map((c) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot })) });
-function maybeGo() {
-  if (!race || race.goAt || phase !== "race") return;
-  const w = online().filter((p) => race.cars.some((c) => c.id === p.id) && !p.loaded);
-  if (w.length && now() - race.made < 15e3) return;
-  race.goAt = now() + 8200;
-  for (const c of race.cars) c.at = race.goAt;
-  all({ t: "go", at: race.goAt });
-}
-function carState(p, b) {
-  if (!race || phase !== "race" || b.byteLength < 31) return;
-  const v0 = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (v0.getUint8(0) !== 1) return;
-  const c = race.cars.find((c2) => c2.id === p.id);
-  if (!c || c.auto || c.done) return;
-  const stamp = v0.getUint32(1, true), v = [5, 9, 13, 17, 21, 25].map((o) => v0.getFloat32(o, true));
-  if (!v.every(Number.isFinite)) return;
-  if (!race.goAt || now() < race.goAt - 50) {
-    c.at = now();
-    return;
-  }
-  const prev = c.prog, ps = c.stamp || race.goAt;
-  [c.x, c.z, c.yaw, c.vx, c.vz, c.r] = v;
-  c.steer = v0.getInt8(29) / 100;
-  c.flags = v0.getUint8(30) & 127;
-  c.stamp = Math.min(stamp, now() + 5);
-  c.at = now();
-  c.speed = c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw);
-  locate(race.track, c);
-  if (c.dist > 40) locate(race.track, c, true);
-  passLine(c, prev, ps, c.stamp);
-}
-function passLine(c, prev, t0, t1) {
-  if (!advance(race.track, c) || c.done) return;
-  const L = race.track.len, line = Math.floor(c.prog / L) * L;
-  if (line / L <= c.lap) return;
-  const at = t0 + (t1 - t0) * Math.min(1, Math.max(0, (line - prev) / (c.prog - prev || 1))) - race.goAt;
-  const lap = at - c.last;
-  c.lap++;
-  c.last = at;
-  if (!c.best || lap < c.best) c.best = lap;
-  all({ t: "lap", id: c.id, lap: c.lap, ms: Math.round(lap), total: Math.round(at) });
-  if (c.lap >= race.laps && !c.done) {
-    c.done = Math.round(at);
-    c.auto = true;
-    c.bot.pace = 0.72;
-    const end = now() + (c.human ? 45e3 : 7e4);
-    if (!race.endAt || c.human && !race.humanIn && end < race.endAt) {
-      race.endAt = end;
-      all({ t: "closing", at: end });
-    }
-    if (c.human) race.humanIn = true;
-  }
-}
-function standings() {
-  const o = [...race.cars].sort((a, b) => a.done && b.done ? a.done - b.done : a.done ? -1 : b.done ? 1 : b.prog - a.prog || a.slot - b.slot);
-  return o;
-}
-function finish2() {
-  const o = standings();
-  phase = "results";
-  const w = o.find((c) => c.done && c.human) && o[0].human ? players.get(o[0].id) : null;
-  if (w) w.wins++;
-  race.results = { t: "results", name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done, best: Math.round(c.best), lap: c.lap })) };
-  all(race.results);
-  lobby();
-}
-var simT = performance.now();
-var sendT = 0;
-var slowT = 0;
-var bytes = new Uint8Array(6 + MAX_PLAYERS * 27);
-var buf = new DataView(bytes.buffer);
-function tick() {
-  const t = performance.now();
-  if (t - simT > 250) simT = t - 250;
-  while (t - simT >= STEP * 1e3) {
-    simT += STEP * 1e3;
-    if (race && phase !== "lobby" && race.goAt && simT >= race.goAt) simulate(simT);
-  }
-  if (race && phase !== "lobby" && t - sendT >= 1e3 / SEND_HZ - 2) {
-    sendT = t;
-    snapshot();
-  }
-  if (race && phase === "race" && t - slowT > 250) {
-    slowT = t;
-    maybeGo();
-    const o = standings(), L = race.track.len, ord = o.map((c) => [c.id, c.lap, Math.round(c.prog), c.done]);
-    all({ t: "ord", o: ord });
-    const hum = race.cars.filter((c) => c.human);
-    if (race.goAt && (hum.every((c) => c.done || !players.get(c.id)?.ws) || race.endAt && now() > race.endAt)) {
-      if (!race.fin) race.fin = now() + 2500;
-      else if (now() > race.fin) finish2();
+      case "kick":
+        if (boss && m.id !== p.id) {
+          const q = players.get(m.id);
+          if (q && phase === "lobby") {
+            q.ws ? onKick(q.token) : drop2(q);
+            lobby();
+          }
+        }
+        return;
     }
   }
-}
-function simulate(at) {
-  const { track, cars } = race;
-  const seen = cars.map((c) => {
-    if (c.auto) return c;
-    const g = c.ghost ||= newCar(c.id), a = Math.min(0.15, Math.max(0, (at - c.stamp) / 1e3));
-    if (!c.stamp) return c;
-    Object.assign(g, { x: c.x + c.vx * a, z: c.z + c.vz * a, vx: c.vx, vz: c.vz, yaw: c.yaw + c.r * a, y: c.y, d: c.d, speed: c.speed, auto: false, of: c });
-    return g;
-  });
-  for (const c of cars) {
-    if (!c.auto) {
-      if (now() - c.at > 1500) c.auto = true;
-      else continue;
+  const BOTS = ["Duster", "Scuff", "Smudge", "Biscuit", "Gravel", "Pip", "Wobble", "Nib", "Crumb", "Skid"];
+  function pickTrack(force) {
+    const f = wall.find((w) => w.id === force);
+    if (f) return f;
+    const n = /* @__PURE__ */ new Map();
+    for (const p of online()) if (p.vote) n.set(p.vote, (n.get(p.vote) || 0) + 1);
+    const top = Math.max(0, ...n.values()), pool = top ? wall.filter((w) => n.get(w.id) === top) : wall;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  function startRace(force) {
+    const w = pickTrack(force), track = buildTrack(w.pts, w.flip).track, humans = online(), cars = [];
+    for (const p of [...players.values()]) if (!p.ws) drop2(p);
+    const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - 0.5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
+    const used = new Set(humans.map((p) => p.color)), spare = COLORS.map((_, i) => i).filter((i) => !used.has(i)), names = [...BOTS].sort(() => Math.random() - 0.5);
+    for (let k = 0; k < nBots; k++) {
+      const c = newCar(200 + k);
+      c.bot = { pace: PACES[set.pace] * (1 - k * 8e-3), lane: (k % 5 - 2) * 0.55 };
+      c.name = names[k];
+      c.color = spare[k];
+      cars.push(c);
     }
-    const inp = botInput(track, c, c.bot, seen), prev = c.prog;
-    stepCar(track, c, inp, STEP, towFrom(c, seen));
-    for (const o of seen) if (o !== c) bump(c, o, o.auto ? 0.5 : 1);
-    c.stuck = Math.abs(c.speed) < 2 ? c.stuck + STEP : 0;
-    if (c.stuck > 2.5) {
-      recover(track, c);
+    for (const p of order) {
+      const c = newCar(p.id);
+      c.name = p.name;
+      c.color = p.color;
+      c.bot = { pace: 0.9, lane: 0 };
+      c.human = true;
+      cars.push(c);
+    }
+    cars.forEach((c, k) => {
+      placeOnGrid(track, c, k);
+      c.slot = k;
+      c.auto = !c.human;
+      c.stamp = c.at = 0;
+      c.best = 0;
+      c.last = 0;
+      c.lap = 0;
+      c.done = 0;
       c.stuck = 0;
+    });
+    for (const p of humans) p.loaded = false;
+    race = { wallId: w.id, w, track, packed: packTrack(track), cars, laps: set.laps, time: set.time, goAt: 0, made: now(), endAt: 0, ord: [] };
+    phase = "race";
+    lobby();
+    all(raceMsg());
+  }
+  const raceMsg = () => ({ t: "race", track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, laps: race.laps, time: race.time, cars: race.cars.map((c) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot })) });
+  function maybeGo() {
+    if (!race || race.goAt || phase !== "race") return;
+    const w = online().filter((p) => race.cars.some((c) => c.id === p.id) && !p.loaded);
+    if (w.length && now() - race.made < 15e3) return;
+    race.goAt = now() + 8200;
+    for (const c of race.cars) c.at = race.goAt;
+    all({ t: "go", at: race.goAt });
+  }
+  function carState(p, b) {
+    if (!race || phase !== "race" || b.byteLength < 31) return;
+    const v0 = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    if (v0.getUint8(0) !== 1) return;
+    const c = race.cars.find((c2) => c2.id === p.id);
+    if (!c || c.auto || c.done) return;
+    const stamp = v0.getUint32(1, true), v = [5, 9, 13, 17, 21, 25].map((o) => v0.getFloat32(o, true));
+    if (!v.every(Number.isFinite)) return;
+    if (!race.goAt || now() < race.goAt - 50) {
+      c.at = now();
+      return;
     }
-    c.stamp = Math.round(at);
-    passLine(c, prev, at - STEP * 1e3, at);
+    const prev = c.prog, ps = c.stamp || race.goAt;
+    [c.x, c.z, c.yaw, c.vx, c.vz, c.r] = v;
+    c.steer = v0.getInt8(29) / 100;
+    c.flags = v0.getUint8(30) & 127;
+    c.stamp = Math.min(stamp, now() + 5);
+    c.at = now();
+    c.speed = c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw);
+    locate(race.track, c);
+    if (c.dist > 40) locate(race.track, c, true);
+    passLine(c, prev, ps, c.stamp);
   }
-}
-function snapshot() {
-  buf.setUint8(0, 2);
-  buf.setUint32(1, now(), true);
-  buf.setUint8(5, race.cars.length);
-  let o = 6;
-  for (const c of race.cars) {
-    buf.setUint8(o, c.id);
-    buf.setUint32(o + 1, c.stamp || 0, true);
-    buf.setFloat32(o + 5, c.x, true);
-    buf.setFloat32(o + 9, c.z, true);
-    buf.setFloat32(o + 13, c.yaw, true);
-    buf.setInt16(o + 17, Math.round(c.vx * 100), true);
-    buf.setInt16(o + 19, Math.round(c.vz * 100), true);
-    buf.setInt16(o + 21, Math.round(Math.max(-9, Math.min(9, c.r)) * 3e3), true);
-    buf.setInt8(o + 23, Math.round(c.steer * 100));
-    buf.setUint8(o + 24, c.flags & 127 | (c.auto ? F_AUTO : 0));
-    buf.setUint16(o + 25, c.i, true);
-    o += 27;
+  function passLine(c, prev, t0, t1) {
+    if (!advance(race.track, c) || c.done) return;
+    const L = race.track.len, line = Math.floor(c.prog / L) * L;
+    if (line / L <= c.lap) return;
+    const at = t0 + (t1 - t0) * Math.min(1, Math.max(0, (line - prev) / (c.prog - prev || 1))) - race.goAt;
+    const lap = at - c.last;
+    c.lap++;
+    c.last = at;
+    if (!c.best || lap < c.best) c.best = lap;
+    all({ t: "lap", id: c.id, lap: c.lap, ms: Math.round(lap), total: Math.round(at) });
+    if (c.lap >= race.laps && !c.done) {
+      c.done = Math.round(at);
+      c.auto = true;
+      c.bot.pace = 0.72;
+      const end = now() + (c.human ? 45e3 : 7e4);
+      if (!race.endAt || c.human && !race.humanIn && end < race.endAt) {
+        race.endAt = end;
+        all({ t: "closing", at: end });
+      }
+      if (c.human) race.humanIn = true;
+    }
   }
-  const out = bytes.slice(0, o);
-  for (const p of players.values()) if (p.ws?.open && !(p.ws.queued > 2e4)) p.ws.send(out);
+  function standings() {
+    const o = [...race.cars].sort((a, b) => a.done && b.done ? a.done - b.done : a.done ? -1 : b.done ? 1 : b.prog - a.prog || a.slot - b.slot);
+    return o;
+  }
+  function finish2() {
+    const o = standings();
+    phase = "results";
+    const w = o.find((c) => c.done && c.human) && o[0].human ? players.get(o[0].id) : null;
+    if (w) w.wins++;
+    race.results = { t: "results", name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done, best: Math.round(c.best), lap: c.lap })) };
+    all(race.results);
+    lobby();
+  }
+  let simT = performance.now(), sendT = 0, slowT = 0;
+  const bytes = new Uint8Array(6 + MAX_PLAYERS * 27), buf = new DataView(bytes.buffer);
+  function tick() {
+    const t = performance.now();
+    if (t - simT > 250) simT = t - 250;
+    while (t - simT >= STEP * 1e3) {
+      simT += STEP * 1e3;
+      if (race && phase !== "lobby" && race.goAt && simT >= race.goAt) simulate(simT);
+    }
+    if (race && phase !== "lobby" && t - sendT >= 1e3 / SEND_HZ - 2) {
+      sendT = t;
+      snapshot();
+    }
+    if (race && phase === "race" && t - slowT > 250) {
+      slowT = t;
+      maybeGo();
+      const o = standings(), L = race.track.len, ord = o.map((c) => [c.id, c.lap, Math.round(c.prog), c.done]);
+      all({ t: "ord", o: ord });
+      const hum = race.cars.filter((c) => c.human);
+      if (race.goAt && (hum.every((c) => c.done || !players.get(c.id)?.ws) || race.endAt && now() > race.endAt)) {
+        if (!race.fin) race.fin = now() + 2500;
+        else if (now() > race.fin) finish2();
+      }
+    }
+  }
+  function simulate(at) {
+    const { track, cars } = race;
+    const seen = cars.map((c) => {
+      if (c.auto) return c;
+      const g = c.ghost ||= newCar(c.id), a = Math.min(0.15, Math.max(0, (at - c.stamp) / 1e3));
+      if (!c.stamp) return c;
+      Object.assign(g, { x: c.x + c.vx * a, z: c.z + c.vz * a, vx: c.vx, vz: c.vz, yaw: c.yaw + c.r * a, y: c.y, d: c.d, speed: c.speed, auto: false, of: c });
+      return g;
+    });
+    for (const c of cars) {
+      if (!c.auto) {
+        if (now() - c.at > 1500) c.auto = true;
+        else continue;
+      }
+      const inp = botInput(track, c, c.bot, seen), prev = c.prog;
+      stepCar(track, c, inp, STEP, towFrom(c, seen));
+      for (const o of seen) if (o !== c) bump(c, o, o.auto ? 0.5 : 1);
+      c.stuck = Math.abs(c.speed) < 2 ? c.stuck + STEP : 0;
+      if (c.stuck > 2.5) {
+        recover(track, c);
+        c.stuck = 0;
+      }
+      c.stamp = Math.round(at);
+      passLine(c, prev, at - STEP * 1e3, at);
+    }
+  }
+  function snapshot() {
+    buf.setUint8(0, 2);
+    buf.setUint32(1, now(), true);
+    buf.setUint8(5, race.cars.length);
+    let o = 6;
+    for (const c of race.cars) {
+      buf.setUint8(o, c.id);
+      buf.setUint32(o + 1, c.stamp || 0, true);
+      buf.setFloat32(o + 5, c.x, true);
+      buf.setFloat32(o + 9, c.z, true);
+      buf.setFloat32(o + 13, c.yaw, true);
+      buf.setInt16(o + 17, Math.round(c.vx * 100), true);
+      buf.setInt16(o + 19, Math.round(c.vz * 100), true);
+      buf.setInt16(o + 21, Math.round(Math.max(-9, Math.min(9, c.r)) * 3e3), true);
+      buf.setInt8(o + 23, Math.round(c.steer * 100));
+      buf.setUint8(o + 24, c.flags & 127 | (c.auto ? F_AUTO : 0));
+      buf.setUint16(o + 25, c.i, true);
+      o += 27;
+    }
+    const out = bytes.slice(0, o);
+    for (const p of players.values()) if (p.ws?.open && !(p.ws.queued > 2e4)) p.ws.send(out);
+  }
+  return api;
 }
-function startHost(getUrls) {
-  urls = getUrls;
-  setInterval(tick, 4);
+
+// src/shared/hub.js
+var sessions = /* @__PURE__ */ new Set();
+var rooms = /* @__PURE__ */ new Map();
+var dirty = /* @__PURE__ */ new Set();
+var opt = { urls: () => [], main: true };
+var nextId = 1;
+var tell = (s, o) => {
+  if (s.ws.open) s.ws.send(JSON.stringify(o));
+};
+var byToken = (t) => {
+  for (const s of sessions) if (s.token === t) return s;
+};
+var byId = (id) => {
+  for (const s of sessions) if (s.id === id) return s;
+};
+function startHub(o) {
+  opt = { ...opt, ...o };
   setInterval(() => {
-    for (const ws of [...live]) if (now() - ws.seen > 25e3) ws.close();
+    for (const r of rooms.values()) r.tick();
+  }, 4);
+  setInterval(() => {
+    for (const g of dirty) publish(g);
+    dirty.clear();
+  }, 400);
+  setInterval(() => {
+    for (const s of [...sessions]) if (now() - s.seen > 25e3) s.ws.close();
+    for (const r of [...rooms.values()]) if (!r.main && r.idle > 2e4) {
+      r.close();
+      rooms.delete(r.code);
+      dirty.add(r.group);
+    }
   }, 5e3);
+}
+function openRoom(group, name, main = false) {
+  if (rooms.size >= 300) return null;
+  let code;
+  do
+    code = Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.random() * 24 | 0]).join("");
+  while (rooms.has(code));
+  const r = createRoom({ code, name, group, main }, { urls: opt.urls, onChange: () => dirty.add(group), onKick: (token) => {
+    const s = byToken(token);
+    if (s) toHall(s, "You were removed from the room.");
+  } });
+  rooms.set(code, r);
+  return r;
+}
+var mainRoom = (group) => {
+  for (const r of rooms.values()) if (r.main && r.group === group) return r;
+  return openRoom(group, "Main room", true);
+};
+function put(s, r) {
+  if (s.room === r) return true;
+  const was = s.room;
+  if (r.full() && !r.holds(s.token)) return false;
+  if (was) {
+    s.room = null;
+    was.leave(s, true);
+  }
+  drop(s);
+  s.room = r;
+  if (!r.enter(s)) {
+    s.room = null;
+    return false;
+  }
+  dirty.add(s.group);
+  return true;
+}
+function toHall(s, msg) {
+  const r = s.room;
+  s.room = null;
+  if (r) r.leave(s, true);
+  tell(s, { t: "hallway", msg });
+  hallFor(s);
+  dirty.add(s.group);
+}
+function drop(s) {
+  for (const q of sessions) if (q.asked?.has(s.id)) {
+    q.asked.delete(s.id);
+    tell(q, { t: "unask", id: s.id });
+  }
+}
+var status = (s) => !s.room ? "free" : s.room.phase === "lobby" ? "room" : "racing";
+function view(group) {
+  return {
+    people: [...sessions].filter((s) => s.group === group && s.visible).slice(0, 80).map((s) => ({ id: s.id, name: s.name, color: s.color, state: status(s), room: s.room?.code || "" })),
+    rooms: [...rooms.values()].filter((r) => r.group === group && r.count).slice(0, 40).map((r) => ({ code: r.code, name: r.name, n: r.count, phase: r.phase, full: r.full() }))
+  };
+}
+var hallMsg = (s, v) => ({ t: "hall", me: s.id, visible: s.visible, people: v.people, rooms: v.rooms });
+var hallFor = (s) => tell(s, hallMsg(s, view(s.group)));
+function publish(group) {
+  const v = view(group);
+  for (const s of sessions) if (s.group === group && status(s) !== "racing") tell(s, hallMsg(s, v));
+}
+function join(ws, group) {
+  let me = null;
+  const born = { seen: now() };
+  const timer = setTimeout(() => {
+    if (!me) ws.close();
+  }, 3e4);
+  return {
+    message(data, bin) {
+      (me || born).seen = now();
+      if (bin) {
+        me?.room?.state(me, data);
+        return;
+      }
+      let m;
+      try {
+        m = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (!m || typeof m !== "object") return;
+      if (m.t === "ping") return ws.send(JSON.stringify({ t: "pong", c: m.c, s: now() }));
+      if (m.t === "hello") {
+        if (!me) me = hello(m);
+        return;
+      }
+      if (me && sessions.has(me)) try {
+        handle(me, m);
+      } catch (e) {
+        console.error("Ignored a bad message:", e.message);
+      }
+    },
+    close() {
+      clearTimeout(timer);
+      if (!me || !sessions.delete(me)) return;
+      const r = me.room;
+      me.room = null;
+      drop(me);
+      if (r) r.leave(me, false);
+      dirty.add(me.group);
+    }
+  };
+  function hello(m) {
+    const token = clean(m.token, 60) || String(Math.random()), old = byToken(token);
+    const s = { id: nextId++, token, group, ws, name: clean(m.name, 12) || "Racer", color: Number.isInteger(m.color) ? m.color : nextId % 10, room: null, player: null, visible: m.visible !== false, seen: now(), asked: /* @__PURE__ */ new Map(), mute: /* @__PURE__ */ new Map() };
+    if (old) {
+      sessions.delete(old);
+      tell(old, { t: "replaced" });
+      const r2 = old.room;
+      old.room = null;
+      if (r2) r2.leave(old, false);
+      old.ws.close();
+    }
+    sessions.add(s);
+    tell(s, { t: "hi", id: s.id, main: opt.main });
+    dirty.add(group);
+    const want = String(m.room || "").toUpperCase(), seat = [...rooms.values()].find((r2) => r2.holds(token)), r = seat || rooms.get(want) || opt.main && mainRoom(group);
+    if (r && put(s, r)) return s;
+    if (r) tell(s, { t: "full" });
+    hallFor(s);
+    tell(s, { t: "hallway", msg: r ? "That room is full. Open another one." : want ? "That room has closed." : "" });
+    return s;
+  }
+}
+function handle(s, m) {
+  switch (m.t) {
+    case "me":
+      if (m.name) s.name = clean(m.name, 12) || s.name;
+      if (Number.isInteger(m.color)) s.color = m.color;
+      dirty.add(s.group);
+      break;
+    // the room hears about it too
+    case "visible":
+      s.visible = !!m.on;
+      dirty.add(s.group);
+      return hallFor(s);
+    case "open": {
+      const r = openRoom(s.group, `${s.name}'s room`);
+      if (r) put(s, r);
+      return;
+    }
+    case "enter": {
+      const r = rooms.get(String(m.code || "").toUpperCase().trim());
+      if (!r) return tell(s, { t: "toast", msg: "No room with that code." });
+      if (!put(s, r)) tell(s, { t: "toast", msg: "That room is full." });
+      return;
+    }
+    case "exit":
+      return s.room ? toHall(s, "") : void 0;
+    case "challenge": {
+      const q = byId(m.id);
+      if (!q || q === s || q.group !== s.group || !q.visible) return tell(s, { t: "toast", msg: "They have left." });
+      if (status(q) === "racing") return tell(s, { t: "toast", msg: `${q.name} is racing. Try again after.` });
+      if (status(s) === "racing" || s.room && s.room === q.room) return;
+      if ((q.mute.get(s.token) || 0) > now() || q.asked.size >= 5) return tell(s, { t: "toast", msg: `${q.name} is not taking challenges right now.` });
+      if (q.asked.has(s.id) || now() - (s.lastAsk || -9e9) < 800) return;
+      s.lastAsk = now();
+      const at = now();
+      q.asked.set(s.id, at);
+      tell(q, { t: "challenged", id: s.id, name: s.name, color: s.color, room: s.room && !s.room.main ? s.room.name : "" });
+      tell(s, { t: "toast", msg: `Challenge sent to ${q.name}.` });
+      setTimeout(() => {
+        if (q.asked.get(s.id) === at) {
+          q.asked.delete(s.id);
+          tell(q, { t: "unask", id: s.id });
+          tell(s, { t: "toast", msg: `${q.name} did not answer.` });
+        }
+      }, 25e3);
+      return;
+    }
+    case "answer": {
+      if (!s.asked.delete(m.id)) return;
+      const q = byId(m.id);
+      if (!q) return tell(s, { t: "toast", msg: "They have left." });
+      if (!m.yes) {
+        s.mute.set(q.token, now() + 6e4);
+        return tell(q, { t: "toast", msg: `${s.name} said not now.` });
+      }
+      if (status(q) === "racing") return tell(s, { t: "toast", msg: `${q.name} already started a race.` });
+      let r = q.room && !q.room.main && !q.room.full() ? q.room : null;
+      if (!r) {
+        r = openRoom(q.group, `${q.name} vs ${s.name}`);
+        if (!r) return;
+        r.invite();
+        put(q, r);
+      }
+      put(s, r);
+      return;
+    }
+  }
+  s.room?.message(s, m);
 }
 
 // src/server/main.js
@@ -6577,20 +6780,38 @@ function addresses() {
   return out.sort((a, b) => b.score - a.score).map((a) => a.ip);
 }
 var port = WANT;
-var urls2 = () => {
+var urls = () => {
   const a = addresses();
   return (a.length ? a : ["localhost"]).map((ip) => `http://${ip}:${port}`);
 };
+var PUBLIC = process.env.PUBLIC === "1";
+var HOPS = +process.env.PROXY_HOPS || 0;
+var IPH = (process.env.CLIENT_IP_HEADER || "").toLowerCase();
+function groupOf(q) {
+  if (!PUBLIC) return "lan";
+  let ip = q.socket.remoteAddress || "";
+  if (IPH && q.headers[IPH]) ip = String(q.headers[IPH]);
+  else if (HOPS) {
+    const l = String(q.headers["x-forwarded-for"] || "").split(",").map((s) => s.trim()).filter(Boolean);
+    ip = l[l.length - HOPS] || ip;
+  }
+  ip = ip.trim().replace(/^::ffff:/i, "");
+  if (net.isIPv6(ip)) {
+    const [a, b = ""] = ip.split("%")[0].split("::"), h = a ? a.split(":") : [], t = b ? b.split(":") : [];
+    ip = [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t].slice(0, 4).map((x) => parseInt(x, 16).toString(16)).join(":");
+  }
+  return "net:" + ip;
+}
 var wss = new import_websocket_server.default({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
 server.on("upgrade", (q, s, h) => {
-  if (q.url !== "/ws") return s.destroy();
+  if (q.url.split("?")[0] !== "/ws" || wss.clients.size >= 2e3) return s.destroy();
   s.setNoDelay(true);
   wss.handleUpgrade(q, s, h, (ws) => {
     const c = join({ send: (d) => ws.send(d), close: () => ws.close(), get open() {
       return ws.readyState === 1;
     }, get queued() {
       return ws.bufferedAmount;
-    } });
+    } }, groupOf(q));
     ws.on("message", (d, bin) => c.message(bin ? d : d.toString(), bin));
     ws.on("close", c.close);
     ws.on("error", () => {
@@ -6598,7 +6819,7 @@ server.on("upgrade", (q, s, h) => {
   });
 });
 function banner() {
-  const u = urls2(), q = (0, import_qrcode_generator.default)(0, "L");
+  const u = urls(), q = (0, import_qrcode_generator.default)(0, "L");
   q.addData(u[0]);
   q.make();
   const n = q.getModuleCount(), dark = (r, c) => r >= 0 && c >= 0 && r < n && c < n && q.isDark(r, c);
@@ -6623,7 +6844,7 @@ ${s}`);
   console.log("  Playing on this computer too? Open the same address here.\n  Keep this window open while you play. Ctrl+C stops the game.\n");
 }
 server.on("error", (e) => {
-  if (e.code === "EADDRINUSE" && port < WANT + 10) server.listen(++port, "0.0.0.0");
+  if (e.code === "EADDRINUSE" && !PUBLIC && port < WANT + 10) server.listen(++port, "0.0.0.0");
   else {
     console.error("\n  Could not start: " + e.message + "\n  Press Enter to close.");
     process.stdin.resume();
@@ -6641,7 +6862,8 @@ function openBrowser() {
   }
 }
 server.on("listening", () => {
-  startHost(urls2);
+  startHub({ urls: PUBLIC ? () => [] : urls, main: !PUBLIC });
+  if (PUBLIC) return console.log(`Chalk GP is running in website mode on port ${port}.`);
   banner();
   if (!process.env.NO_OPEN) openBrowser();
 });

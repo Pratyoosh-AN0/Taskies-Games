@@ -6,7 +6,11 @@
   "description": "Draw a track in chalk, then race it with up to 10 people on the same Wi-Fi.",
   "scripts": {
     "start": "node server.js",
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "build:exe": "node build.mjs && node build-exe.mjs",
+    "build:apk": "node build.mjs && sh android/build.sh",
+    "test:race": "node test/lan.mjs",
+    "test:hub": "node test/hub.mjs"
   },
   "devDependencies": {
     "@fontsource/overpass": "^5.0.0",

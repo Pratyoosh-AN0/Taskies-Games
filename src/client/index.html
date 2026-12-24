@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <title>Chalk GP</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<!-- Leave empty when this page is served by the game host. To serve the page elsewhere, put the host here, e.g. wss://race.example.com -->
+<meta name="chalk-server" content="">
 <meta name="theme-color" content="#2b2d35">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="icon.svg"><link rel="preload" href="overpass-900.woff2" as="font" type="font/woff2" crossorigin>
@@ -13,7 +15,7 @@
 <canvas id="gl" aria-hidden="true"></canvas>
 
 <main id="join" class="screen">
-  <div class="hero"><h1 class="paint">Chalk GP</h1><p>Draw a track on the tarmac. Race it with everyone on this Wi-Fi.</p></div>
+  <div class="hero"><h1 class="paint">Chalk GP</h1><p>Draw a track on the tarmac. Race it with everyone on your Wi-Fi.</p></div>
   <form id="joinform">
     <label for="name">Your name</label>
     <input id="name" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go" required>
@@ -22,9 +24,16 @@
   </form>
 </main>
 
+<main id="hall" class="screen">
+  <header><h1 class="paint">On your network</h1><button id="hallmine">My settings</button></header>
+  <section id="folk"><h2>People</h2><p id="alone">Nobody else yet. Anyone who opens this page on the same Wi-Fi shows up here.</p><ul id="people2"></ul></section>
+  <section id="roomsbox"><h2>Rooms</h2><ul id="rooms"></ul><p id="norooms">No rooms open.</p><button id="openroom" class="go">Open a room</button>
+    <form id="codeform"><label for="code">Got a room code?</label><div><input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"><button>Join</button></div></form></section>
+</main>
+
 <main id="lobby" class="screen">
   <aside>
-    <section id="people"><h2>Racers <span id="count"></span></h2><ul id="players"></ul></section>
+    <section id="people"><h2>Racers <span id="count"></span></h2><button id="tohall">People nearby<b id="near"></b></button><ul id="players"></ul></section>
     <section id="invite"><canvas id="qr" aria-label="QR code to join"></canvas><div><h2>Bring a friend</h2><p>Same Wi-Fi, any device. Scan, or open</p><strong id="url"></strong><button id="helpbtn">Can't join?</button></div></section>
   </aside>
   <section id="wallbox">
@@ -72,8 +81,9 @@
   <label>Automatic gas <input type="checkbox" id="o-gas"><small>You only steer and brake.</small></label>
   <label>Sound <input type="checkbox" id="o-snd"><small></small></label>
   <label>Graphics <select id="o-gfx"><option value="auto">Auto</option><option value="high">High</option><option value="mid">Medium</option><option value="low">Low</option></select><small id="perf"></small></label>
+  <label>Visible to people on my network <input type="checkbox" id="o-vis"><small>They see your name and can challenge you.</small></label>
   <p id="keys">Arrows or WASD to drive, C for camera, R to put yourself back on track. Gamepads work too.</p>
-  <div class="acts"><button id="endrace" hidden>End race for everyone</button><button id="full">Full screen</button><button id="optclose" class="go">Done</button></div>
+  <div class="acts"><button id="leaveroom" hidden>Leave room</button><button id="endrace" hidden>End race for everyone</button><button id="full">Full screen</button><button id="optclose" class="go">Done</button></div>
 </dialog>
 <dialog id="help"><h2>If someone can't join</h2>
   <ol><li>Everyone must be on the <b>same Wi-Fi or hotspot</b> as the host. Turn mobile data off on phones that say "no internet".</li>
@@ -81,6 +91,7 @@
   <li>Office, college and hotel Wi-Fi often stops devices seeing each other. Turn on a <b>phone hotspot</b> and put everyone on that. It needs no internet.</li>
   <li id="others">Still stuck? Try another address:<span id="alts"></span></li></ol>
   <div class="acts"><button id="helpclose" class="go">Got it</button></div></dialog>
+<div id="asks" role="alertdialog" aria-label="Challenges"></div>
 <p id="toast" role="status"></p>
 <noscript>Chalk GP needs JavaScript.</noscript>
 <script type="module" src="game.js"></script>

@@ -28,19 +28,22 @@ document.addEventListener('dblclick', e => e.preventDefault());
 // Inside the Android app this phone is the host: run the room in a worker, next to the game.
 if (location.hostname === '127.0.0.1' && /[?&]host/.test(location.search)) window.__host = new Worker('host.js');
 
-let me = 0, joined = false, room = null, tracks = new Map(), G = null;
+let me = 0, joined = false, here = '', roomInfo = {}, hall = null, room = null, tracks = new Map(), G = null;
 const net = new Net(onMsg);
 snd.setMuted(!opt.snd);
 $('name').value = store.get('name', '');
-$('joinform').onsubmit = e => { e.preventDefault(); const n = $('name').value.trim(); if (!n) return; store.set('name', n); snd.unlock(); $('joinmsg').textContent = 'Connecting…'; $('name').blur(); if (joined) return; joined = true; net.connect(() => ({ name: store.get('name', n), token, color: store.get('color', null) })); };
+$('joinform').onsubmit = e => { e.preventDefault(); const n = $('name').value.trim(); if (!n) return; store.set('name', n); snd.unlock(); $('joinmsg').textContent = 'Connecting…'; $('name').blur(); if (joined) return; joined = true; net.connect(() => ({ name: store.get('name', n), token, color: store.get('color', null), visible: store.get('vis', true), room: here || new URLSearchParams(location.search).get('r') || '' })); };
 addEventListener('pointerdown', () => joined && snd.unlock(), true);
 
 function onMsg(m) {
   switch (m.t) {
-    case 'welcome': me = m.id; tracks.clear(); if (!G) screen('lobby'); $('joinmsg').textContent = ''; break;
+    case 'hi': break;
+    case 'hall': hall = m; renderHall(); break;
+    case 'hallway': here = ''; me = 0; room = null; endRace(true); for (const e of cards.values()) e.remove(); cards.clear(); screen('hall'); $('joinmsg').textContent = ''; if (m.msg) toast(m.msg); break;
+    case 'challenged': ask(m); break;
+    case 'unask': asks.get(m.id)?.remove(); asks.delete(m.id); break;
+    case 'welcome': if (here !== m.room.code) { for (const e of cards.values()) e.remove(); cards.clear(); if (G) endRace(true); } here = m.room.code; roomInfo = m.room; me = m.id; tracks.clear(); if (!G) screen('lobby'); $('joinmsg').textContent = ''; break;
     case 'down': if (body.dataset.screen === 'join') $('joinmsg').textContent = 'Cannot reach the host. Trying again…'; else toast('Lost the host. Reconnecting…'); break;
-    case 'full': leave('Ten racers are already in. Wait for a seat.'); break;
-    case 'kicked': leave('You were removed from the room.'); break;
     case 'replaced': leave('You joined from another tab, so this one stopped.'); break;
     case 'toast': toast(m.msg); break;
     case 'track': tracks.set(m.id, m); break;
@@ -56,7 +59,27 @@ function onMsg(m) {
     case 'tolobby': endRace(); break;
   }
 }
-function leave(msg) { net.stop = true; joined = false; endRace(); screen('join'); $('joinmsg').textContent = msg; }
+function leave(msg) { here = ''; net.stop = true; joined = false; endRace(); screen('join'); $('joinmsg').textContent = msg; }
+
+/* ---------- people on this network ---------- */
+const asks = new Map(), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; };
+function renderHall() {
+  const others = hall.people.filter(p => p.id !== hall.me), ul = $('people2'); ul.textContent = ''; $('alone').hidden = others.length > 0; $('near').textContent = others.filter(p => p.room !== here).length || '';
+  if (!hall.visible) { $('alone').hidden = false; $('alone').textContent = 'You are hidden, so nobody can challenge you. Change it in My settings.'; } else $('alone').textContent = 'Nobody else yet. Anyone who opens this page on the same Wi-Fi shows up here.';
+  for (const p of others.sort((a, b) => (a.state === 'racing') - (b.state === 'racing') || a.name.localeCompare(b.name))) {
+    const li = el('li'), i = el('i'), b = el('button', '', 'Challenge'); li.style.setProperty('--c', COLORS[p.color ?? 7] || COLORS[7]); b.disabled = p.state === 'racing' || !hall.visible; b.onclick = () => { snd.unlock(); b.disabled = true; net.send({ t: 'challenge', id: p.id }); };
+    li.append(i, el('span', '', p.name), el('em', '', p.state === 'free' ? 'free' : p.state === 'room' ? 'in a room' : 'racing'), b); ul.append(li);
+  }
+  const rl = $('rooms'); rl.textContent = ''; $('norooms').hidden = hall.rooms.length > 0;
+  for (const r of hall.rooms) { const li = el('li'), b = el('button', '', r.full ? 'Full' : r.phase === 'lobby' ? 'Join' : 'Watch'); b.disabled = r.full; b.onclick = () => { snd.unlock(); net.send({ t: 'enter', code: r.code }); }; li.append(el('span', '', r.name), el('em', '', `${r.n} of ${MAX_PLAYERS}${r.phase === 'lobby' ? '' : ', racing'}`), b); rl.append(li); }
+}
+function ask(m) {
+  asks.get(m.id)?.remove(); const d = el('div', 'ask'), yes = el('button', 'go', 'Race'), no = el('button', '', 'Not now'); d.style.setProperty('--c', COLORS[m.color ?? 7] || COLORS[7]); d.append(el('b', '', `${m.name} challenges you`)); if (m.room) d.append(el('small', '', m.room));
+  const say = v => { snd.unlock(); net.send({ t: 'answer', id: m.id, yes: v }); d.remove(); asks.delete(m.id); }; yes.onclick = () => say(true); no.onclick = () => say(false); const a = el('div', 'acts'); a.append(yes, no); d.append(a); $('asks').append(d); asks.set(m.id, d); snd.beep(660, .15, .2, 'triangle'); setTimeout(() => snd.beep(880, .2, .2, 'triangle'), 140); buzz(12);
+}
+$('openroom').onclick = () => { snd.unlock(); net.send({ t: 'open' }); }; $('tohall').onclick = () => net.send({ t: 'exit' }); $('hallmine').onclick = () => openOpts();
+$('codeform').onsubmit = e => { e.preventDefault(); const c = $('code').value.trim(); if (c.length === 4) net.send({ t: 'enter', code: c }); $('code').blur(); };
+$('o-vis').checked = store.get('vis', true); $('o-vis').onchange = e => { store.set('vis', e.target.checked); net.send({ t: 'visible', on: e.target.checked }); };
 
 /* ---------- lobby ---------- */
 const boss = () => room?.leader === me, my = () => room?.players.find(p => p.id === me);
@@ -72,9 +95,9 @@ function renderLobby() {
     const em = document.createElement('em'); em.textContent = !p.on ? 'away' : p.id === me ? 'you' : p.id === r.leader ? 'leader' : ''; if (p.id === me && p.id === r.leader) em.textContent = 'you, leader'; li.append(em);
     if (boss() && p.id !== me && r.phase === 'lobby') { const b = document.createElement('button'); b.textContent = 'Remove'; b.onclick = () => net.send({ t: 'kick', id: p.id }); li.append(b); } ul.append(li);
   }
-  const local = /^(localhost|127\.|\[)/.test(location.hostname), url = local ? r.urls[0] : location.origin; $('url').textContent = url.replace('http://', '');
+  const local = /^(localhost|127\.|\[)/.test(location.hostname), base = local && r.urls[0] ? r.urls[0] : location.origin + (location.pathname === '/' ? '' : location.pathname), url = roomInfo.main ? base : `${base}${base.endsWith('/') ? '' : '/'}?r=${here}`; $('url').textContent = base.replace(/^https?:\/\//, '') + (roomInfo.main ? '' : `  code ${here}`);
   if (qrFor !== url) { qrFor = url; const q = qrcode(0, 'L'); q.addData(url); q.make(); const n = q.getModuleCount(), c = $('qr'); c.width = c.height = n + 4; const g = c.getContext('2d'); g.fillStyle = '#f4f1e8'; g.fillRect(0, 0, n + 4, n + 4); g.fillStyle = '#17181c'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect(x + 2, y + 2, 1, 1); }
-  const alts = r.urls.filter(u => u !== url); $('others').hidden = !alts.length; $('alts').textContent = alts.map(u => u.replace('http://', '')).join('   ');
+  const alts = r.urls.filter(u => u !== base); $('others').hidden = !alts.length; $('alts').textContent = alts.map(u => u.replace('http://', '')).join('   ');
   const w = $('wall');
   for (const [id, el] of cards) if (!r.wall.includes(id)) { el.remove(); cards.delete(id); }
   r.wall.forEach((id, k) => {
@@ -105,12 +128,13 @@ $('drawback').onclick = () => screen('lobby'); $('again').onclick = () => { sket
 $('pin').onsubmit = e => { e.preventDefault(); if (!sketch.res?.ok) return; net.send({ t: 'draw', pts: sketch.pts, flip: sketch.flip, name: $('tname').value }); $('tname').blur(); screen('lobby'); $('wall').scrollTop = 0; };
 
 /* ---------- settings ---------- */
-function renderColors() { const box = $('colors'); box.textContent = ''; const used = new Set(room?.players.map(p => p.color)), mine = my()?.color; COLORS.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.style.setProperty('--c', c); b.setAttribute('role', 'radio'); b.setAttribute('aria-label', COLOR_NAMES[i]); b.setAttribute('aria-checked', i === mine); b.disabled = (used.has(i) && i !== mine) || !!G; b.onclick = () => { store.set('color', i); net.send({ t: 'me', color: i }); }; box.append(b); }); }
+function renderColors() { const box = $('colors'); box.textContent = ''; const used = new Set(room?.players.map(p => p.color)), mine = my()?.color ?? store.get('color', null); COLORS.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.style.setProperty('--c', c); b.setAttribute('role', 'radio'); b.setAttribute('aria-label', COLOR_NAMES[i]); b.setAttribute('aria-checked', i === mine); b.disabled = (used.has(i) && i !== mine) || !!G; b.onclick = () => { store.set('color', i); net.send({ t: 'me', color: i }); if (!here) renderColors(); }; box.append(b); }); }
 const applyOpts = () => { for (const k of ['abs', 'gas', 'snd', 'gfx']) store.set(k, opt[k]); body.classList.toggle('autogas', opt.gas); snd.setMuted(!opt.snd); };
 $('o-abs').checked = opt.abs; $('o-gas').checked = opt.gas; $('o-snd').checked = opt.snd; $('o-gfx').value = opt.gfx; applyOpts();
 for (const [id, k] of [['o-abs', 'abs'], ['o-gas', 'gas'], ['o-snd', 'snd']]) $(id).onchange = e => { opt[k] = e.target.checked; applyOpts(); };
 $('o-gfx').onchange = e => { opt.gfx = e.target.value; applyOpts(); if (G) toast('Graphics change from the next race.'); };
-const openOpts = () => { renderColors(); $('endrace').hidden = !(boss() && G); $('perf').textContent = G ? `${Math.round(perf.fps)} fps, ${Math.round(net.rtt)} ms to host` : ''; $('opts').showModal(); };
+const openOpts = () => { renderColors(); $('leaveroom').hidden = !here; $('endrace').hidden = !(boss() && G); $('perf').textContent = G ? `${Math.round(perf.fps)} fps, ${Math.round(net.rtt)} ms to host` : ''; $('opts').showModal(); };
+$('leaveroom').onclick = () => { $('opts').close(); net.send({ t: 'exit' }); };
 $('mine').onclick = $('menu').onclick = openOpts; $('optclose').onclick = () => $('opts').close(); $('endrace').onclick = () => { $('opts').close(); net.send({ t: 'lobby' }); };
 { const el = document.documentElement, rq = el.requestFullscreen || el.webkitRequestFullscreen; $('full').hidden = !rq; $('full').onclick = () => { if (document.fullscreenElement) document.exitFullscreen?.(); else { Promise.resolve(rq.call(el)).then(() => window.screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } $('opts').close(); }; }
 

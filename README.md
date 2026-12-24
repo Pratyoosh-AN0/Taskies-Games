@@ -1,0 +1,54 @@
+# Chalk GP
+
+Draw a track in chalk, then race it with up to 10 people. One device hosts, everyone else opens a web page. Works between Windows, Mac, Android and iPhone.
+
+## Host a game
+
+| Host on | Do this |
+|---|---|
+| Windows | Run `ChalkGP.exe`. Allow it through the firewall when Windows asks. |
+| Android | Install `ChalkGP-host.apk` and open it. Keep the app on screen while people play. |
+| Mac, Linux, or Windows with Node 20+ | `node server.js`, or double-click `start.bat` / `start-mac.command`. |
+
+Friends join the same Wi-Fi or hotspot, then scan the QR code or type the address. They install nothing. iPhones can join but cannot host.
+
+No internet is needed. On college or office Wi-Fi that blocks devices from seeing each other, put everyone on a phone hotspot, or use website mode.
+
+## Website mode
+
+People who open the site from the same network see each other and can send a challenge. Traffic goes through the server, so Wi-Fi that blocks device-to-device traffic does not matter.
+
+```
+PUBLIC=1 PROXY_HOPS=1 PORT=8080 node server.js
+```
+
+- Needs one always-on process that accepts WebSockets. Rooms live in memory, so run exactly one instance. A `Dockerfile` is included.
+- "Same network" means the same public IP address (IPv6: same /64).
+- `PROXY_HOPS` is how many proxies sit in front of the server. If your platform sets a single-value client address header, use `CLIENT_IP_HEADER` instead. Get this wrong and everybody looks like one network, or nobody does.
+- To serve the page from somewhere else, set `<meta name="chalk-server">` in `src/client/index.html` to `wss://your-host` and rebuild.
+- Large campuses can use several public addresses, and mobile carriers share one between strangers. Room codes work across networks, and players can hide themselves in My settings.
+
+## Code
+
+```
+src/shared/  const, track (drawing to circuit), sim (physics, bots), room, hub (discovery, challenges)
+src/client/  page, 3D world, cars, input, sound; host.js runs the hub inside the Android app
+src/server/  web server and sockets for Node and the exe
+android/     app shell and its small socket server (Relay.java)
+test/        lan.mjs (10-player race), hub.mjs (discovery), sim.mjs (tracks), *.py (browser checks)
+```
+
+Your own car is simulated on your device, so steering never waits for the network. Other cars are moved forward to "now" from their last report. The host runs bots, laps and results.
+
+```
+npm install
+npm run build        # public/ and server.js
+npm run build:exe    # dist/ChalkGP.exe
+npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it needs
+```
+
+`android/key.jks` signs the app and is deliberately not in git. Keep it: without the same key, phones refuse to update an installed copy.
+
+## Versions
+
+`main` always runs. Each release is a tag, starting at `v1.0.0`. For a change: branch, commit, merge, then `npm version patch|minor` to bump and tag. Raise `versionCode` in `android/AndroidManifest.xml` for every APK you hand out.

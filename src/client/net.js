@@ -2,7 +2,7 @@
 export class Net {
   constructor(on) { this.on = on; this.samples = []; this.offset = 0; this.rtt = 0; this.open = false; this.stop = false; }
   connect(hello) {
-    this.hello = hello; this.stop = false; const ws = this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); ws.binaryType = 'arraybuffer';
+    this.hello = hello; this.stop = false; const ws = this.ws = new WebSocket((document.querySelector('meta[name=chalk-server]')?.content || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`) + '/ws'); ws.binaryType = 'arraybuffer';
     ws.onopen = () => { this.open = true; this.samples = []; this.send({ t: 'hello', ...this.hello() }); for (let i = 0; i < 6; i++) setTimeout(() => this.ping(), i * 90); this.on({ t: 'open' }); };
     ws.onmessage = e => {
       if (typeof e.data !== 'string') return this.on({ t: 'snap', v: new DataView(e.data) });

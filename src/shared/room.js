@@ -1,76 +1,65 @@
-// The game host itself: lobby, votes, bots, stopwatch, car relay. It knows nothing
-// about sockets, so the same file runs under Node, in the Windows exe and inside
-// the Android app. An adapter hands it connections shaped like
-// { send(stringOrBytes), close(), open, queued }.
+// One room: lobby, votes, bots, stopwatch and car relay. It knows nothing about
+// sockets, so the same file runs under Node, in the Windows exe and inside the
+// Android app. hub.js decides who is in which room.
 import { MAX_PLAYERS, COLORS, LAPS, GRIDS, PACES, TIMES, STEP, SEND_HZ, F_AUTO } from './const.js';
 import { buildTrack, packTrack } from './track.js';
 import { newCar, placeOnGrid, stepCar, locate, advance, bump, towFrom, botInput, recover } from './sim.js';
 import { PRESETS } from './presets.js';
 
-const now = () => Math.round(performance.now());
-let urls = () => [];
+export const now = () => Math.round(performance.now());
+export const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
+const info = t => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges });
+const READY = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts: p.pts, flip: false, ...info(buildTrack(p.pts).track) }));
 
-/* ---------- room ---------- */
+// meta: {code, name, group, main}. onKick(token) and onChange() call back into the hub.
+export function createRoom(meta, { urls, onKick, onChange }) {
 const players = new Map();   // id -> {id, token, name, color, ws, wins, vote, loaded}
-const wall = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts: p.pts, flip: false }));
-for (const w of wall) { const b = buildTrack(w.pts, w.flip); Object.assign(w, info(b.track)); }
+const wall = READY.map(w => ({ ...w }));
 const set = { laps: 3, grid: 6, pace: 'quick', time: 'day' };
 let nextId = 1, nextTrack = 1, leader = 0, race = null, phase = 'lobby';
-function info(t) { return { len: Math.round(t.len), corners: t.corners, bridges: t.bridges }; }
 
 const send = (p, o) => { if (p.ws?.open) p.ws.send(JSON.stringify(o)); };
 const all = o => { const s = JSON.stringify(o); for (const p of players.values()) if (p.ws?.open) p.ws.send(s); };
 const online = () => [...players.values()].filter(p => p.ws);
 function lobby() {
   if (!players.get(leader)?.ws) leader = online()[0]?.id || 0;
-  all({ t: 'lobby', phase, leader, set, urls: urls(), players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall.map(w => w.id) });
+  onChange(); all({ t: 'lobby', phase, leader, set, urls: urls(), players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall.map(w => w.id) });
 }
 const wallMsg = w => ({ t: 'track', id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, len: w.len, corners: w.corners, bridges: w.bridges });
-const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 const freeColor = want => { const used = new Set([...players.values()].map(p => p.color)); if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want; return COLORS.findIndex((_, i) => !used.has(i)); };
 
-const live = new Set();
 function drop(p) { players.delete(p.id); for (const q of players.values()) if (!wall.some(w => w.id === q.vote)) q.vote = null; }
 
-// Called by the adapter for every new connection. Returns what to do with its traffic.
-export function join(ws) {
-  let me = null; ws.seen = now(); live.add(ws);
-  return { message, close };
-  function message(data, bin) {
-    ws.seen = now();
-    if (bin) { if (me && me.ws === ws) carState(me, data); return; }
-    let m; try { m = JSON.parse(data); } catch { return; }
-    if (!m || typeof m !== 'object') return;
-    if (m.t === 'ping') return ws.send(JSON.stringify({ t: 'pong', c: m.c, s: now() }));
-    if (m.t === 'hello') {
-      if (me) return;
-      const token = clean(m.token, 40);
-      me = token && [...players.values()].find(p => p.token === token);
-      if (me) { const old = me.ws; me.ws = null; if (old && old !== ws) { try { old.send('{"t":"replaced"}'); } catch {} old.close(); } if (m.name) me.name = clean(m.name, 12) || me.name; }
-      else {
-        for (const p of players.values()) if (players.size >= MAX_PLAYERS && !p.ws && !race?.cars.some(c => c.id === p.id)) drop(p);
-        if (players.size >= MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); return ws.close(); }
-        me = { id: nextId++, token: token || String(Math.random()), name: clean(m.name, 12) || 'Racer', color: freeColor(m.color), wins: 0, vote: null };
-        if (nextId > 199) nextId = 1; while (players.has(nextId)) nextId++;
-        players.set(me.id, me);
-      }
-      me.ws = ws; clearTimeout(me.bye);
-      send(me, { t: 'welcome', id: me.id, color: me.color, now: now() });
-      for (const w of wall) send(me, wallMsg(w));
-      lobby();
-      if (race) { me.loaded = false; send(me, raceMsg()); if (race.goAt) send(me, { t: 'go', at: race.goAt }); if (phase === 'results') send(me, race.results); }
-      return;
-    }
-    if (me && me.ws === ws) try { handle(me, m); } catch (e) { console.error('Ignored a bad message:', e.message); }
+/* A session is one device, owned by the hub. `ws` is its live connection. */
+const holds = token => [...players.values()].some(p => p.token === token);
+const full = () => [...players.values()].filter(p => p.ws || race?.cars.some(c => c.id === p.id)).length >= MAX_PLAYERS;
+function enter(s) {
+  let me = [...players.values()].find(p => p.token === s.token);
+  if (me) me.name = s.name;
+  else {
+    for (const p of [...players.values()]) if (players.size >= MAX_PLAYERS && !p.ws && !race?.cars.some(c => c.id === p.id)) drop(p);
+    if (players.size >= MAX_PLAYERS) return false;
+    while (players.has(nextId) || race?.cars.some(c => c.id === nextId)) nextId = nextId % 199 + 1;
+    me = { id: nextId, token: s.token, name: s.name, color: freeColor(s.color), wins: 0, vote: null }; nextId = nextId % 199 + 1; players.set(me.id, me);
   }
-  function close() {
-    live.delete(ws); if (!me || me.ws !== ws) return; me.ws = null;
-    const c = race?.cars.find(c => c.id === me.id); if (c) c.auto = true;
-    const p = me; p.bye = setTimeout(() => { if (!p.ws && !race?.cars.some(c => c.id === p.id)) { drop(p); lobby(); } }, 15000);
-    if (!online().length) { race = null; phase = 'lobby'; }
-    lobby(); maybeGo();
-  }
+  me.ws = s.ws; clearTimeout(me.bye); s.player = me;
+  send(me, { t: 'welcome', id: me.id, color: me.color, now: now(), room: { code: api.code, name: api.name, main: api.main } });
+  for (const w of wall) send(me, wallMsg(w));
+  lobby();
+  if (race) { me.loaded = false; send(me, raceMsg()); if (race.goAt) send(me, { t: 'go', at: race.goAt }); if (phase === 'results') send(me, race.results); }
+  return true;
 }
+// Lost connection: keep the seat warm. Left on purpose: free it.
+function leave(s, onPurpose) {
+  const p = s.player; s.player = null; if (!p || p.ws !== s.ws) return; p.ws = null;
+  const c = race?.cars.find(c => c.id === p.id); if (c) c.auto = true;
+  if (onPurpose) drop(p); else p.bye = setTimeout(() => { if (!p.ws && !race?.cars.some(c => c.id === p.id)) { drop(p); lobby(); } }, 15000);
+  if (!online().length) { race = null; phase = 'lobby'; emptyAt = now(); }
+  lobby(); maybeGo();
+}
+let emptyAt = now();
+const api = { ...meta, enter, leave, tick, holds, full, message: (s, m) => s.player && handle(s.player, m), state: (s, d) => s.player && carState(s.player, d), rename: s => { if (s.player) { s.player.name = s.name; lobby(); } },
+  invite: () => { set.grid = 0; }, get count() { return online().length; }, get phase() { return phase; }, get idle() { return online().length ? 0 : now() - emptyAt; }, close() { for (const p of players.values()) clearTimeout(p.bye); } };
 
 function handle(p, m) {
   const boss = p.id === leader;
@@ -98,7 +87,7 @@ function handle(p, m) {
     case 'lobby': if (boss && race) { race = null; phase = 'lobby'; for (const q of [...players.values()]) if (!q.ws) drop(q); all({ t: 'tolobby' }); lobby(); } return;
     case 'loaded': p.loaded = true; return maybeGo();
     case 'back': { const c = race?.cars.find(c => c.id === p.id); if (c && c.auto && !c.done) { c.auto = false; c.at = now(); send(p, { t: 'control', x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi }); } return; }
-    case 'kick': if (boss && m.id !== p.id) { const q = players.get(m.id); if (q && phase === 'lobby') { send(q, { t: 'kicked' }); q.ws?.close(); q.ws = null; drop(q); lobby(); } } return;
+    case 'kick': if (boss && m.id !== p.id) { const q = players.get(m.id); if (q && phase === 'lobby') { q.ws ? onKick(q.token) : drop(q); lobby(); } } return;
   }
 }
 
@@ -198,8 +187,5 @@ function snapshot() {
   const out = bytes.slice(0, o);
   for (const p of players.values()) if (p.ws?.open && !(p.ws.queued > 20000)) p.ws.send(out);
 }
-export function startHost(getUrls) {
-  urls = getUrls; setInterval(tick, 4);
-  // Clients ping every second; anyone silent for 25 s is gone.
-  setInterval(() => { for (const ws of [...live]) if (now() - ws.seen > 25000) ws.close(); }, 5000);
+return api;
 }
