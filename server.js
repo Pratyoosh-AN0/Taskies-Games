@@ -6794,7 +6794,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
         if (TIMES.includes(m.time)) set.time = m.time;
         return lobby();
       case "start":
-        if (boss && phase !== "race") startRace(m.again ? race?.wallId : null);
+        if (boss && phase !== "race") startRace(m.again ? race?.wallId : online().some((q) => q.vote) ? null : m.wall);
         return;
       case "restart":
         if (boss && race && online().length === 1) startRace(race.wallId);

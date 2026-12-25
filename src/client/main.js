@@ -114,7 +114,7 @@ const NAMES_T = { day: 'Noon', sunset: 'Golden hour', overcast: 'Overcast', dusk
 const RULES = { laps: ['Laps', LAPS, v => v], grid: ['Cars', GRIDS, v => v || 'No bots'], pace: ['Difficulty', Object.keys(NAMES_P), v => NAMES_P[v]], time: ['Time of day', Object.keys(NAMES_T), v => NAMES_T[v]], pens: ['Penalties', [true, false], v => v ? 'On' : 'Off'], kind: ['Session', ['race', 'practice'], v => v === 'race' ? 'Race' : 'Practice'] };
 for (const k in RULES) { const [name, list, f] = RULES[k], d = el('div', 'seg'); d.setAttribute('role', 'radiogroup'); d.setAttribute('aria-label', name); d.id = 'r-' + k; for (const v of list) { const b = el('button', '', f(v)); b.dataset.v = v; b.onclick = () => net.send({ t: 'set', [k]: v }); d.append(b); } { const L = el('p', 'lab', name); L.dataset.k = d.dataset.k = k; $('rules').append(L, d); } }
 const openSetup = () => { $('setup').insertBefore($('rules'), $('setup').querySelector('.acts')); $('setup').showModal(); }; $('setupbtn').onclick = openSetup; $('setupclose').onclick = () => $('setup').close();
-const cards = new Map(); let qrFor = '', shown = '', filter = 'all', query = '';
+const cards = new Map(); let qrFor = '', shown = '', filter = 'all', query = '', focusId = null;
 for (const b of $('ftabs').children) b.onclick = () => { filter = b.dataset.f; if (room) renderLobby(); };
 $('find').oninput = () => { query = $('find').value; if (room) renderLobby(); };
 const mineList = () => store.get('mine', []);
@@ -138,12 +138,12 @@ function renderLobby() {
   for (const [id, e] of cards) if (!r.wall.includes(id)) { e.remove(); cards.delete(id); }
   r.wall.forEach((id, k) => {
     const t = tracks.get(id); if (!t) return; let li = cards.get(id);
-    if (!li) { li = el('li'); const b = el('button'), c = el('canvas'), v = el('div', 'votes'), sub = t.country || (t.by ? `Drawn by ${t.by}` : 'Original'); b.append(c, el('b', '', t.name), el('small', '', sub), el('small', 'len', `${(t.len / 1000).toFixed(1)} km`), v); b.onclick = () => net.send({ t: 'vote', id }); li.append(b); li.b = b; li.v = v; cards.set(id, li); drawOutline(c, t.pts, { size: [280, 168], color: t.by ? COLORS[t.color] : '#ffffff' }); }
+    if (!li) { li = el('li'); const b = el('button'), c = el('canvas'), v = el('div', 'votes'), sub = t.country || (t.by ? `Drawn by ${t.by}` : 'Original'); b.append(c, el('b', '', t.name), el('small', '', sub), el('small', 'len', `${(t.len / 1000).toFixed(1)} km`), v); b.onclick = () => { if (alone() && my()?.vote === id) return; net.send({ t: 'vote', id }); }; li.append(b); li.b = b; li.v = v; cards.set(id, li); drawOutline(c, t.pts, { size: [280, 168], color: t.by ? COLORS[t.color] : '#ffffff' }); }
     if (w.children[k] !== li) w.insertBefore(li, w.children[k] || null);
     const vis = show(id, t); li.hidden = !vis; if (vis && !firstVis) firstVis = id;
     li.v.textContent = ''; for (const p of r.players) if (p.vote === id) { const i = car(); i.style.setProperty('--c', COLORS[p.color]); li.v.append(i); } li.b.setAttribute('aria-pressed', mine === id);
   });
-  const focus = tracks.get(mine || top || firstVis || r.wall[0]);
+  const focus = tracks.get(mine || top || firstVis || r.wall[0]); focusId = focus?.id ?? null;
   if (focus) {
     const T = trackOf(focus), key = focus.id + innerWidth + innerHeight; $('fname').textContent = focus.name; $('fcountry').textContent = focus.country || ''; $('fdesc').textContent = focus.desc || [focus.by && `Drawn by ${focus.by}`, ENV_NAMES[focus.env].toLowerCase()].filter(Boolean).join(', ');
     if (T && shown !== key && body.dataset.screen === 'lobby') { shown = key; requestAnimationFrame(() => drawPlan($('fplan'), T)); }
@@ -158,7 +158,7 @@ function renderLobby() {
 let linkBase = location.origin;
 function stats(dl, t, rec) { dl.textContent = ''; if (!t) return; const add = (k, v) => { const d = el('div'); d.append(el('dt', '', k), el('dd', '', v)); dl.append(d); }; add('Length', `${(t.len / 1000).toFixed(3)} km`); add('Corners', t.corners); add('Longest straight', `${t.straight} m`); if (t.bridges) add('Bridges', t.bridges); if (rec !== undefined) add('Lap record', rec ? `${fmt(rec.ms)} ${rec.name}` : 'Not set'); }
 addEventListener('resize', () => { shown = ''; if (room && body.dataset.screen === 'lobby') renderLobby(); });
-$('start').onclick = () => { snd.unlock(); net.send({ t: 'start' }); }; $('rematch').onclick = () => net.send({ t: 'start', again: true }); $('tolobby').onclick = () => { if (alone() && mode === 'draw') { mode = 'quick'; } net.send({ t: 'lobby' }); };
+$('start').onclick = () => { snd.unlock(); net.send({ t: 'start', wall: focusId }); }; $('rematch').onclick = () => net.send({ t: 'start', again: true }); $('tolobby').onclick = () => { if (alone() && mode === 'draw') { mode = 'quick'; } net.send({ t: 'lobby' }); };
 
 $('helpbtn').onclick = () => $('help').showModal(); $('helpclose').onclick = () => $('help').close();
 

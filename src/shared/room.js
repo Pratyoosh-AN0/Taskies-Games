@@ -98,7 +98,7 @@ function handle(p, m) {
       if (typeof m.pens === 'boolean') set.pens = m.pens; if (m.kind === 'race' || m.kind === 'practice') set.kind = m.kind;
       if (Object.hasOwn(PACES, m.pace)) set.pace = m.pace; if (TIMES.includes(m.time)) set.time = m.time;
       return lobby();
-    case 'start': if (boss && phase !== 'race') startRace(m.again ? race?.wallId : null); return;
+    case 'start': if (boss && phase !== 'race') startRace(m.again ? race?.wallId : online().some(q => q.vote) ? null : m.wall); return;
     case 'restart': if (boss && race && online().length === 1) startRace(race.wallId); return;
     case 'lobby': if (boss && race) { race = null; phase = 'lobby'; for (const q of [...players.values()]) if (!q.ws) drop(q); all({ t: 'tolobby' }); lobby(); } return;
     case 'loaded': p.loaded = true; return maybeGo();
