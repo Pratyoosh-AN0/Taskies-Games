@@ -55,7 +55,7 @@ export function buildWorld(t, race, tier, mirror = false) {
     m.onBeforeCompile = s => { s.uniforms.uMac = uMac; s.uniforms.uHist = uHist; const k = (1 / tile).toFixed(5);
       s.vertexShader = s.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>\nvM=uv;vMapUv=uv*${k};${hiN ? `vNormalMapUv=uv*${k};` : ''}`).replace('void main() {', 'varying vec2 vM;\nvoid main() {');
       s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform sampler2D uMac,uHist;varying vec2 vM;\nvoid main() {').replace('#include <map_fragment>', `{vec3 a=texture2D(map,vMapUv).rgb;${low ? '' : 'a=mix(a,texture2D(map,vMapUv*.31+vec2(.37,.11)).rgb,.3+.35*smoothstep(8.,70.,length(vFogV)));'}
-        ${low ? `a*=mix(1.,.55+.9*texture2D(uMac,vM*.013).b,${amt.toFixed(2)});` : `vec4 p=texture2D(uMac,vM*.0061),q=texture2D(uMac,vM*.043+.4);a*=mix(1.,(.58+.84*p.r)*(.72+.56*q.g),${amt.toFixed(2)});`}${hist ? 'a*=pow(texture2D(uHist,vec2(vM.x/13.+.5,vM.y/52.)).rgb*1.98,vec3(1.35));' : ''}diffuseColor.rgb*=a;}`); if (hiN && bump) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=normalize(mix(normal,nonPerturbedNormal,smoothstep(10.,90.,length(vFogV))));'); };
+        ${low ? `a*=mix(1.,.55+.9*texture2D(uMac,vM*.013).b,${amt.toFixed(2)});` : `vec4 p=texture2D(uMac,vM*.0061),q=texture2D(uMac,vM*.043+.4);a*=mix(1.,(.58+.84*p.r)*(.72+.56*q.g),${amt.toFixed(2)});`}${hist ? 'a*=pow(texture2D(uHist,vec2(vM.x/16.5+.5,vM.y/52.)).rgb*1.98,vec3(1.35));' : ''}diffuseColor.rgb*=a;}`); if (hiN && bump) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=normalize(mix(normal,nonPerturbedNormal,smoothstep(10.,90.,length(vFogV))));'); };
     m.customProgramCacheKey = () => 'g' + tile + amt + hist + bump; return m;
   };
   const solidMat = (T, o = {}) => { const m = hiN ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .85, envMapIntensity: .6, ...o }) : new THREE.MeshLambertMaterial({ vertexColors: true, side: o.side || THREE.FrontSide }); if (T) { m.map = T.map; if (hiN && T.nrm) m.normalMap = T.nrm; } return m; };
@@ -72,17 +72,17 @@ export function buildWorld(t, race, tier, mirror = false) {
     const j = (i + 1) % n, c = ch(i), v0 = i * t.ds, v1 = (i + 1) * t.ds, lp0 = pool(i), lp1 = pool(j), kerb = kerbAt(i);
     // a ring segment between two offsets, uv in metres (across, along)
     const seg = (g, a0, y0, a1, y1, b0, z0, b1, z1, col, nn = up) => { const A = at(i, a0, y0), B = at(i, b0, z0), C = at(j, b1, z1), D = at(j, a1, y1), c0 = wetDay ? col.map(c => c * lp0) : col; if (b0 > a0 || b1 > a1) g.quad(A, B, C, D, c0, [[a0, v0], [b0, v0], [b1, v1], [a1, v1]], nn); else g.quad(B, A, D, C, c0, [[b0, v0], [a0, v0], [a1, v1], [b1, v1]], nn); };
-    seg(road[c], -E, 0, -E, 0, 0, 0, 0, 0, one); seg(road[c], 0, 0, 0, 0, E, 0, E, 0, one);
+    const W0 = t.w[i], W1 = t.w[j], E0 = W0 - .3, E1 = W1 - .3; seg(road[c], -E0, 0, -E1, 0, 0, 0, 0, 0, one); seg(road[c], 0, 0, 0, 0, E0, 0, E1, 0, one);
     for (const s of [-1, 1]) {
-      const L0 = s > 0 ? t.lr[i] : t.ll[i], L1 = s > 0 ? t.lr[j] : t.ll[j], wallish = town || t.h[i] > .5 || t.h[j] > .5, k = kerb ? HALF + KW : HALF + .12; void lp1;
-      seg(paintG[c], s * E, 0, s * E, 0, s * (HALF - .1), 0, s * (HALF - .1), 0, white);
-      if (kerb) { const kc = i & 1 ? white : kred, m = HALF + .62; seg(paintG[c], s * (HALF - .1), 0, s * (HALF - .1), 0, s * m, .055, s * m, .055, kc, [0, 1, 0]); seg(paintG[c], s * m, .055, s * m, .055, s * k, .035, s * k, .035, kc, [0, 1, 0]); if (!wallish) seg(paintG[c], s * k, .035, s * k, .035, s * (k + .02), -.05, s * (k + .02), -.05, conc); }
-      else seg(road[c], s * (HALF - .1), 0, s * (HALF - .1), 0, s * k, 0, s * k, 0, one);
-      if (wallish) seg(pave[c], s * k, 0, s * k, 0, s * L0, 0, s * L1, 0, tarW);
+      const L0 = s > 0 ? t.lr[i] : t.ll[i], L1 = s > 0 ? t.lr[j] : t.ll[j], wallish = town || t.h[i] > .5 || t.h[j] > .5, kx = kerb ? KW : .12, k = W0 + kx, k1 = W1 + kx; void lp1;
+      seg(paintG[c], s * E0, 0, s * E1, 0, s * (W0 - .1), 0, s * (W1 - .1), 0, white);
+      if (kerb) { const kc = i & 1 ? white : kred, m = W0 + .62, m1 = W1 + .62; seg(paintG[c], s * (W0 - .1), 0, s * (W1 - .1), 0, s * m, .055, s * m1, .055, kc, [0, 1, 0]); seg(paintG[c], s * m, .055, s * m1, .055, s * k, .035, s * k1, .035, kc, [0, 1, 0]); if (!wallish) seg(paintG[c], s * k, .035, s * k1, .035, s * (k + .02), -.05, s * (k1 + .02), -.05, conc); }
+      else seg(road[c], s * (W0 - .1), 0, s * (W1 - .1), 0, s * k, 0, s * k1, 0, one);
+      if (wallish) seg(pave[c], s * k, 0, s * k1, 0, s * L0, 0, s * L1, 0, tarW);
       else {
         const g0 = t.gs[i] === s ? t.gk[i] : 0, g1k = t.gs[j] === s ? t.gk[j] : 0;
-        if (g0 > .02 || g1k > .02) { const a0 = L0 - .7 - (L0 - .7 - HALF - 3) * g0, a1 = L1 - .7 - (L1 - .7 - HALF - 3) * g1k; seg(grass[c], s * k, 0, s * k, 0, s * a0, 0, s * a1, 0, g1); seg(trap[c], s * a0, -.015, s * a1, -.015, s * (L0 - .7), -.015, s * (L1 - .7), -.015, gravel); seg(grass[c], s * (L0 - .7), 0, s * (L1 - .7), 0, s * (L0 + 1.2), 0, s * (L1 + 1.2), 0, g1); }
-        else seg(grass[c], s * k, 0, s * k, 0, s * (L0 + 1.2), 0, s * (L1 + 1.2), 0, g1);
+        if (g0 > .02 || g1k > .02) { const a0 = L0 - .7 - (L0 - .7 - W0 - 3) * g0, a1 = L1 - .7 - (L1 - .7 - W1 - 3) * g1k; seg(grass[c], s * k, 0, s * k1, 0, s * a0, 0, s * a1, 0, g1); seg(trap[c], s * a0, -.015, s * a1, -.015, s * (L0 - .7), -.015, s * (L1 - .7), -.015, gravel); seg(grass[c], s * (L0 - .7), 0, s * (L1 - .7), 0, s * (L0 + 1.2), 0, s * (L1 + 1.2), 0, g1); }
+        else seg(grass[c], s * k, 0, s * k1, 0, s * (L0 + 1.2), 0, s * (L1 + 1.2), 0, g1);
       }
       const H = 1.0, o = open[i] || open[j], b0 = o ? -1.3 : -t.h[i] - .1, b1 = o ? -1.3 : -t.h[j] - .1;
       const up2 = (g, a0, y0, a1, y1, b0q, z0, b1q, z1, col) => { const A = at(i, s * a0, y0), B = at(i, s * b0q, z0), C = at(j, s * b1q, z1), D = at(j, s * a1, y1), u = [[v0, y0], [v0, z0 + Math.abs(b0q - a0)], [v1, z1 + Math.abs(b1q - a1)], [v1, y1]]; s > 0 ? g.quad(A, B, C, D, col, u.map(q => [q[0] / 3, q[1] / 3])) : g.quad(D, C, B, A, col, [u[3], u[2], u[1], u[0]].map(q => [q[0] / 3, q[1] / 3])); };
@@ -112,9 +112,17 @@ export function buildWorld(t, race, tier, mirror = false) {
     paint.quad(P(-1.3, 0), P(1.3, 0), P(1.3, .16), P(-1.3, .16), white, null, up); for (const q of [-1.3, 1.14]) paint.quad(P(q, -1.3), P(q + .16, -1.3), P(q + .16, 0), P(q, 0), white, null, up);
   }
   /* the chalk line itself: ideal path, red where you should be braking */
-  const wear = geos(); for (let i = 0; i < n; i++) { const j = (i + 1) % n, c = ch(i), w = 1.9, C = [1, 1, 1], q = k => Math.max(-HALF + 2.1, Math.min(HALF - 2.1, t.line[k])); wear[c].quad(at(i, q(i) - w, .012), at(i, q(i) + w, .012), at(j, q(j) + w, .012), at(j, q(j) - w, .012), C, [[0, i * .12], [1, i * .12], [1, i * .12 + .12], [0, i * .12 + .12]], up); }
+  const wear = geos(); for (let i = 0; i < n; i++) { const j = (i + 1) % n, c = ch(i), w = 1.9, C = [1, 1, 1], q = k => Math.max(-t.w[k] + 2.1, Math.min(t.w[k] - 2.1, t.line[k])); wear[c].quad(at(i, q(i) - w, .012), at(i, q(i) + w, .012), at(j, q(j) + w, .012), at(j, q(j) - w, .012), C, [[0, i * .12], [1, i * .12], [1, i * .12 + .12], [0, i * .12 + .12]], up); }
   const line = geos(), lc = lin('#ffffff'), bc = lin('#ff3048');
-  for (let i = 0; i < n; i++) { const j = (i + 1) % n, c = ch(i), w = .13; if (!t.brake[i] && i % 4 > 1) continue; line[c].quad(at(i, t.line[i] - w, .02), at(i, t.line[i] + w, .02), at(j, t.line[j] + w, .02), at(j, t.line[j] - w, .02), t.brake[i] ? bc : lc, [[0, i * .4], [1, i * .4], [1, i * .4 + .4], [0, i * .4 + .4]], up); }
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n, c = ch(i), w = .13; if (i % 4 > 1) continue; line[c].quad(at(i, t.line[i] - w, .02), at(i, t.line[i] + w, .02), at(j, t.line[j] + w, .02), at(j, t.line[j] - w, .02), lc, [[0, i * .4], [1, i * .4], [1, i * .4 + .4], [0, i * .4 + .4]], up); }
+
+  /* braking zones: a bar where to start, then arrows until you should be off the pedal */
+  const stop = geos(), gap = Math.max(2, Math.round(7 / t.ds));
+  for (let i = 0; i < n; i++) if (t.brake[(i + 1) % n] && !t.brake[i]) {
+    let m = 1; while (t.brake[(i + m + 1) % n] && m < n / 2) m++; if (t.v[i] - t.v[(i + m) % n] < 7) continue;
+    const early = Math.round(12 / t.ds), quad = (k, o0, a0, o1, a1, d) => { k = (k % n + n) % n; const f = Math.floor, P = (o, a) => { const q = k + a / t.ds, e = ((f(q) % n) + n) % n, x = q - f(q), A = at(e, o, .024), B = at((e + 1) % n, o, .024); return A.map((v, z) => v + (B[z] - v) * x); }; stop[ch(k)].quad(P(o0, a0), P(o1, a1), P(o1, a1 + d), P(o0, a0 + d), bc, [[0, 0], [1, 0], [1, 1], [0, 1]], up); };
+    for (let q = -early; q < m; q += gap) { const k = ((i + q) % n + n) % n, l = Math.max(-t.w[k] + 2, Math.min(t.w[k] - 2, t.line[k])); if (q === -early) { quad(k, -t.w[k] + .5, 0, 0, 0, .7); quad(k, 0, 0, t.w[k] - .5, 0, .7); continue; } quad(k, l - 1.5, 0, l, 1.5, .8); quad(k, l, 1.5, l + 1.5, 0, .8); }
+  }
 
   /* ground: one coarse grid with gentle colour drift */
   let bx0 = 1e9, bz0 = 1e9, bx1 = -1e9, bz1 = -1e9; for (let i = 0; i < n; i++) { bx0 = Math.min(bx0, t.x[i]); bx1 = Math.max(bx1, t.x[i]); bz0 = Math.min(bz0, t.z[i]); bz1 = Math.max(bz1, t.z[i]); }
@@ -134,7 +142,8 @@ export function buildWorld(t, race, tier, mirror = false) {
   if (railChunks.length) { const mRail = hi ? new THREE.MeshStandardMaterial({ vertexColors: true, map: T3.steel(), roughness: wetDay ? .3 : .46, metalness: .72, envMapIntensity: 1.1, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ vertexColors: true, map: T3.steel(), side: THREE.DoubleSide }); for (const railG of railChunks) { const g = new THREE.BufferGeometry(); for (const [k, a, z] of [['position', railG.p, 3], ['normal', railG.n, 3], ['color', railG.c, 3], ['uv', railG.u, 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, z)); g.setIndex(railG.x); g.computeBoundingSphere(); add(g, mRail, true); } }
   addChunks(wear, new THREE.MeshLambertMaterial({ map: rubber, opacity: wetDay ? .3 : .85, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
   if (fence.some(g => g.p.length)) { const mFence = new THREE.MeshLambertMaterial({ map: T3.mesh(), color: night ? '#8d949c' : '#ffffff', transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: .8 }); for (const g of fence) if (g.p.length) { const q = add(g.done(), mFence); q.receiveShadow = false; q.renderOrder = 6; } }
-  const aid = new THREE.Group(); scene.add(aid); aid.visible = race.showLine !== false;
+  const aid = new THREE.Group(); scene.add(aid); aid.visible = race.showLine !== false; const brk = new THREE.Group(); scene.add(brk); brk.visible = race.showBrake === true;
+  addChunks(stop, new THREE.MeshBasicMaterial({ opacity: .7, vertexColors: true, map: chalk, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), false, 2, brk);
   addChunks(line, new THREE.MeshBasicMaterial({ opacity: .62, vertexColors: true, map: chalk, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), false, 2, aid);
 
   /* light */
@@ -195,7 +204,7 @@ export function buildWorld(t, race, tier, mirror = false) {
   const poles = []; if (wetDay) for (let i = 0, q = 0; i < n - 4; i += lampAt, q++) { const s = q & 1 ? 1 : -1, L = (s > 0 ? t.lr[i] : t.ll[i]) + 1.2, m = blockAt(i, s, L), P = new THREE.Vector3(0, 0, 3).applyMatrix4(m); if (near(P.x, P.z, 1) < L - 1) continue; pit.box(0, 6.5, .6, .24, 13, .24, steel, m); pit.box(0, 13, 0, 3.6, .9, .2, lin('#3b3f45'), m); for (const x of [-1.2, 0, 1.2]) poles.push(new THREE.Vector3(x, 13, -.35).applyMatrix4(m)); }
   else if (env === 'town' || race.time === 'dusk') for (let i = 6; i < n; i += Math.round(42 / t.ds)) { const s = (i / 14 | 0) & 1 ? 1 : -1, L = (s > 0 ? t.lr[i] : t.ll[i]) + .9, m = blockAt(i, s, L); if (t.h[i] > .3) continue; pit.box(0, 3.6, 0, .16, 7.2, .16, steel, m); pit.box(0, 7.2, -1.1, .14, .12, 2.4, steel, m); poles.push(new THREE.Vector3(0, 7.1, -2.1).applyMatrix4(m)); }
   const tyres = [], orange = lin('#e0661f'), zones = [];
-  for (const [k, sg] of t.cn) { const s = sg > 0 ? -1 : 1; if (Math.abs(curv[k]) < 1 / 85 || t.h[k] > .3) continue; for (let o = -7; o <= 7; o++) { const i = (k + o + n) % n, L = (s > 0 ? t.lr[i] : t.ll[i]) - .42; if (L < HALF + 1.6) continue; for (let r = 0; r < 3; r++) { const p = at(i, s * L, .02 + r * .27); tyres.push({ x: p[0], y: p[1], z: p[2], c: (o + 8 >> 1) & 1 ? '#26272b' : r === 1 ? '#c4242f' : '#e6e4de' }, { x: p[0] + t.tx[i] * 1.1, y: p[1], z: p[2] + t.tz[i] * 1.1, c: (o + 8 >> 1) & 1 ? '#26272b' : r === 1 ? '#c4242f' : '#e6e4de' }); } } const i = (k + 11) % n, L = (s > 0 ? t.lr[i] : t.ll[i]) + 2.4, m = blockAt(i, s, L); if (near(...[0, 2].map(q => at(i, s * L, 0)[q]), 1) > HALF + 3 && t.h[i] < .3) { pit.box(0, 1.2, 0, 2.2, 2.4, 1.8, orange, m); pit.box(0, 1.6, -.92, 1.5, .8, .05, glass, m); } }
+  for (const [k, sg] of t.cn) { const s = sg > 0 ? -1 : 1; if (Math.abs(curv[k]) < 1 / 85 || t.h[k] > .3) continue; for (let o = -7; o <= 7; o++) { const i = (k + o + n) % n, L = (s > 0 ? t.lr[i] : t.ll[i]) - .42; if (L < t.w[i] + 1.6) continue; for (let r = 0; r < 3; r++) { const p = at(i, s * L, .02 + r * .27); tyres.push({ x: p[0], y: p[1], z: p[2], c: (o + 8 >> 1) & 1 ? '#26272b' : r === 1 ? '#c4242f' : '#e6e4de' }, { x: p[0] + t.tx[i] * 1.1, y: p[1], z: p[2] + t.tz[i] * 1.1, c: (o + 8 >> 1) & 1 ? '#26272b' : r === 1 ? '#c4242f' : '#e6e4de' }); } } const i = (k + 11) % n, L = (s > 0 ? t.lr[i] : t.ll[i]) + 2.4, m = blockAt(i, s, L); if (near(...[0, 2].map(q => at(i, s * L, 0)[q]), 1) > t.w[i] + 3 && t.h[i] < .3) { pit.box(0, 1.2, 0, 2.2, 2.4, 1.8, orange, m); pit.box(0, 1.6, -.92, 1.5, .8, .05, glass, m); } }
   if (tyres.length) instChunked(new THREE.CylinderGeometry(.42, .42, .26, 9).translate(0, .13, 0), new THREE.MeshLambertMaterial(), tyres, true);
   if (pit.p.length) add(pit.done(), mSolid, true);
   if (poles.length && pal.lit > .5) { const g = new THREE.BufferGeometry().setFromPoints(poles), c = tex(canvas(64, 64, (g, w) => { const q = g.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, 'rgba(255,240,205,1)'); q.addColorStop(wetDay ? .07 : .2, wetDay ? 'rgba(235,240,255,.3)' : 'rgba(255,214,140,.6)'); if (wetDay) q.addColorStop(.35, 'rgba(210,225,255,.06)'); q.addColorStop(1, wetDay ? 'rgba(200,220,255,0)' : 'rgba(255,200,120,0)'); g.fillStyle = q; g.fillRect(0, 0, w, w); }), false); const p = new THREE.Points(g, new THREE.PointsMaterial({ map: c, size: wetDay ? 5.5 : 6, color: wetDay ? new THREE.Color(2.1, 2.3, 2.6) : '#ffffff', fog: !wetDay, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); p.layers.enable(1); p.renderOrder = 7; scene.add(p); }
@@ -223,7 +232,7 @@ export function buildWorld(t, race, tier, mirror = false) {
   if (wet) { sun.layers.enable(1); scene.traverse(o => { if (o.isLight || o.isMesh || o.isPoints || o.isInstancedMesh) if (o !== wet.rain) o.layers.enable(1); }); scene.traverse(o => { if (o.geometry === gp || o.renderOrder === 2 || o.renderOrder === 6) o.layers.disable(1); if ([TA.map, TG.map, rubber].includes(o.material?.map)) o.layers.disable(1); }); }
   let litWas = -1;
   return {
-    scene, sun, pal, aid, wet,
+    scene, sun, pal, aid, brk, wet,
     follow(p, cam) { sky.position.set(cam.position.x, 0, cam.position.z); hm.position.set(cam.position.x * .9 , 0, cam.position.z * .9); if (hi) { const q = SH * 2 / 4096; const x = Math.round(p.x / q) * q, z = Math.round(p.z / q) * q; sun.target.position.set(x, p.y, z); sun.position.set(x + dir.x * 180, p.y + dir.y * 180, z + dir.z * 180); } },
     time(s) { uT.value = s; },
     lights(k) { if (k === litWas) return; litWas = k; for (let i = 0; i < 5; i++) lamps.setColorAt(i, C.set(k === 9 ? '#46f08c' : i < k ? '#ff2a3c' : '#3b1d22')); lamps.instanceColor.needsUpdate = true; },

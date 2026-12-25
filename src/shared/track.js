@@ -3,6 +3,7 @@
 import { HALF } from './const.js';
 import { VMAX, LAT_A, LAT_B, BRAKE_A, BRAKE_B } from './sim.js';
 
+const WIDER = 2.6;   // metres added to each side of the road at the tightest corners
 const RMIN = 11, DS = 3, SEP = HALF * 2 + 4.5, CLEAR = 7, SLOPE = 0.095;
 const mod = (a, n) => ((a % n) + n) % n;
 
@@ -236,11 +237,15 @@ function finish(Q, h, bridges, shift) {
   if (shift) { start = mod(start + Math.round(shift * n), n); for (let o = -30; o < 6; o++) { const i = mod(start + o, n); if (h[i] > .5 || Math.abs(K[i]) > 1 / 70) startOk = false; } if (!startOk) start = auto; }
   const rot = a => Array.from({ length: n }, (_, i) => a[(i + start) % n]);
   Q = rot(Q); h = rot(h); K = rot(K);
+  // Tight corners get a wider road, opening out through the braking zone, so there is room to brake late
+  // down the inside. w is half the road's width at each point.
+  const apex = K.map((v, i) => { let m = 0; for (let o = -3; o <= 3; o++) m = Math.max(m, Math.abs(K[mod(i + o, n)])); return h[i] > .3 ? 0 : Math.max(0, Math.min(1, (m - 1 / 55) / (1 / 20 - 1 / 55))); }); let w = Array(n).fill(HALF); const before = Math.round(85 / DS), after = Math.round(30 / DS);
+  for (let i = 0; i < n; i++) if (apex[i]) for (let o = -before; o <= after; o++) { const q = o < 0 ? Math.min(1, (1 + o / before) * 1.7) : 1 - o / after * .6, j = mod(i + o, n); w[j] = Math.max(w[j], HALF + WIDER * apex[i] * q * q * (3 - 2 * q)); }
   // How far each side runs before the wall.
   const ll = [], lr = [];
   for (let i = 0; i < n; i++) {
     const a = Q[mod(i - 1, n)], b = Q[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l;
-    const base = h[i] > .8 ? HALF + 1.3 : HALF + 6.5; let R = base, L = base; const inner = Math.max(HALF + .9, 1 / Math.max(1e-6, Math.abs(K[i])) - 2); if (K[i] > 0) R = Math.min(R, inner); else L = Math.min(L, inner);   // the inside barrier of a hairpin must not fold over itself
+    const base = h[i] > .8 ? HALF + 1.3 : w[i] + 6.5; let R = base, L = base; const inner = Math.max(HALF + .9, 1 / Math.max(1e-6, Math.abs(K[i])) - 2); if (K[i] > 0) R = Math.min(R, inner); else L = Math.min(L, inner);   // the inside barrier of a hairpin must not fold over itself
     for (let j = 0; j < n; j++) {
       if (arc(i, j, n) * DS < 45 || Math.abs(h[i] - h[j]) > 4.5) continue;
       const dx = Q[j][0] - Q[i][0], dz = Q[j][1] - Q[i][1]; if (Math.abs(dx) > 30 || Math.abs(dz) > 30) continue;
@@ -252,11 +257,12 @@ function finish(Q, h, bridges, shift) {
   const ease = a => { let q = a.map((_, i) => { let m = 99; for (let o = -5; o <= 5; o++) m = Math.min(m, a[mod(i + o, n)]); return m; }); for (let k = 0; k < 6; k++) q = q.map((v, i) => (q[mod(i - 1, n)] + 2 * v + q[(i + 1) % n]) / 4); return q; };
   const cn = []; for (let i = 0; i < n;) { const s = Math.abs(K[i]) > 1 / 130 ? Math.sign(K[i]) : 0; if (!s) { i++; continue; } let j = i, m = i; while (j < n && Math.sign(K[j]) === s && Math.abs(K[j]) > 1 / 130) { if (Math.abs(K[j]) > Math.abs(K[m])) m = j; j++; } if (j - i > 5) cn.push([m, s]); i = j; }
   const r2 = a => a.map(v => Math.round(v * 100) / 100);
-  return hydrate({ x: r2(Q.map(p => p[0])), z: r2(Q.map(p => p[1])), h: r2(h), ll: r2(ease(ll)), lr: r2(ease(lr)), cn, straight, bridges, startOk });
+  ll.splice(0, n, ...ease(ll)); lr.splice(0, n, ...ease(lr)); w = w.map((v, i) => Math.max(HALF, Math.min(v, ll[i] - 1.2, lr[i] - 1.2))); w = ease(w).map((v, i) => Math.min(v, Math.max(HALF, Math.min(ll[i], lr[i]) - 1)));
+  return hydrate({ x: r2(Q.map(p => p[0])), z: r2(Q.map(p => p[1])), h: r2(h), ll: r2(ll), lr: r2(lr), w: r2(w), cn, straight, bridges, startOk });
 }
 
 // What goes over the wire. hydrate() rebuilds the rest on the other side.
-export const packTrack = t => ({ x: t.x, z: t.z, h: t.h, ll: t.ll, lr: t.lr, cn: t.cn, straight: t.straight, bridges: t.bridges });
+export const packTrack = t => ({ x: t.x, z: t.z, h: t.h, ll: t.ll, lr: t.lr, w: t.w, cn: t.cn, straight: t.straight, bridges: t.bridges });
 export function hydrate(t) {
   const n = t.x.length; let L = 0;
   t.n = n; t.tx = new Float32Array(n); t.tz = new Float32Array(n);
@@ -264,12 +270,12 @@ export function hydrate(t) {
     const a = mod(i - 1, n), b = (i + 1) % n, dx = t.x[b] - t.x[a], dz = t.z[b] - t.z[a], l = Math.hypot(dx, dz) || 1;
     t.tx[i] = dx / l; t.tz[i] = dz / l; L += Math.hypot(t.x[b] - t.x[i], t.z[b] - t.z[i]);
   }
-  t.len = L; t.ds = L / n;
+  t.len = L; t.ds = L / n; t.w ||= Array(n).fill(HALF);
   // Racing line: slide each point sideways until the path is as straight as the road allows.
-  const d = new Float32Array(n), px = i => t.x[i] - t.tz[i] * d[i], pz = i => t.z[i] + t.tx[i] * d[i], M = HALF - 1.7;
+  const d = new Float32Array(n), px = i => t.x[i] - t.tz[i] * d[i], pz = i => t.z[i] + t.tx[i] * d[i];
   for (const [st, its] of [[14, 60], [8, 80], [4, 90], [2, 60], [1, 40]]) for (let k = 0; k < its; k++) for (let i = 0; i < n; i++) {
     const a = mod(i - st, n), b = (i + st) % n, ex = (px(a) + px(b)) / 2 - px(i), ez = (pz(a) + pz(b)) / 2 - pz(i);
-    d[i] = Math.max(-M, Math.min(M, d[i] + (-ex * t.tz[i] + ez * t.tx[i]) * .7));
+    const M = t.w[i] - 1.7; d[i] = Math.max(-M, Math.min(M, d[i] + (-ex * t.tz[i] + ez * t.tx[i]) * .7));
   }
   for (let k = 0; k < 6; k++) { const q = d.slice(); for (let i = 0; i < n; i++) d[i] = (q[mod(i - 1, n)] + 2 * q[i] + q[(i + 1) % n]) / 4; }
   t.line = d;

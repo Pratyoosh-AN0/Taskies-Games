@@ -1,7 +1,7 @@
 // One room: lobby, votes, bots, stopwatch and car relay. It knows nothing about
 // sockets, so the same file runs under Node, in the Windows exe and inside the
 // Android app. hub.js decides who is in which room.
-import { MAX_PLAYERS, COLORS, LAPS, GRIDS, PACES, TIMES, STEP, SEND_HZ, F_AUTO, F_OFF, F_SAFE, ENVS, LIMIT } from './const.js';
+import { MAX_PLAYERS, COLORS, LAPS, GRIDS, PACES, TIMES, STEP, SEND_HZ, F_AUTO, F_OFF, F_SAFE, ENVS } from './const.js';
 import { buildTrack, packTrack } from './track.js';
 import { newCar, placeOnGrid, stepCar, locate, advance, collide, shove, towFrom, botInput, recover, touch } from './sim.js';
 import { PRESETS } from './presets.js';
@@ -16,6 +16,13 @@ const READY = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts:
 // Solo extras: `extra` circuits of your own, `recs` saved lap records, `rules`, a fixed bot
 // `roster` for the tour, and `watch` for a race with bots only.
 export function createRoom(meta, { urls, onKick, onChange, extra = [], recs = {}, rules = {}, roster = null, watch = false }) {
+// Each room keeps its own time, so one race can stop without stopping anyone else's.
+let held = 0, lost = 0, heldBy = 0; const time = () => (held || clock.now()) - lost, now = () => Math.round(time());
+function hold(p) {
+  if (!!p === !!held) return; if (p) { held = clock.now(); heldBy = p.id; } else { lost += clock.now() - held; held = heldBy = 0; }
+  all(pausedMsg());
+}
+const pausedMsg = () => ({ t: 'paused', on: !!held, by: heldBy, name: players.get(heldBy)?.name || '', now: now() });
 const players = new Map();   // id -> {id, token, name, color, ws, wins, vote, loaded}
 const wall = []; for (const w of extra) { const b = buildTrack(w.pts, w.flip, w.start || 0, w.m); if (b.ok) wall.push({ by: '', color: 7, start: 0, ...w, ...info(b.track) }); }
 for (const w of READY) wall.push({ ...w }); for (const w of wall) if (recs[w.id]) w.rec = recs[w.id];
@@ -51,6 +58,7 @@ function enter(s) {
   for (const w of wall) send(me, wallMsg(w));
   lobby();
   if (race) { me.loaded = false; send(me, raceMsg()); if (race.goAt) send(me, { t: 'go', at: race.goAt }); if (phase === 'results') send(me, race.results); }
+  if (held || lost) send(me, pausedMsg());
   return true;
 }
 // Same page, new connection: it still has the tracks and the 3D world, so just carry on.
@@ -59,18 +67,19 @@ function resume(s, raceId) {
   me.ws = s.ws; clearTimeout(me.bye); s.player = me; send(me, { t: 'resumed' }); lobby();
   if (race && race.id !== raceId) { me.loaded = false; send(me, raceMsg()); } else if (!race && raceId) send(me, { t: 'tolobby' });
   if (race) { if (race.goAt) send(me, { t: 'go', at: race.goAt }); if (phase === 'results') send(me, race.results); }
+  if (held || lost) send(me, pausedMsg());
   return true;
 }
 // Lost connection: keep the seat warm. Left on purpose: free it.
 function leave(s, onPurpose) {
-  const p = s.player; s.player = null; if (!p || p.ws !== s.ws) return; p.ws = null;
+  const p = s.player; s.player = null; if (!p || p.ws !== s.ws) return; p.ws = null; if (held && p.id === heldBy) hold(null);
   const c = race?.cars.find(c => c.id === p.id); if (c) c.auto = true;
   if (onPurpose) drop(p); else p.bye = setTimeout(() => { if (!p.ws && !race?.cars.some(c => c.id === p.id)) { drop(p); lobby(); } }, 15000);
   if (!online().length) { race = null; phase = 'lobby'; emptyAt = now(); }
   lobby(); maybeGo();
 }
 let emptyAt = now(), raceNo = 0;
-const api = { ...meta, enter, resume, leave, tick, holds, full, message: (s, m) => s.player && handle(s.player, m), state: (s, d) => s.player && carState(s.player, d), rename: s => { if (s.player) { s.player.name = s.name; lobby(); } },
+const api = { ...meta, enter, resume, leave, tick, now, holds, full, message: (s, m) => s.player && handle(s.player, m), state: (s, d) => s.player && carState(s.player, d), rename: s => { if (s.player) { s.player.name = s.name; lobby(); } },
   invite: () => { set.grid = 0; }, get count() { return online().length; }, get phase() { return phase; }, get idle() { return online().length ? 0 : now() - emptyAt; }, close() { for (const p of players.values()) clearTimeout(p.bye); } };
 
 function handle(p, m) {
@@ -98,9 +107,13 @@ function handle(p, m) {
       if (typeof m.pens === 'boolean') set.pens = m.pens; if (m.kind === 'race' || m.kind === 'practice') set.kind = m.kind;
       if (Object.hasOwn(PACES, m.pace)) set.pace = m.pace; if (TIMES.includes(m.time)) set.time = m.time;
       return lobby();
+    case 'pause':   // whoever leads the room can stop the race for everyone
+      if (!m.on) { if (held && (boss || p.id === heldBy)) hold(null); }
+      else if (!held && race?.goAt && phase === 'race' && (boss || online().length === 1)) hold(p);
+      return;
     case 'start': if (boss && phase !== 'race') startRace(m.again ? race?.wallId : online().some(q => q.vote) ? null : m.wall); return;
     case 'restart': if (boss && race && online().length === 1) startRace(race.wallId); return;
-    case 'lobby': if (boss && race) { race = null; phase = 'lobby'; for (const q of [...players.values()]) if (!q.ws) drop(q); all({ t: 'tolobby' }); lobby(); } return;
+    case 'lobby': if (boss && race) { hold(null); race = null; phase = 'lobby'; for (const q of [...players.values()]) if (!q.ws) drop(q); all({ t: 'tolobby' }); lobby(); } return;
     case 'loaded': p.loaded = true; return maybeGo();
     case 'ghost': {   // the lap that set the record, for everyone to chase
       const w = wall.find(x => x.id === m.id); if (!w?.rec || w.rec.pid !== p.id || w.rec.ms !== m.ms || !Array.isArray(m.d) || m.d.length > 7200 || m.d.length % 3 || !m.d.every(Number.isFinite)) return;
@@ -129,6 +142,7 @@ function pickTrack(force) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 function startRace(force) {
+  hold(null);
   const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start, w.m).track, humans = watch ? [] : online(), cars = [];
   for (const p of [...players.values()]) if (!p.ws) drop(p);
   // Last race's winner starts at the back; bots fill the front rows.
@@ -150,7 +164,7 @@ function maybeGo() {
   race.goAt = now() + (watch ? 400 : race.practice ? 5200 : 8200); for (const c of race.cars) c.at = race.goAt; all({ t: 'go', at: race.goAt });
 }
 function carState(p, b) {
-  if (!race || phase !== 'race' || b.byteLength < 31) return; const v0 = new DataView(b.buffer, b.byteOffset, b.byteLength); if (v0.getUint8(0) !== 1) return;
+  if (!race || held || phase !== 'race' || b.byteLength < 31) return; const v0 = new DataView(b.buffer, b.byteOffset, b.byteLength); if (v0.getUint8(0) !== 1) return;
   const c = race.cars.find(c => c.id === p.id); if (!c || c.auto || c.done) return;
   const stamp = v0.getUint32(1, true), v = [5, 9, 13, 17, 21, 25].map(o => v0.getFloat32(o, true)); if (!v.every(Number.isFinite)) return;
   if (!race.goAt || now() < race.goAt - 50) { c.at = now(); return; }
@@ -161,7 +175,7 @@ function carState(p, b) {
 function passLine(c, prev, t0, t1) {
   const lapped = advance(race.track, c), L = race.track.len, S = L / 3; if (c.done) return;
   if (c.speed > c.top) c.top = c.speed;
-  if (!c.cut && Math.abs(c.d) > LIMIT && c.speed > 12 && c.prog > 0 && !(c.flags & F_SAFE)) { c.cut = true; const p = players.get(c.id); if (p && !c.auto) send(p, { t: 'cut' }); strike(c); }
+  if (!c.cut && Math.abs(c.d) > race.track.w[c.i] + 1.7 && c.speed > 12 && c.prog > 0 && !(c.flags & F_SAFE)) { c.cut = true; const p = players.get(c.id); if (p && !c.auto) send(p, { t: 'cut' }); strike(c); }
   for (let b = Math.floor(prev / S) + 1; b <= Math.floor(c.prog / S); b++) if (b >= 1 && b > c.sb) {
     const at = t0 + (t1 - t0) * Math.min(1, Math.max(0, (b * S - prev) / (c.prog - prev || 1))) - race.goAt, ms = Math.round(at - c.sAt), k = (b - 1) % 3; c.sAt = at; c.sb = b;
     const top = !race.sbest[k] || ms < race.sbest[k], own = !c.pbs[k] || ms < c.pbs[k]; if (top) race.sbest[k] = ms; if (own) c.pbs[k] = ms;
@@ -221,10 +235,10 @@ function finish() {
   all(race.results); lobby();
 }
 
-let simT = clock.now(), sendT = 0, slowT = 0;
+let simT = time(), sendT = 0, slowT = 0;
 const bytes = new Uint8Array(6 + MAX_PLAYERS * 27), buf = new DataView(bytes.buffer);
 function tick() {
-  const t = clock.now(); if (t - simT > 250) simT = t - 250;
+  if (held) return; const t = time(); if (t - simT > 250) simT = t - 250;
   while (t - simT >= STEP * 1000) { simT += STEP * 1000; if (race && phase !== 'lobby' && race.goAt && simT >= race.goAt) simulate(simT); }
   if (race && phase !== 'lobby' && t - sendT >= 1000 / SEND_HZ - 2) { sendT = t; snapshot(); }
   if (race && phase === 'race' && t - slowT > 250) {

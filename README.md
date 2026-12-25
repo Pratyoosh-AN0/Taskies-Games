@@ -2,7 +2,7 @@
 
 Draw a track in chalk, then race it with up to 10 people. One device hosts, everyone else opens a web page. Works between Windows, Mac, Android and iPhone.
 
-Open the page and play: draw a circuit, quick race, tour, time trial. Those run entirely in the browser, need no server, and pause properly. **Play friends** is the only part that needs a host.
+Open the page and play: draw a circuit, quick race, tour, time trial. Those run entirely in the browser, need no server, and pause properly. In a friends room the leader can pause the race for everyone. **Play friends** is the only part that needs a host.
 
 ## Host a game
 
@@ -47,7 +47,7 @@ src/shared/  clock (pause), const, track (drawing to circuit), sim (physics, bot
 src/client/  page, solo.js (runs a room in the page), 3D world, cars, input, sound; host.js runs the hub inside the Android app
 src/server/  web server and sockets for Node and the exe
 android/     app shell and its small socket server (Relay.java)
-test/        solo.py (menu, modes, pause), lan.mjs (10-player race, start the server with MAIN_ROOM=1), hub.mjs (discovery), resume.mjs (reconnects), crash.mjs and shove.mjs (collisions), drive.mjs (handling), sim.mjs (tracks), draw.mjs (drawn loops), hairpin.mjs (sharp corners and hairpins), circuits.mjs (40 real circuits), *.py (browser checks)
+test/        solo.py (menu, modes, pause), lan.mjs (10-player race, start the server with MAIN_ROOM=1), hub.mjs (discovery), resume.mjs (reconnects), crash.mjs, shove.mjs and stuck.mjs (collisions and barriers), pause.mjs (pausing a room, start the server with PUBLIC=1 PROXY_HOPS=1 PORT=4490), drive.mjs (handling), sim.mjs (tracks), draw.mjs (drawn loops), hairpin.mjs (sharp corners and hairpins), circuits.mjs (40 real circuits), *.py (browser checks)
 ```
 
 Your own car is simulated on your device, so steering never waits for the network. Other cars are moved forward to "now" from their last report. The host runs bots, laps and results.
@@ -75,6 +75,8 @@ npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it n
 - **Commentary:** `src/client/lines.js` is the script. Stock lines are recorded by `tools/voice`. Lines with a player's name are spoken in the browser by Kitten TTS nano (`tts.js`, 38 MB with its runtime, loaded once). Licences: Kitten TTS and Kokoro are Apache 2.0; the `phonemizer` package contains eSpeak NG, which is GPL 3.
 - **Networks that block WebSockets** (some colleges and offices): the page switches to plain web requests by itself (`Pipe` in `net.js`).
 - **Draw:** undo, clear, carry on an unfinished line, drag the start line, Add hairpin tool (`H`, `Space`, arrows, `Enter`), five settings, corner numbers, sector and speed-trap marks. The line is read about 12 times a second while you draw: corners get numbers, crossings get a ring (solid: bridge, dashed: will be untangled).
+- **Road width** (`w` per point in `track.js`): 13 m, opening to about 18 m through hairpins and their braking zones, less where walls are close. Red arrows mark each braking zone and can be switched off in Settings.
+- **Driving help** (`AID` in `sim.js`): always on, for every car. It steadies slides, limits wheelspin and softens lock-ups. 0 is none, 1 is full.
 - **Drawing to circuit** (`src/shared/track.js`): scale to a sensible lap (`1.5 m` per unit on new drawings, up to `7.3 km`), rebuild narrow hairpins, widen corners tighter than `11 m`, decide each crossing, push close strands apart, then set bridge heights. A crossing becomes a bridge if the lines meet at 25 degrees or more, the loop is at least 135 m, and there are at most four. Any other crossing is untangled: a small curl is cut off, otherwise the stretch between the two passes is reversed. If something still does not fit, the line is eased and tried again. `npm run test:draw`, `node test/hairpin.mjs`, and `node test/circuits.mjs` check drawings, hairpins, and all 40 circuits.
 - **Race:** sector times (purple is fastest of anyone, green is your best), track limits, slipstream, ten bot personalities, a lap record and ghost for every circuit, optional manual gears.
 - **After:** classification, lap times, position chart, share image, and a challenge link that carries the circuit and the time to beat.

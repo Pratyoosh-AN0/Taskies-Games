@@ -11,10 +11,10 @@ class Pipe {
 }
 // One WebSocket to the host: JSON for the lobby, tiny binary packets for cars.
 export class Net {
-  constructor(on) { this.on = on; this.samples = []; this.offset = 0; this.rtt = 0; this.open = false; this.stop = false; this.slow = false; this.fails = 0; }
+  constructor(on) { this.on = on; this.samples = []; this.offset = 0; this.rtt = 0; this.open = false; this.stop = false; this.slow = false; this.fails = 0; this.hold = null; }
   connect(hello) {
     this.hello = hello; this.stop = false; clearTimeout(this.swapT); const ws = this.ws = this.dial(); let up = false;
-    ws.onopen = () => { clearTimeout(giveUp); this.fails = 0; up = true; this.open = true; this.samples = []; this.send({ t: 'hello', ...this.hello() }); this.sync(); this.on({ t: 'open' }); };
+    ws.onopen = () => { clearTimeout(giveUp); this.fails = 0; up = true; this.open = true; this.hold = null; this.samples = []; this.send({ t: 'hello', ...this.hello() }); this.sync(); this.on({ t: 'open' }); };
     // Blocked networks either refuse at once or never answer. Two failures, or six silent seconds, and we go the other way round.
     const giveUp = setTimeout(() => { if (!up && this.ws === ws) { this.slow = !this.slow; ws.onclose = null; ws.close(); this.lost(ws, false); } }, 6000);
     this.listen(ws); ws.onclose = () => { clearTimeout(giveUp); if (!up && ++this.fails >= 2) { this.fails = 0; this.slow = !this.slow; } this.lost(ws, up); };
@@ -28,7 +28,7 @@ export class Net {
       if (this.ws !== ws) return;
       if (typeof e.data !== 'string') return this.on({ t: 'snap', v: new DataView(e.data) });
       const m = JSON.parse(e.data);
-      if (m.t === 'pong') { const now = performance.now(), rtt = now - m.c; this.samples.push({ rtt, off: m.s - (now - rtt / 2) }); if (this.samples.length > 12) this.samples.shift(); const b = this.samples.reduce((a, s) => s.rtt < a.rtt ? s : a); this.offset = b.off; this.rtt = rtt; return; }
+      if (m.t === 'pong') { if (this.hold !== null) return; const now = performance.now(), rtt = now - m.c; this.samples.push({ rtt, off: m.s - (now - rtt / 2) }); if (this.samples.length > 12) this.samples.shift(); const b = this.samples.reduce((a, s) => s.rtt < a.rtt ? s : a); this.offset = b.off; this.rtt = rtt; return; }
       if (m.t === 'hi') { this.inst = m.inst; if (m.life) this.plan(m.life * 1000 - 35000); }
       this.on(m);
     };
@@ -48,5 +48,7 @@ export class Net {
   ping() { if (this.ws?.readyState === 1) this.ws.send(`{"t":"ping","c":${performance.now()}}`); }
   send(o) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(o)); }
   raw(b) { if (this.ws?.readyState === 1 && this.ws.bufferedAmount < 4000) this.ws.send(b); }
-  now() { return performance.now() + this.offset; }     // the host's clock
+  // The host's clock. It stands still while the race is paused, and starts again from what the host says.
+  now() { return this.hold ?? performance.now() + this.offset; }
+  freeze(on, at) { if (on) this.hold = this.now(); else { this.hold = null; this.samples = []; this.offset = at - performance.now(); this.sync(); } }
 }

@@ -62,7 +62,7 @@ export function join(ws, group, near = '') {
       if (bin) { me?.room?.state(me, data); return; }
       let m; try { m = JSON.parse(data); } catch { return; }
       if (!m || typeof m !== 'object') return;
-      if (m.t === 'ping') return ws.send(JSON.stringify({ t: 'pong', c: m.c, s: now() }));
+      if (m.t === 'ping') return ws.send(JSON.stringify({ t: 'pong', c: m.c, s: me?.room ? me.room.now() : now() }));
       if (m.t === 'probe') return ws.send(JSON.stringify({ t: 'inst', inst }));
       if (m.t === 'hello') { if (!me) me = hello(m); return; }
       if (me && sessions.has(me)) try { handle(me, m); } catch (e) { console.error('Ignored a bad message:', e.message); }

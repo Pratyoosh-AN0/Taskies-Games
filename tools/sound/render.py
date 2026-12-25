@@ -16,14 +16,14 @@ def engine(rev, load, secs=2.0):
     # A screaming V10: five firings per crank turn. Ten cylinders that never fire quite alike give the
     # growl under the scream, and the two banks sit left and right of you.
     cyc = rev / 2; nc = round(secs * cyc); n = round(nc / cyc * SR); base = np.arange(n) / n * nc; base = base + .0016 * wobble(n, 12)
-    amp = np.array([1, .62, 1.22, .5, 1.12, .74, 1.3, .56, .94, .7]); late = R.normal(size=10) * .035; k = np.floor(base).astype(int) % nc; jit = 1 + R.normal(size=(nc, 10)) * (.16 if load else .4); chans = []
+    amp = np.array([1, .62, 1.22, .5, 1.12, .74, 1.3, .56, .94, .7]); late = R.normal(size=10) * .035; k = np.floor(base).astype(int) % nc; jit = 1 + R.normal(size=(nc, 10)) * (.045 if load else .1); chans = []
     for side in (0, 1):
         x = np.zeros(n); env = np.zeros(n)
         for c in range(10):
             g = 1 if c % 2 == side else .42; p = (base - (c + late[c]) / 10) % 1 * 10; a = amp[c] * g * jit[np.floor(base - (c + late[c]) / 10).astype(int) % nc, c]
             rise = np.minimum(p / .06, 1); x += a * rise * np.exp(-p * (4.2 if load else 5.5)) * (1 - 1.7 * np.exp(-((p - .42) / .13) ** 2)); env += a * rise * np.exp(-p * 1.6)
         x -= x.mean(); x /= x.std(); x = np.tanh(x * (3.4 if load else 1.5) + .35) - .33; x -= x.mean()
-        roar = R.normal(size=n); roar = shape(roar, lambda h: bell(h, 950, 1.0) + .8 * bell(h, 2700, .7) + .4 * bell(h, 5200, .5)); roar *= np.clip(env / env.max(), 0, None) ** 1.7; roar /= roar.std(); x = x / x.std() + roar * (.42 if load else .7)
+        roar = R.normal(size=n); roar = shape(roar, lambda h: bell(h, 950, 1.0) + .8 * bell(h, 2700, .7) + .4 * bell(h, 5200, .5)); roar *= np.clip(env / env.max(), 0, None) ** 1.7; roar /= roar.std(); x = x / x.std() + roar * (.1 if load else .16)
         f0 = 1 + .05 * (side - .5)                                                  # each exhaust has its own note
         x = shape(x, lambda h: hp(h, 70) * (lp(h, 7800, 1) if load else lp(h, 3000, 1)) * (.42 + 1.1 * bell(h, 210 * f0, .7) + 1.5 * bell(h, 640 * f0, .5) + 1.5 * bell(h, 1380 * f0, .42) + 1.55 * bell(h, 2900 * f0, .4) + .8 * bell(h, 4700 * f0, .35)))
         x /= x.std(); x = np.tanh(x * (1.9 if load else 1.0))                       # the pipe itself overloads
@@ -31,7 +31,7 @@ def engine(rev, load, secs=2.0):
         for mult, a in ((21, .035), (33.5, .02)): x = x + a * np.sin(2 * np.pi * (round(mult * 2 * nc) / nc) * base + .7 * wobble(n, 26) + side)
         chans.append(x)
     if not load:                       # fuel going off in the exhaust on the overrun
-        for _ in range(int(secs * 15)): i = R.integers(n); m = int(SR * .045); b = R.normal(size=m) * np.exp(-np.arange(m) / SR * 95) + 1.2 * np.sin(2 * np.pi * 120 * np.arange(m) / SR) * np.exp(-np.arange(m) / SR * 60); g = R.uniform(.8, 2.6); w = R.uniform(.5, 1); chans[0][(i + np.arange(m)) % n] += b * g * w; chans[1][(i + np.arange(m)) % n] += b * g * (1.5 - w)
+        for _ in range(int(secs * 3)): i = R.integers(n); m = int(SR * .045); b = R.normal(size=m) * np.exp(-np.arange(m) / SR * 95) + 1.2 * np.sin(2 * np.pi * 120 * np.arange(m) / SR) * np.exp(-np.arange(m) / SR * 60); g = R.uniform(.5, 1.3); w = R.uniform(.5, 1); chans[0][(i + np.arange(m)) % n] += b * g * w; chans[1][(i + np.arange(m)) % n] += b * g * (1.5 - w)
     x = np.stack(chans); x = x * (.24 if load else .15) / np.sqrt((x ** 2).mean()); return np.tanh(x * 1.15) / 1.15, 2 * nc / (n / SR)
 
 def add(name, x, loop=False, **k):
@@ -44,7 +44,7 @@ for i, F in enumerate((100, 180, 280)): x, f = engine(F, False); add(f'off{i}', 
 def loop(secs, f): n = int(secs * SR); return shape(R.normal(size=n), f)
 T = lambda s: np.arange(int(s * SR)) / SR
 # tyres: a howl made of a few wandering tones plus rubber hiss
-n = int(2 * SR); t = np.arange(n) / n; sq = sum(a * np.sin(2 * np.pi * round(f * 2) * t + 9 * w * wobble(n, 60)) for f, a, w in ((742, 1, 1), (1118, .7, 1.3), (1487, .4, 1.6), (2230, .2, 2))); hiss = loop(2, lambda h: bell(h, 2600, .8)); add('squeal', norm(sq * (1 + .35 * wobble(n, 120)) + hiss / hiss.std() * 1.3, .15), True)
+n = int(2 * SR); t = np.arange(n) / n; sq = sum(a * np.sin(2 * np.pi * round(f * 2) * t + 9 * w * wobble(n, 60)) for f, a, w in ((742, 1, 1), (1118, .7, 1.3), (1487, .4, 1.6), (2230, .2, 2))); hiss = loop(2, lambda h: bell(h, 2600, .8)); add('squeal', norm(sq * (1 + .35 * wobble(n, 120)) + hiss / hiss.std() * .45, .15), True)
 # kerb: ribs hitting the tyre, rate follows speed
 n = int(1 * SR); k = np.zeros(n); per = n // 24
 for i in range(24): m = per; k[i * per:(i + 1) * per] += np.exp(-np.arange(m) / SR * 95) * np.sin(2 * np.pi * 88 * np.arange(m) / SR) * R.uniform(.85, 1.15) + np.exp(-np.arange(m) / SR * 220) * R.normal(size=m) * .35
