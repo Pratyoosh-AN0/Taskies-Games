@@ -464,4 +464,4 @@ function showFrame(g, dt, now, ts) {
 }
 { const q = new URLSearchParams(location.search).get('r'); if (q) { history.replaceState(null, '', location.pathname + location.hash); goOnline(q); } else home(); }
 
-if (location.hash === '#debug') window.__dbg = { setCam: k => { camMode = k; if (G) G.camYaw = null; }, board, booth, opt, get G() { return G; }, perf, get R3() { return R3; }, cam3, input, snd, showResults, clock, get mode() { return mode; }, get net() { return net; } };
+if (location.hash === '#debug') { window.__dbg = { setCam: k => { camMode = k; if (G) G.camYaw = null; }, board, booth, opt, get G() { return G; }, perf, get R3() { return R3; }, cam3, input, snd, showResults, clock, get mode() { return mode; }, get net() { return net; } }; setInterval(() => { if (G?.ready && !G.show && R3) console.log('dbg.render', perf.tier, G.m.name, 'calls=' + R3.info.render.calls, 'tris=' + R3.info.render.triangles); }, 2000); }

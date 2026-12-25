@@ -26,7 +26,17 @@ export function flora(scene, tier, uT) {
   const low = tier === 'low', map = leaves(low ? 512 : 1024), leaf = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: .42, side: THREE.DoubleSide }), bark = new THREE.MeshLambertMaterial({ color: '#6a5847' });
   leaf.onBeforeCompile = s => { s.uniforms.uT = uT; s.vertexShader = 'uniform float uT;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat wq=uT*1.5+instanceMatrix[3][0]*.31+instanceMatrix[3][2]*.17;transformed.x+=sin(wq+position.y)*.014*position.y;transformed.z+=cos(wq*.8+position.x)*.011*position.y;');
     s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n{vec2 e=vMapUv*${low ? '512.' : '1024.'};float l=max(0.,.5*log2(max(dot(dFdx(e),dFdx(e)),dot(dFdy(e),dFdy(e)))));diffuseColor.a*=1.+l*.42;}`).replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize(vNormal);').replace('#include <opaque_fragment>', 'outgoingLight+=diffuseColor.rgb*directLightColor()*pow(max(dot(normalize(vFogV),sunV()),0.),3.)*.55;\n#include <opaque_fragment>').replace('void main() {', '#if NUM_DIR_LIGHTS > 0\nvec3 directLightColor(){return directionalLights[0].color*.32;}vec3 sunV(){return directionalLights[0].direction;}\n#else\nvec3 directLightColor(){return vec3(0.);}vec3 sunV(){return vec3(0.);}\n#endif\nvoid main() {'); };
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), C = new THREE.Color();
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), C = new THREE.Color(), CELL = 400;
   // list: { x, y, z, r, s, c }
-  return (kind, list, shadow) => { if (!list.length) return; seed = 17; const [w, l] = KINDS[kind](low ? 5 : tier === 'mid' ? 7 : 11); for (const [g, m] of [[w, bark], [l, leaf]]) { if (!g) continue; const q = new THREE.InstancedMesh(g, m, list.length); list.forEach((o, i) => { q.setMatrixAt(i, M.compose(V.set(o.x, o.y || 0, o.z), Q.setFromAxisAngle(Y, o.r || 0), S.set(o.s, o.s * (o.t || 1), o.s))); if (m === leaf) q.setColorAt(i, C.set(o.c || '#ffffff')); }); q.computeBoundingSphere(); q.castShadow = !!shadow && tier === 'high'; q.matrixAutoUpdate = false; scene.add(q); } };
+  return (kind, list, shadow) => {
+    if (!list.length) return; seed = 17; const [w, l] = KINDS[kind](low ? 5 : tier === 'mid' ? 7 : 11);
+    w?.computeBoundingSphere(); l?.computeBoundingSphere();
+    const cells = new Map();
+    for (const o of list) { const key = `${Math.floor(o.x / CELL)},${Math.floor(o.z / CELL)}`; let b = cells.get(key); if (!b) cells.set(key, b = []); b.push(o); }
+    for (const sub of cells.values()) for (const [g, m] of [[w, bark], [l, leaf]]) {
+      if (!g) continue; const q = new THREE.InstancedMesh(g, m, sub.length);
+      sub.forEach((o, i) => { q.setMatrixAt(i, M.compose(V.set(o.x, o.y || 0, o.z), Q.setFromAxisAngle(Y, o.r || 0), S.set(o.s, o.s * (o.t || 1), o.s))); if (m === leaf) q.setColorAt(i, C.set(o.c || '#ffffff')); });
+      q.computeBoundingSphere(); q.castShadow = !!shadow && tier === 'high'; q.matrixAutoUpdate = false; scene.add(q);
+    }
+  };
 }
