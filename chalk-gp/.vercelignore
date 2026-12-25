@@ -1,0 +1,7 @@
+*
+!public
+!public/**
+!api
+!api/**
+!vercel.json
+!package.json
