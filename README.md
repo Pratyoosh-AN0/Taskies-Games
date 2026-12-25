@@ -47,7 +47,7 @@ src/shared/  clock (pause), const, track (drawing to circuit), sim (physics, bot
 src/client/  page, solo.js (runs a room in the page), 3D world, cars, input, sound; host.js runs the hub inside the Android app
 src/server/  web server and sockets for Node and the exe
 android/     app shell and its small socket server (Relay.java)
-test/        solo.py (menu, modes, pause), lan.mjs (10-player race, start the server with MAIN_ROOM=1), hub.mjs (discovery), resume.mjs (reconnects), crash.mjs and shove.mjs (collisions), drive.mjs (handling), sim.mjs (tracks), *.py (browser checks)
+test/        solo.py (menu, modes, pause), lan.mjs (10-player race, start the server with MAIN_ROOM=1), hub.mjs (discovery), resume.mjs (reconnects), crash.mjs and shove.mjs (collisions), drive.mjs (handling), sim.mjs (tracks), draw.mjs (drawn loops), hairpin.mjs (sharp corners and hairpins), circuits.mjs (40 real circuits), *.py (browser checks)
 ```
 
 Your own car is simulated on your device, so steering never waits for the network. Other cars are moved forward to "now" from their last report. The host runs bots, laps and results.
@@ -74,13 +74,59 @@ npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it n
 - **Cars** (`src/client/model.js`): one detailed shape shared by all cars, about 20,000 triangles on High and 8,000 on Medium, with a painted skin per car. Distant cars swap to the lighter shape, and Low keeps the simple car. All sponsors are invented.
 - **Commentary:** `src/client/lines.js` is the script. Stock lines are recorded by `tools/voice`. Lines with a player's name are spoken in the browser by Kitten TTS nano (`tts.js`, 38 MB with its runtime, loaded once). Licences: Kitten TTS and Kokoro are Apache 2.0; the `phonemizer` package contains eSpeak NG, which is GPL 3.
 - **Networks that block WebSockets** (some colleges and offices): the page switches to plain web requests by itself (`Pipe` in `net.js`).
-- **Draw:** undo, clear, carry on an unfinished line, drag the start line, five settings, corner numbers, sector and speed-trap marks. The line is read about 12 times a second while you draw: corners get numbers, crossings get a ring (solid: bridge, dashed: will be untangled).
-- **Drawing to circuit** (`src/shared/track.js`): scale to a sensible lap, widen corners tighter than 17 m, decide each crossing, push close strands apart, then set bridge heights. A crossing becomes a bridge if the lines meet at 25 degrees or more, the loop is at least 135 m, and there are at most four. Any other crossing is untangled: a small curl is cut off, otherwise the stretch between the two passes is reversed. If something still does not fit, the line is eased and tried again. `npm run test:draw` checks awkward drawings.
+- **Draw:** undo, clear, carry on an unfinished line, drag the start line, Add hairpin tool (`H`, `Space`, arrows, `Enter`), five settings, corner numbers, sector and speed-trap marks. The line is read about 12 times a second while you draw: corners get numbers, crossings get a ring (solid: bridge, dashed: will be untangled).
+- **Drawing to circuit** (`src/shared/track.js`): scale to a sensible lap (`1.5 m` per unit on new drawings, up to `7.3 km`), rebuild narrow hairpins, widen corners tighter than `11 m`, decide each crossing, push close strands apart, then set bridge heights. A crossing becomes a bridge if the lines meet at 25 degrees or more, the loop is at least 135 m, and there are at most four. Any other crossing is untangled: a small curl is cut off, otherwise the stretch between the two passes is reversed. If something still does not fit, the line is eased and tried again. `npm run test:draw`, `node test/hairpin.mjs`, and `node test/circuits.mjs` check drawings, hairpins, and all 40 circuits.
 - **Race:** sector times (purple is fastest of anyone, green is your best), track limits, slipstream, ten bot personalities, a lap record and ghost for every circuit, optional manual gears.
 - **After:** classification, lap times, position chart, share image, and a challenge link that carries the circuit and the time to beat.
 
 The look is a circuit plan: white chalk on blueprint. Colours are the variables at the top of `src/client/style.css`; light and scenery are the tables at the top of `src/client/world.js`.
 
+
+## Circuits
+
+Along with the 6 original circuits, Chalk GP includes 40 real-layout circuits (`src/shared/circuits.js`) with filters for Street, Race tracks, Originals, and Mine, plus search by name or country.
+
+To regenerate `src/shared/circuits.js` from the GeoJSON outlines:
+
+```
+git clone --depth 1 https://github.com/bacinger/f1-circuits.git ../f1-circuits-data
+node tools/circuits/convert.mjs ../f1-circuits-data/circuits
+```
+
+Tests for circuits and hairpins:
+
+```
+node test/hairpin.mjs
+node test/circuits.mjs
+```
+
+### Circuit outlines licence
+
+The circuit outlines in `src/shared/circuits.js` are from [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits) (also served at `CIRCUITS-LICENSE.txt`):
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2019-2025 Tomislav Bacinger
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Versions
 
