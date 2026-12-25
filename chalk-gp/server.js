@@ -5562,10 +5562,9 @@ var SEND_HZ = 30;
 var COLORS = ["#ff6b5e", "#5bc0f8", "#ffd84d", "#5fe3a1", "#b79cff", "#ff9f45", "#ff8ac9", "#f4f1e8", "#2fd3c9", "#c5ec4b"];
 var LAPS = [1, 3, 5, 10];
 var GRIDS = [0, 4, 6, 8, 10];
-var PACES = { easy: 0.8, quick: 0.9, fierce: 0.985 };
+var PACES = { easy: 0.77, quick: 0.87, fierce: 0.965 };
 var TIMES = ["day", "sunset", "overcast", "dusk", "rain"];
 var ENVS = ["country", "town", "forest", "coast", "hills"];
-var LIMIT = HALF + 1.7;
 var F_BRAKE = 1;
 var F_SLIDE = 2;
 var F_OFF = 4;
@@ -5596,6 +5595,7 @@ var smooth = (x) => {
   x = clamp(x, 0, 1);
   return x * x * (3 - 2 * x);
 };
+var AID = 0.8;
 var WET = 0.88;
 var grab = (x) => {
   const a = Math.abs(x), g = a < 1 ? a * (1.5 - 0.5 * a * a) : Math.max(0.8, 1 - 0.055 * (a - 1));
@@ -5667,10 +5667,10 @@ function recover(t, c) {
   c.safe = 2.5;
   locate(t, c);
 }
-var inGravel = (t, c) => t.gk[c.i] > 0.5 && c.d * t.gs[c.i] > HALF + 3;
+var inGravel = (t, c) => t.gk[c.i] > 0.5 && c.d * t.gs[c.i] > t.w[c.i] + 3;
 function stepCar(t, c, inp, dt, tow = 0) {
   if (c.safe > 0) c.safe -= dt;
-  const off = Math.abs(c.d) > HALF + 0.5, sand = off && inGravel(t, c), grip = (c.mu = c.wet ? WET : 1) * (sand ? 0.46 : off ? 0.55 : 1), h = dt / SUB;
+  const off = Math.abs(c.d) > t.w[c.i] + 0.5, sand = off && inGravel(t, c), grip = (c.mu = c.wet ? WET : 1) * (sand ? 0.52 : off ? 0.64 : 1), h = dt / SUB;
   const st = clamp(inp.steer, -1, 1), back = Math.abs(st) < Math.abs(c.steer) || st * c.steer < 0, rs = (back ? 9 : 4.6) * dt;
   c.steer += clamp(st - c.steer, -rs, rs);
   const wantB = clamp(inp.brake, 0, 1), wantG = wantB > 0.05 ? 0 : clamp(inp.throttle, 0, 1);
@@ -5684,6 +5684,7 @@ function stepCar(t, c, inp, dt, tow = 0) {
     v = c.vx * k - c.vz * s;
     const au = Math.abs(u), N = (LAT_A + LAT_B * u * u) * grip * (1 - 0.05 * tow);
     const F = clamp(0.46 - c.ax * 42e-4, 0.34, 0.64), Nf = N * F, Nr = N * (1 - F) * 1.15;
+    const tail = Math.atan2(v - AR * c.r, Math.max(au, 3)) / PR, loose = smooth((Math.abs(tail) - 0.75) / 0.7), into = tail * c.steer > 0, ask = c.steer * (into ? 1 - 0.75 * loose * AID : 1);
     ax = 0;
     let fb = 0, rx = 0;
     if (c.brk > 0.01) {
@@ -5694,23 +5695,25 @@ function stepCar(t, c, inp, dt, tow = 0) {
       } else rx = u > -7 ? -7 * c.brk : 0;
     } else if (c.gas > 0.01) rx = c.gas * Math.min(THRUST, POWER * (1 + tow * 0.2 + (boost ? 0.2 : 0)) / Math.max(u, 1));
     else if (u > 1) rx = -2.4;
-    lock = u > 6 && fb > Nf && Math.abs(c.steer) > 0.5 ? 1 : 0;
-    const useF = Math.min(1, fb / Nf), latF = lock ? 0.36 : Math.max(0.44, Math.sqrt(1 - useF * useF * 0.92));
+    lock = u > 12 && c.brk > 0.95 && Math.abs(c.steer) > 0.85 && fb > Nf ? 1 : 0;
+    const useF = Math.min(1, fb / Nf), latF = Math.max(lock ? 0.5 : 0.62, Math.sqrt(1 - useF * useF * 0.92));
+    if (fb && Math.abs(c.steer) > 0.3) fb *= 1 - 0.22 * Math.abs(c.steer) * AID;
+    if (rx > 0) rx *= 1 - AID * clamp(loose * 0.8 + Math.max(0, Math.abs(c.steer) - 0.35) * clamp(1.35 - u / 48, 0, 0.75), 0, 0.85);
     const over = rx > 0 ? rx / Nr : 0;
     spin = clamp((over - 0.9) * 3, 0, 1);
     if (rx > 0) rx = Math.min(rx, Nr * (1 - 0.12 * spin));
     const useR = Math.min(1, Math.abs(rx) / Nr) * (rx > 0 ? 0.78 : 0.7), latR = Math.max(rx > 0 ? 0.5 : 0.66, Math.sqrt(1 - useR * useR));
-    const vf = v + AF * c.r, bf = Math.atan2(vf, Math.max(au, 3)), delta = clamp(bf - Math.sign(u || 1) * c.steer * PF * 1.15, -0.44, 0.44), Ff = -Nf * latF * grab((bf - delta) / PF);
+    const vf = v + AF * c.r, bf = Math.atan2(vf, Math.max(au, 3)), delta = clamp(bf - Math.sign(u || 1) * ask * PF * 1.04, -0.44, 0.44), Ff = -Nf * latF * grab((bf - delta) / PF);
     sr = Math.atan2(v - AR * c.r, Math.max(au, 3));
     const Fr = -Nr * latR * grab(sr / PR);
     fy = Ff * Math.cos(delta) + Fr;
-    ax = rx - fb - Ff * Math.sin(delta) * Math.sign(u || 1) - DRAG * (1 - tow * 0.2) * u * au - c.slope * 6 * (s * c.cx + k * c.cz) - (sand ? 0.5 * u : off ? 0.2 * u : 0);
+    ax = rx - fb - Ff * Math.sin(delta) * Math.sign(u || 1) - DRAG * (1 - tow * 0.2) * u * au - c.slope * 6 * (s * c.cx + k * c.cz) - (sand ? 0.36 * u : off ? 0.13 * u : 0);
     const go = smooth((au - 2) / 5);
     let nu = u + ax * h;
     if (c.brk > 0.01 && u > 0 && nu < 0) nu = 0;
     if (c.gas < 0.01 && c.brk < 0.01 && Math.abs(nu) < 0.4) nu = 0;
     c.r += (AF * Ff * Math.cos(delta) - AR * Fr) / KZ * h * go;
-    c.r *= 1 - 0.9 * h;
+    c.r *= 1 - (0.9 + 2.6 * loose * AID) * h;
     if (go < 1) c.r += (-u * Math.tan(c.steer * 0.34) / (AF + AR) - c.r) * Math.min(1, 14 * h) * (1 - go);
     const dv = (au < 2 ? 0 : fy) * h;
     let nv = v + dv;
@@ -5731,7 +5734,7 @@ function stepCar(t, c, inp, dt, tow = 0) {
   c.latG += (fy / 9.8 - c.latG) * Math.min(1, dt * 10);
   c.lonG += (ax / 9.8 - c.lonG) * Math.min(1, dt * 10);
   const slide = c.speed > 5 && (Math.abs(sr) > PR * 1.7 || spin > 0.35 && Math.abs(c.steer) > 0.3);
-  c.flags = (c.brk > 0.2 ? F_BRAKE : 0) | (slide ? F_SLIDE : 0) | (off ? F_OFF : 0) | (c.safe > 0 ? F_SAFE : 0) | (lock ? F_LOCK : 0) | (boost ? F_BOOST : 0);
+  c.flags = (c.brk > 0.2 ? F_BRAKE : 0) | (slide ? F_SLIDE : 0) | (off ? F_OFF : 0) | (c.safe > 0 ? F_SAFE : 0) | ((c.lk = lock ? (c.lk || 0) + dt : 0) > 0.3 ? F_LOCK : 0) | (boost ? F_BOOST : 0);
 }
 function shove(c, jx, jz, px, pz, turn = 0.75) {
   c.vx += jx;
@@ -5740,34 +5743,47 @@ function shove(c, jx, jz, px, pz, turn = 0.75) {
   c.r = clamp(c.r + (rz * jx - rx * jz) / KZ * turn, -7, 7);
 }
 var spinAt = (c, px, pz) => [c.vx + c.r * (pz - c.z), c.vz - c.r * (px - c.x)];
+var CORNERS = [[HL, HW], [HL, -HW], [-HL, HW], [-HL, -HW]];
 function wall(t, c) {
   c.hit = 0;
-  const lx = -c.cz, lz = c.cx, s = Math.sin(c.yaw), k = Math.cos(c.yaw), R = t.lr[c.i], L = t.ll[c.i];
-  let worst = 0, side = 0, px = 0, pz = 0;
-  for (const a of [-HL, HL]) for (const b of [-HW, HW]) {
+  const lx = -c.cz, lz = c.cx, s = Math.sin(c.yaw), k = Math.cos(c.yaw), I = (c.i + 1) % t.n, R = t.lr[c.i] + (t.lr[I] - t.lr[c.i]) * c.f, L = t.ll[c.i] + (t.ll[I] - t.ll[c.i]) * c.f, on2 = [];
+  let worst = 0, side = 0;
+  for (const [a, b] of CORNERS) {
     const ox = s * a + k * b, oz = k * a - s * b, d = c.d + ox * lx + oz * lz, over = d > 0 ? d - R : -d - L;
+    if (over > -0.03) on2.push([ox, oz, d > 0 ? 1 : -1]);
     if (over > worst) {
       worst = over;
       side = d > 0 ? 1 : -1;
-      px = c.x + ox;
-      pz = c.z + oz;
     }
   }
-  if (!side) return;
-  const nx = lx * side, nz = lz * side;
-  c.x -= nx * worst;
-  c.z -= nz * worst;
-  c.d -= side * worst;
-  px -= nx * worst;
-  pz -= nz * worst;
-  const [wx, wz] = spinAt(c, px, pz), vn = wx * nx + wz * nz;
-  if (vn <= 0) return;
-  const arm = (pz - c.z) * nx - (px - c.x) * nz, j = vn * 1.22 / (1 + arm * arm / KZ), tx = -nz, tz = nx, vt = wx * tx + wz * tz, f = clamp(-vt * 0.3, -j * 0.32, j * 0.32);
-  shove(c, -nx * j + tx * f, -nz * j + tz * f, px, pz, 0.55);
-  c.r *= 0.86;
-  c.hit = vn;
-  c.hx = px;
-  c.hz = pz;
+  if (!on2.length) return;
+  const v0 = Math.hypot(c.vx, c.vz);
+  if (side) {
+    c.x -= lx * side * worst;
+    c.z -= lz * side * worst;
+    c.d -= side * worst;
+  }
+  for (let q = 0; q < 4; q++) for (const [ox, oz, g2] of on2) {
+    const nx = lx * g2, nz = lz * g2, px = c.x + ox, pz = c.z + oz, [wx, wz] = spinAt(c, px, pz), vn = wx * nx + wz * nz;
+    if (vn <= 0) continue;
+    if (vn > c.hit) {
+      c.hit = vn;
+      c.hx = px;
+      c.hz = pz;
+    }
+    const arm = oz * nx - ox * nz, j = vn * (q === 0 && vn > 2 ? 1.2 : 1) / (1 + arm * arm / KZ), tx = -nz, tz = nx, f = clamp(-(wx * tx + wz * tz) * 0.3, -j * 0.3, j * 0.3);
+    shove(c, -nx * j + tx * f, -nz * j + tz * f, px, pz, 1);
+  }
+  if (v0 > 3) {
+    c.r *= 0.9;
+    return;
+  }
+  const g = on2[0][2], head = Math.abs(s * lx + k * lz);
+  if ((c.vx * lx + c.vz * lz) * g < -0.02) return;
+  if (Math.hypot(c.vx, c.vz) < 0.5) {
+    if (head > 0.75 && on2.every((q) => q[2] === g)) c.vx = c.vz = c.r = 0;
+    else c.r *= 0.7;
+  }
 }
 var free = (a, b) => (a.flags | b.flags) & F_SAFE || a.safe > 0 || b.safe > 0;
 function collide(a, b, ma = true, mb = false, soft = false) {
@@ -5897,13 +5913,13 @@ function botInput(t, c, bot, others) {
       bot.late = 1.06 + Math.random() * 0.05;
     }
   }
-  const Ld = 9 + u * 0.3, k = Math.round(c.i + c.f + Ld / t.ds) % n;
+  const Ld = 9 + u * 0.3, k = Math.round(c.i + c.f + Ld / t.ds) % n, hw = Math.min(t.w[c.i], t.w[k]);
   let want = t.line[k] + bot.lane, room = 3.1;
   if (bot.plan === 1) {
-    want = inside * (HALF - 1.5);
+    want = inside * (hw - 1.5);
     room = 0;
-  } else if (bot.plan === 2) want = -inside * (HALF - 1.6);
-  else if (bot.plan === 3) want = gap > 40 ? inside * (HALF - 2.6) : want * 0.5 + inside * (HALF - 2.6) * 0.5;
+  } else if (bot.plan === 2) want = -inside * (hw - 1.6);
+  else if (bot.plan === 3) want = gap > 40 ? inside * (hw - 2.6) : want * 0.5 + inside * (hw - 2.6) * 0.5;
   let v = safeSpeed(t, c, 0.1) * bot.pace * (gap > 12 ? bot.late || 1 : 1), stuck = false, yields = false, shove2 = 0, rub = 0;
   for (const o of others) {
     if (o === c || Math.abs(o.y - c.y) > 3 || o.flags & F_SAFE) continue;
@@ -5942,11 +5958,12 @@ function botInput(t, c, bot, others) {
     return { steer: 0, throttle: 0, brake: u > 0.5 ? 1 : 0 };
   }
   const boost = gap > 90 && u > 35 && !bot.done && (ahead && af < 26 ? c.ers > 0.12 : behind ? c.ers > 0.3 : c.ers > 0.85);
-  const A1 = aim(t, c, clamp(bot.off, -HALF + 1.2, HALF - 1.2), Ld), ease = 1 - clamp(Math.abs(A1.steer) * 1.1 - 0.2, 0, 1) * clamp(1.5 - u / 45, 0, 0.75) - (Math.abs(c.sr || 0) > 0.16 ? 0.5 : 0);
+  const A1 = aim(t, c, clamp(bot.off, -hw + 1.2, hw - 1.2), Ld), ease = 1 - clamp(Math.abs(A1.steer) * 1.1 - 0.2, 0, 1) * clamp(1.5 - u / 45, 0, 0.75) - (Math.abs(c.sr || 0) > 0.16 ? 0.5 : 0);
   return { ...A1, throttle: (u < v ? 1 : u < v + 1 ? 0.4 : 0) * Math.max(0, ease), brake: u > v + 1.5 ? clamp((u - v) / 4.5, 0.2, 1) : 0, boost };
 }
 
 // src/shared/track.js
+var WIDER = 2.6;
 var RMIN = 11;
 var DS = 3;
 var SEP = HALF * 2 + 4.5;
@@ -6388,10 +6405,21 @@ function finish(Q, h, bridges, shift) {
   Q = rot(Q);
   h = rot(h);
   K = rot(K);
+  const apex = K.map((v, i) => {
+    let m = 0;
+    for (let o = -3; o <= 3; o++) m = Math.max(m, Math.abs(K[mod(i + o, n)]));
+    return h[i] > 0.3 ? 0 : Math.max(0, Math.min(1, (m - 1 / 55) / (1 / 20 - 1 / 55)));
+  });
+  let w = Array(n).fill(HALF);
+  const before = Math.round(85 / DS), after = Math.round(30 / DS);
+  for (let i = 0; i < n; i++) if (apex[i]) for (let o = -before; o <= after; o++) {
+    const q = o < 0 ? Math.min(1, (1 + o / before) * 1.7) : 1 - o / after * 0.6, j = mod(i + o, n);
+    w[j] = Math.max(w[j], HALF + WIDER * apex[i] * q * q * (3 - 2 * q));
+  }
   const ll = [], lr = [];
   for (let i = 0; i < n; i++) {
     const a = Q[mod(i - 1, n)], b = Q[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l;
-    const base = h[i] > 0.8 ? HALF + 1.3 : HALF + 6.5;
+    const base = h[i] > 0.8 ? HALF + 1.3 : w[i] + 6.5;
     let R = base, L = base;
     const inner = Math.max(HALF + 0.9, 1 / Math.max(1e-6, Math.abs(K[i])) - 2);
     if (K[i] > 0) R = Math.min(R, inner);
@@ -6432,9 +6460,13 @@ function finish(Q, h, bridges, shift) {
     i = j;
   }
   const r2 = (a) => a.map((v) => Math.round(v * 100) / 100);
-  return hydrate({ x: r2(Q.map((p) => p[0])), z: r2(Q.map((p) => p[1])), h: r2(h), ll: r2(ease(ll)), lr: r2(ease(lr)), cn, straight, bridges, startOk });
+  ll.splice(0, n, ...ease(ll));
+  lr.splice(0, n, ...ease(lr));
+  w = w.map((v, i) => Math.max(HALF, Math.min(v, ll[i] - 1.2, lr[i] - 1.2)));
+  w = ease(w).map((v, i) => Math.min(v, Math.max(HALF, Math.min(ll[i], lr[i]) - 1)));
+  return hydrate({ x: r2(Q.map((p) => p[0])), z: r2(Q.map((p) => p[1])), h: r2(h), ll: r2(ll), lr: r2(lr), w: r2(w), cn, straight, bridges, startOk });
 }
-var packTrack = (t) => ({ x: t.x, z: t.z, h: t.h, ll: t.ll, lr: t.lr, cn: t.cn, straight: t.straight, bridges: t.bridges });
+var packTrack = (t) => ({ x: t.x, z: t.z, h: t.h, ll: t.ll, lr: t.lr, w: t.w, cn: t.cn, straight: t.straight, bridges: t.bridges });
 function hydrate(t) {
   const n = t.x.length;
   let L = 0;
@@ -6449,9 +6481,11 @@ function hydrate(t) {
   }
   t.len = L;
   t.ds = L / n;
-  const d = new Float32Array(n), px = (i) => t.x[i] - t.tz[i] * d[i], pz = (i) => t.z[i] + t.tx[i] * d[i], M = HALF - 1.7;
+  t.w ||= Array(n).fill(HALF);
+  const d = new Float32Array(n), px = (i) => t.x[i] - t.tz[i] * d[i], pz = (i) => t.z[i] + t.tx[i] * d[i];
   for (const [st, its] of [[14, 60], [8, 80], [4, 90], [2, 60], [1, 40]]) for (let k = 0; k < its; k++) for (let i = 0; i < n; i++) {
     const a = mod(i - st, n), b = (i + st) % n, ex = (px(a) + px(b)) / 2 - px(i), ez = (pz(a) + pz(b)) / 2 - pz(i);
+    const M = t.w[i] - 1.7;
     d[i] = Math.max(-M, Math.min(M, d[i] + (-ex * t.tz[i] + ez * t.tx[i]) * 0.7));
   }
   for (let k = 0; k < 6; k++) {
@@ -6621,6 +6655,20 @@ var clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().s
 var info = (t) => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges, straight: t.straight });
 var READY = PRESETS.map((p) => ({ id: p.id, name: p.name, by: "", color: 7, pts: p.pts, flip: false, start: 0, env: p.env, desc: p.desc, ready: true, ...p.country ? { country: p.country } : {}, ...p.street ? { street: p.street } : {}, ...p.m !== void 0 ? { m: p.m } : {}, ...p.len ? { len: p.len, corners: p.corners, bridges: p.bridges, straight: p.straight } : info(buildTrack(p.pts).track) }));
 function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}, rules = {}, roster = null, watch = false }) {
+  let held2 = 0, lost2 = 0, heldBy = 0;
+  const time = () => (held2 || clock.now()) - lost2, now2 = () => Math.round(time());
+  function hold(p) {
+    if (!!p === !!held2) return;
+    if (p) {
+      held2 = clock.now();
+      heldBy = p.id;
+    } else {
+      lost2 += clock.now() - held2;
+      held2 = heldBy = 0;
+    }
+    all(pausedMsg());
+  }
+  const pausedMsg = () => ({ t: "paused", on: !!held2, by: heldBy, name: players.get(heldBy)?.name || "", now: now2() });
   const players = /* @__PURE__ */ new Map();
   const wall2 = [];
   for (const w of extra) {
@@ -6670,7 +6718,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     me.ws = s.ws;
     clearTimeout(me.bye);
     s.player = me;
-    send(me, { t: "welcome", id: me.id, color: me.color, now: now(), room: { code: api.code, name: api.name, main: api.main } });
+    send(me, { t: "welcome", id: me.id, color: me.color, now: now2(), room: { code: api.code, name: api.name, main: api.main } });
     for (const w of wall2) send(me, wallMsg(w));
     lobby();
     if (race) {
@@ -6679,6 +6727,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       if (race.goAt) send(me, { t: "go", at: race.goAt });
       if (phase === "results") send(me, race.results);
     }
+    if (held2 || lost2) send(me, pausedMsg());
     return true;
   }
   function resume(s, raceId) {
@@ -6697,6 +6746,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       if (race.goAt) send(me, { t: "go", at: race.goAt });
       if (phase === "results") send(me, race.results);
     }
+    if (held2 || lost2) send(me, pausedMsg());
     return true;
   }
   function leave(s, onPurpose) {
@@ -6704,6 +6754,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     s.player = null;
     if (!p || p.ws !== s.ws) return;
     p.ws = null;
+    if (held2 && p.id === heldBy) hold(null);
     const c = race?.cars.find((c2) => c2.id === p.id);
     if (c) c.auto = true;
     if (onPurpose) drop2(p);
@@ -6716,18 +6767,19 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     if (!online().length) {
       race = null;
       phase = "lobby";
-      emptyAt = now();
+      emptyAt = now2();
     }
     lobby();
     maybeGo();
   }
-  let emptyAt = now(), raceNo = 0;
+  let emptyAt = now2(), raceNo = 0;
   const api = {
     ...meta,
     enter,
     resume,
     leave,
     tick,
+    now: now2,
     holds,
     full,
     message: (s, m) => s.player && handle2(s.player, m),
@@ -6748,7 +6800,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       return phase;
     },
     get idle() {
-      return online().length ? 0 : now() - emptyAt;
+      return online().length ? 0 : now2() - emptyAt;
     },
     close() {
       for (const p of players.values()) clearTimeout(p.bye);
@@ -6765,8 +6817,8 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
         if (wall2.some((w) => w.id === m.id)) p.vote = p.vote === m.id ? null : m.id;
         return lobby();
       case "draw": {
-        if (!Array.isArray(m.pts) || m.pts.length > 400 || now() - (p.lastDraw || -9e9) < 700) return;
-        p.lastDraw = now();
+        if (!Array.isArray(m.pts) || m.pts.length > 400 || now2() - (p.lastDraw || -9e9) < 700) return;
+        p.lastDraw = now2();
         const pts = m.pts.filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map((q) => [Math.round(Math.max(-5e3, Math.min(5e3, q[0]))), Math.round(Math.max(-5e3, Math.min(5e3, q[1])))]);
         const unit = Number.isFinite(m.m) && m.m >= 0.5 && m.m <= 2 ? m.m : void 0;
         const start = Number.isFinite(m.start) ? Math.max(-1, Math.min(1, m.start)) : 0, b = buildTrack(pts, !!m.flip, start, unit);
@@ -6793,6 +6845,11 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
         if (Object.hasOwn(PACES, m.pace)) set.pace = m.pace;
         if (TIMES.includes(m.time)) set.time = m.time;
         return lobby();
+      case "pause":
+        if (!m.on) {
+          if (held2 && (boss || p.id === heldBy)) hold(null);
+        } else if (!held2 && race?.goAt && phase === "race" && (boss || online().length === 1)) hold(p);
+        return;
       case "start":
         if (boss && phase !== "race") startRace(m.again ? race?.wallId : online().some((q) => q.vote) ? null : m.wall);
         return;
@@ -6801,6 +6858,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
         return;
       case "lobby":
         if (boss && race) {
+          hold(null);
           race = null;
           phase = "lobby";
           for (const q of [...players.values()]) if (!q.ws) drop2(q);
@@ -6821,13 +6879,13 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
         const a = race?.cars.find((c) => c.id === p.id), b = race?.cars.find((c) => c.id === m.id);
         if (!race || phase !== "race" || !a || !b || a === b || a.auto || ![m.v, m.f, m.along].every(Number.isFinite) || Math.hypot(a.x - b.x, a.z - b.z) > 25 || (a.flags | b.flags) & F_SAFE) return;
         knock(a, b, m);
-        return race.pens && contact(a, b, m, now());
+        return race.pens && contact(a, b, m, now2());
       }
       case "back": {
         const c = race?.cars.find((c2) => c2.id === p.id);
         if (c && c.auto && !c.done) {
           c.auto = false;
-          c.at = now();
+          c.at = now2();
           send(p, { t: "control", x: c.x, z: c.z, yaw: c.yaw, vx: c.vx, vz: c.vz, i: c.i, prog: c.prog, pi: c.pi, ers: c.ers, pen: c.pen });
         }
         return;
@@ -6864,6 +6922,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     return pool[Math.floor(Math.random() * pool.length)];
   }
   function startRace(force) {
+    hold(null);
     const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start, w.m).track, humans = watch ? [] : online(), cars = [];
     for (const p of [...players.values()]) if (!p.ws) drop2(p);
     const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - 0.5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
@@ -6912,7 +6971,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       c.cut = false;
     });
     for (const p of humans) p.loaded = false;
-    race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: practice ? 999 : set.laps, practice, pens: set.pens && !practice, inc: [], pairs: /* @__PURE__ */ new Map(), met: /* @__PURE__ */ new Map(), time: set.time, goAt: 0, made: now(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
+    race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: practice ? 999 : set.laps, practice, pens: set.pens && !practice, inc: [], pairs: /* @__PURE__ */ new Map(), met: /* @__PURE__ */ new Map(), time: set.time, goAt: 0, made: now2(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
     phase = "race";
     lobby();
     all(raceMsg());
@@ -6921,29 +6980,29 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
   function maybeGo() {
     if (!race || race.goAt || phase !== "race") return;
     const w = online().filter((p) => race.cars.some((c) => c.id === p.id) && !p.loaded);
-    if (w.length && now() - race.made < 15e3) return;
-    race.goAt = now() + (watch ? 400 : race.practice ? 5200 : 8200);
+    if (w.length && now2() - race.made < 15e3) return;
+    race.goAt = now2() + (watch ? 400 : race.practice ? 5200 : 8200);
     for (const c of race.cars) c.at = race.goAt;
     all({ t: "go", at: race.goAt });
   }
   function carState(p, b) {
-    if (!race || phase !== "race" || b.byteLength < 31) return;
+    if (!race || held2 || phase !== "race" || b.byteLength < 31) return;
     const v0 = new DataView(b.buffer, b.byteOffset, b.byteLength);
     if (v0.getUint8(0) !== 1) return;
     const c = race.cars.find((c2) => c2.id === p.id);
     if (!c || c.auto || c.done) return;
     const stamp = v0.getUint32(1, true), v = [5, 9, 13, 17, 21, 25].map((o) => v0.getFloat32(o, true));
     if (!v.every(Number.isFinite)) return;
-    if (!race.goAt || now() < race.goAt - 50) {
-      c.at = now();
+    if (!race.goAt || now2() < race.goAt - 50) {
+      c.at = now2();
       return;
     }
     const prev = c.prog, ps = c.stamp || race.goAt;
     [c.x, c.z, c.yaw, c.vx, c.vz, c.r] = v;
     c.steer = v0.getInt8(29) / 100;
     c.flags = v0.getUint8(30) & 127;
-    c.stamp = Math.min(stamp, now() + 5);
-    c.at = now();
+    c.stamp = Math.min(stamp, now2() + 5);
+    c.at = now2();
     c.speed = c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw);
     locate(race.track, c);
     if (c.dist > 40) locate(race.track, c, true);
@@ -6953,7 +7012,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     const lapped = advance(race.track, c), L = race.track.len, S = L / 3;
     if (c.done) return;
     if (c.speed > c.top) c.top = c.speed;
-    if (!c.cut && Math.abs(c.d) > LIMIT && c.speed > 12 && c.prog > 0 && !(c.flags & F_SAFE)) {
+    if (!c.cut && Math.abs(c.d) > race.track.w[c.i] + 1.7 && c.speed > 12 && c.prog > 0 && !(c.flags & F_SAFE)) {
       c.cut = true;
       const p2 = players.get(c.id);
       if (p2 && !c.auto) send(p2, { t: "cut" });
@@ -6994,7 +7053,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       c.auto = true;
       c.bot.pace = 0.72;
       c.bot.done = 1;
-      const end = now() + (c.human ? 45e3 : 7e4);
+      const end = now2() + (c.human ? 45e3 : 7e4);
       if (!race.endAt || c.human && !race.humanIn && end < race.endAt) {
         race.endAt = end;
         all({ t: "closing", at: end });
@@ -7044,7 +7103,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
   const safeHere = (c) => race.track.v[c.i];
   function knock(a, b, m) {
     if (![m.jx, m.jz, m.x, m.z].every(Number.isFinite) || Math.hypot(m.x - b.x, m.z - b.z) > 8) return;
-    const key = pairOf(a, b), t = now();
+    const key = pairOf(a, b), t = now2();
     if (t - (race.met.get(key) || -9e9) < 240) return;
     race.met.set(key, t);
     const l = Math.hypot(m.jx, m.jz), k = l > 45 ? 45 / l : 1;
@@ -7062,7 +7121,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
   function finish2() {
     if (!race.practice && race.cars.some((c) => c.done)) {
       for (const c of race.cars) if (!c.done) {
-        const t = now() - race.goAt;
+        const t = now2() - race.goAt;
         c.done = Math.round(t + Math.max(0.1, race.laps * race.track.len - c.prog) / Math.max(15, c.prog / t * 1e3) * 1e3);
         c.proj = true;
       }
@@ -7075,10 +7134,11 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     all(race.results);
     lobby();
   }
-  let simT = clock.now(), sendT = 0, slowT = 0;
+  let simT = time(), sendT = 0, slowT = 0;
   const bytes = new Uint8Array(6 + MAX_PLAYERS * 27), buf = new DataView(bytes.buffer);
   function tick() {
-    const t = clock.now();
+    if (held2) return;
+    const t = time();
     if (t - simT > 250) simT = t - 250;
     while (t - simT >= STEP * 1e3) {
       simT += STEP * 1e3;
@@ -7094,9 +7154,9 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
       const o = standings(), L = race.track.len, ord = o.map((c) => [c.id, c.lap, Math.round(c.prog), c.done, c.pen, Math.round(c.best || 0)]);
       all({ t: "ord", o: ord });
       const hum = race.cars.filter((c) => c.human), cars0 = () => race.cars;
-      if (race.goAt && !(race.practice && hum.some((c) => players.get(c.id)?.ws)) && ((hum.length ? hum : cars0()).every((c) => c.done || c.human && !players.get(c.id)?.ws) || race.endAt && now() > race.endAt)) {
-        if (!race.fin) race.fin = now() + 2500;
-        else if (now() > race.fin) finish2();
+      if (race.goAt && !(race.practice && hum.some((c) => players.get(c.id)?.ws)) && ((hum.length ? hum : cars0()).every((c) => c.done || c.human && !players.get(c.id)?.ws) || race.endAt && now2() > race.endAt)) {
+        if (!race.fin) race.fin = now2() + 2500;
+        else if (now2() > race.fin) finish2();
       }
     }
   }
@@ -7111,7 +7171,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     });
     for (const c of cars) {
       if (!c.auto) {
-        if (now() - c.at > 1500) c.auto = true;
+        if (now2() - c.at > 1500) c.auto = true;
         else continue;
       }
       const b = c.bot, since = at - race.goAt, frac = c.prog / (race.laps * track.len), prev = c.prog;
@@ -7146,7 +7206,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
   }
   function snapshot() {
     buf.setUint8(0, 2);
-    buf.setUint32(1, now(), true);
+    buf.setUint32(1, now2(), true);
     buf.setUint8(5, race.cars.length);
     let o = 6;
     for (const c of race.cars) {
@@ -7291,7 +7351,7 @@ function join(ws, group, near = "") {
         return;
       }
       if (!m || typeof m !== "object") return;
-      if (m.t === "ping") return ws.send(JSON.stringify({ t: "pong", c: m.c, s: now() }));
+      if (m.t === "ping") return ws.send(JSON.stringify({ t: "pong", c: m.c, s: me?.room ? me.room.now() : now() }));
       if (m.t === "probe") return ws.send(JSON.stringify({ t: "inst", inst }));
       if (m.t === "hello") {
         if (!me) me = hello(m);

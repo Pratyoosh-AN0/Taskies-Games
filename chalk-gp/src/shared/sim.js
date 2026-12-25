@@ -10,6 +10,7 @@ const POWER = 900, DRAG = POWER / VMAX ** 3, THRUST = 14.5, SUB = 3;
 const AF = 1.67, AR = 1.43, KZ = 2.1, PF = .105, PR = .085;   // axles from the middle, turning inertia, slip angle where each axle peaks
 export const HL = 2.62, HW = .97;                             // half the car's length and width
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const AID = .8;             // how much the electronics help, 0 to 1
 export const WET = .88;   // a soaked road holds this much of a dry one
 // Grip against slip: rises to a peak, then falls away gently so a slide can be held.
 const grab = x => { const a = Math.abs(x), g = a < 1 ? a * (1.5 - .5 * a * a) : Math.max(.8, 1 - .055 * (a - 1)); return x < 0 ? -g : g; };
@@ -49,10 +50,10 @@ export function recover(t, c) {
 }
 
 /* ---------- driving ---------- */
-export const inGravel = (t, c) => t.gk[c.i] > .5 && c.d * t.gs[c.i] > HALF + 3;
+export const inGravel = (t, c) => t.gk[c.i] > .5 && c.d * t.gs[c.i] > t.w[c.i] + 3;
 // inp: steer, throttle, brake, boost. Nothing here drives for you.
 export function stepCar(t, c, inp, dt, tow = 0) {
-  if (c.safe > 0) c.safe -= dt; const off = Math.abs(c.d) > HALF + .5, sand = off && inGravel(t, c), grip = (c.mu = c.wet ? WET : 1) * (sand ? .46 : off ? .55 : 1), h = dt / SUB;
+  if (c.safe > 0) c.safe -= dt; const off = Math.abs(c.d) > t.w[c.i] + .5, sand = off && inGravel(t, c), grip = (c.mu = c.wet ? WET : 1) * (sand ? .52 : off ? .64 : 1), h = dt / SUB;
   // Hands and feet take time to move, which is also what makes a keyboard usable.
   const st = clamp(inp.steer, -1, 1), back = Math.abs(st) < Math.abs(c.steer) || st * c.steer < 0, rs = (back ? 9 : 4.6) * dt; c.steer += clamp(st - c.steer, -rs, rs);
   const wantB = clamp(inp.brake, 0, 1), wantG = wantB > .05 ? 0 : clamp(inp.throttle, 0, 1); c.gas += clamp(wantG - c.gas, -12 * dt, 4.5 * dt); c.brk += clamp(wantB - c.brk, -12 * dt, 6.5 * dt);
@@ -61,40 +62,49 @@ export function stepCar(t, c, inp, dt, tow = 0) {
     const s = Math.sin(c.yaw), k = Math.cos(c.yaw); u = c.vx * s + c.vz * k; v = c.vx * k - c.vz * s; const au = Math.abs(u), N = (LAT_A + LAT_B * u * u) * grip * (1 - .05 * tow);
     // Weight moves forward under braking and back under power.
     const F = clamp(.46 - c.ax * .0042, .34, .64), Nf = N * F, Nr = N * (1 - F) * 1.15;
+    // The electronics every modern racing car has. They never steer, brake or slow the car for you. They
+    // only stop your own hands and feet from asking a tyre for more than it has.
+    const tail = Math.atan2(v - AR * c.r, Math.max(au, 3)) / PR, loose = smooth((Math.abs(tail) - .75) / .7), into = tail * c.steer > 0, ask = c.steer * (into ? 1 - .75 * loose * AID : 1);
     ax = 0; let fb = 0, rx = 0;
     if (c.brk > .01) { if (u > .5) { const B = (BRAKE_A + BRAKE_B * u * u) * grip * c.brk; fb = B * .63; rx = -B * .37; } else rx = u > -7 ? -7 * c.brk : 0; }
     else if (c.gas > .01) rx = c.gas * Math.min(THRUST, POWER * (1 + tow * .2 + (boost ? .2 : 0)) / Math.max(u, 1)); else if (u > 1) rx = -2.4;
     // What is left for turning once the pedals have taken their share.
-    lock = u > 6 && fb > Nf && Math.abs(c.steer) > .5 ? 1 : 0; const useF = Math.min(1, fb / Nf), latF = lock ? .36 : Math.max(.44, Math.sqrt(1 - useF * useF * .92));
-    const over = rx > 0 ? rx / Nr : 0; spin = clamp((over - .9) * 3, 0, 1); if (rx > 0) rx = Math.min(rx, Nr * (1 - .12 * spin)); const useR = Math.min(1, Math.abs(rx) / Nr) * (rx > 0 ? .78 : .7), latR = Math.max(rx > 0 ? .5 : .66, Math.sqrt(1 - useR * useR));
+    lock = u > 12 && c.brk > .95 && Math.abs(c.steer) > .85 && fb > Nf ? 1 : 0; const useF = Math.min(1, fb / Nf), latF = Math.max(lock ? .5 : .62, Math.sqrt(1 - useF * useF * .92)); if (fb && Math.abs(c.steer) > .3) fb *= 1 - .22 * Math.abs(c.steer) * AID;
+    if (rx > 0) rx *= 1 - AID * clamp(loose * .8 + Math.max(0, Math.abs(c.steer) - .35) * clamp(1.35 - u / 48, 0, .75), 0, .85); const over = rx > 0 ? rx / Nr : 0; spin = clamp((over - .9) * 3, 0, 1); if (rx > 0) rx = Math.min(rx, Nr * (1 - .12 * spin)); const useR = Math.min(1, Math.abs(rx) / Nr) * (rx > 0 ? .78 : .7), latR = Math.max(rx > 0 ? .5 : .66, Math.sqrt(1 - useR * useR));
     // The front wheels follow the road by themselves, like a real caster. Steering asks for slip on top.
-    const vf = v + AF * c.r, bf = Math.atan2(vf, Math.max(au, 3)), delta = clamp(bf - Math.sign(u || 1) * c.steer * PF * 1.15, -.44, .44), Ff = -Nf * latF * grab((bf - delta) / PF);
+    const vf = v + AF * c.r, bf = Math.atan2(vf, Math.max(au, 3)), delta = clamp(bf - Math.sign(u || 1) * ask * PF * 1.04, -.44, .44), Ff = -Nf * latF * grab((bf - delta) / PF);
     sr = Math.atan2(v - AR * c.r, Math.max(au, 3)); const Fr = -Nr * latR * grab(sr / PR); fy = Ff * Math.cos(delta) + Fr;
-    ax = rx - fb - Ff * Math.sin(delta) * Math.sign(u || 1) - DRAG * (1 - tow * .2) * u * au - c.slope * 6 * (s * c.cx + k * c.cz) - (sand ? .5 * u : off ? .2 * u : 0);
+    ax = rx - fb - Ff * Math.sin(delta) * Math.sign(u || 1) - DRAG * (1 - tow * .2) * u * au - c.slope * 6 * (s * c.cx + k * c.cz) - (sand ? .36 * u : off ? .13 * u : 0);
     // Crawling, a car simply goes where the wheels point.
     const go = smooth((au - 2) / 5); let nu = u + ax * h; if (c.brk > .01 && u > 0 && nu < 0) nu = 0; if (c.gas < .01 && c.brk < .01 && Math.abs(nu) < .4) nu = 0;
-    c.r += (AF * Ff * Math.cos(delta) - AR * Fr) / KZ * h * go; c.r *= 1 - .9 * h; if (go < 1) c.r += (-u * Math.tan(c.steer * .34) / (AF + AR) - c.r) * Math.min(1, 14 * h) * (1 - go);
+    c.r += (AF * Ff * Math.cos(delta) - AR * Fr) / KZ * h * go; c.r *= 1 - (.9 + 2.6 * loose * AID) * h; if (go < 1) c.r += (-u * Math.tan(c.steer * .34) / (AF + AR) - c.r) * Math.min(1, 14 * h) * (1 - go);
     const dv = (au < 2 ? 0 : fy) * h; let nv = v + dv; if (go < 1) nv *= 1 - Math.min(1, 14 * h) * (1 - go); if (Math.abs(nv) > Math.abs(v) + 2 * Math.abs(dv)) nv = v;
     c.vx = s * nu + k * nv; c.vz = k * nu - s * nv; c.yaw += c.r * h; c.x += c.vx * h; c.z += c.vz * h; c.ax += (ax - c.ax) * Math.min(1, 9 * h);
   }
   c.ers = clamp(c.ers + (boost ? -dt / 8 : c.brk > .2 && u > 12 ? dt / 7 * c.brk : c.gas > .1 ? dt / 60 : dt / 22), 0, 1);
   locate(t, c); wall(t, c); c.speed = c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw); c.sr = sr;
   c.latG += (fy / 9.8 - c.latG) * Math.min(1, dt * 10); c.lonG += (ax / 9.8 - c.lonG) * Math.min(1, dt * 10);
-  const slide = c.speed > 5 && (Math.abs(sr) > PR * 1.7 || spin > .35 && Math.abs(c.steer) > .3); c.flags = (c.brk > .2 ? F_BRAKE : 0) | (slide ? F_SLIDE : 0) | (off ? F_OFF : 0) | (c.safe > 0 ? F_SAFE : 0) | (lock ? F_LOCK : 0) | (boost ? F_BOOST : 0);
+  const slide = c.speed > 5 && (Math.abs(sr) > PR * 1.7 || spin > .35 && Math.abs(c.steer) > .3); c.flags = (c.brk > .2 ? F_BRAKE : 0) | (slide ? F_SLIDE : 0) | (off ? F_OFF : 0) | (c.safe > 0 ? F_SAFE : 0) | ((c.lk = lock ? (c.lk || 0) + dt : 0) > .3 ? F_LOCK : 0) | (boost ? F_BOOST : 0);
 }
 
 /* ---------- hitting things ---------- */
 // A push (jx, jz) at a point (px, pz) moves the car and turns it.
 export function shove(c, jx, jz, px, pz, turn = .75) { c.vx += jx; c.vz += jz; const rx = px - c.x, rz = pz - c.z; c.r = clamp(c.r + (rz * jx - rx * jz) / KZ * turn, -7, 7); }
 const spinAt = (c, px, pz) => [c.vx + c.r * (pz - c.z), c.vz - c.r * (px - c.x)];   // how fast that point of the car is moving
-// The corner that went furthest into the barrier takes the blow: hit it nose first and the car stops,
-// brush it and the car scrapes along, clip it with the tail and it snaps round.
+// Every corner of the car that touches the barrier pushes back, so nose first it stops square, a brush
+// scrapes along, and a clipped tail snaps it round. Slow contact has no bounce at all: a car leaning on
+// the barrier rests there instead of buzzing.
+const CORNERS = [[HL, HW], [HL, -HW], [-HL, HW], [-HL, -HW]];
 function wall(t, c) {
-  c.hit = 0; const lx = -c.cz, lz = c.cx, s = Math.sin(c.yaw), k = Math.cos(c.yaw), R = t.lr[c.i], L = t.ll[c.i]; let worst = 0, side = 0, px = 0, pz = 0;
-  for (const a of [-HL, HL]) for (const b of [-HW, HW]) { const ox = s * a + k * b, oz = k * a - s * b, d = c.d + ox * lx + oz * lz, over = d > 0 ? d - R : -d - L; if (over > worst) { worst = over; side = d > 0 ? 1 : -1; px = c.x + ox; pz = c.z + oz; } }
-  if (!side) return; const nx = lx * side, nz = lz * side; c.x -= nx * worst; c.z -= nz * worst; c.d -= side * worst; px -= nx * worst; pz -= nz * worst;
-  const [wx, wz] = spinAt(c, px, pz), vn = wx * nx + wz * nz; if (vn <= 0) return; const arm = (pz - c.z) * nx - (px - c.x) * nz, j = vn * (1.22) / (1 + arm * arm / KZ), tx = -nz, tz = nx, vt = wx * tx + wz * tz, f = clamp(-vt * .3, -j * .32, j * .32);
-  shove(c, -nx * j + tx * f, -nz * j + tz * f, px, pz, .55); c.r *= .86; c.hit = vn; c.hx = px; c.hz = pz;
+  c.hit = 0; const lx = -c.cz, lz = c.cx, s = Math.sin(c.yaw), k = Math.cos(c.yaw), I = (c.i + 1) % t.n, R = t.lr[c.i] + (t.lr[I] - t.lr[c.i]) * c.f, L = t.ll[c.i] + (t.ll[I] - t.ll[c.i]) * c.f, on = []; let worst = 0, side = 0;
+  for (const [a, b] of CORNERS) { const ox = s * a + k * b, oz = k * a - s * b, d = c.d + ox * lx + oz * lz, over = d > 0 ? d - R : -d - L; if (over > -.03) on.push([ox, oz, d > 0 ? 1 : -1]); if (over > worst) { worst = over; side = d > 0 ? 1 : -1; } }
+  if (!on.length) return; const v0 = Math.hypot(c.vx, c.vz); if (side) { c.x -= lx * side * worst; c.z -= lz * side * worst; c.d -= side * worst; }
+  for (let q = 0; q < 4; q++) for (const [ox, oz, g] of on) {
+    const nx = lx * g, nz = lz * g, px = c.x + ox, pz = c.z + oz, [wx, wz] = spinAt(c, px, pz), vn = wx * nx + wz * nz; if (vn <= 0) continue; if (vn > c.hit) { c.hit = vn; c.hx = px; c.hz = pz; }
+    const arm = oz * nx - ox * nz, j = vn * (q === 0 && vn > 2 ? 1.2 : 1) / (1 + arm * arm / KZ), tx = -nz, tz = nx, f = clamp(-(wx * tx + wz * tz) * .3, -j * .3, j * .3); shove(c, -nx * j + tx * f, -nz * j + tz * f, px, pz, 1);
+  }
+  if (v0 > 3) { c.r *= .9; return; } const g = on[0][2], head = Math.abs(s * lx + k * lz);   // 1 when it points straight at the barrier
+  if ((c.vx * lx + c.vz * lz) * g < -.02) return; if (Math.hypot(c.vx, c.vz) < .5) { if (head > .75 && on.every(q => q[2] === g)) c.vx = c.vz = c.r = 0; else c.r *= .7; }
 }
 const free = (a, b) => (a.flags | b.flags) & F_SAFE || a.safe > 0 || b.safe > 0;
 // Two solid rectangles. Finds the shallowest way apart and the point where they meet, then works out
@@ -147,8 +157,8 @@ export function botInput(t, c, bot, others) {
     else if (pressed && behind.speed > u - 3 && R < (bot.def ?? .35)) bot.plan = 3;
     else if (Math.random() < (bot.slip ?? .025) * (pressed ? 1.8 : 1)) { bot.plan = 4; bot.late = 1.06 + Math.random() * .05; }
   }
-  const Ld = 9 + u * .3, k = Math.round(c.i + c.f + Ld / t.ds) % n; let want = t.line[k] + bot.lane, room = 3.1;
-  if (bot.plan === 1) { want = inside * (HALF - 1.5); room = 0; } else if (bot.plan === 2) want = -inside * (HALF - 1.6); else if (bot.plan === 3) want = gap > 40 ? inside * (HALF - 2.6) : want * .5 + inside * (HALF - 2.6) * .5;
+  const Ld = 9 + u * .3, k = Math.round(c.i + c.f + Ld / t.ds) % n, hw = Math.min(t.w[c.i], t.w[k]); let want = t.line[k] + bot.lane, room = 3.1;
+  if (bot.plan === 1) { want = inside * (hw - 1.5); room = 0; } else if (bot.plan === 2) want = -inside * (hw - 1.6); else if (bot.plan === 3) want = gap > 40 ? inside * (hw - 2.6) : want * .5 + inside * (hw - 2.6) * .5;
   let v = safeSpeed(t, c, .1) * bot.pace * (gap > 12 ? bot.late || 1 : 1), stuck = false, yields = false, shove = 0, rub = 0;
   for (const o of others) {
     if (o === c || Math.abs(o.y - c.y) > 3 || o.flags & F_SAFE) continue;
@@ -166,6 +176,6 @@ export function botInput(t, c, bot, others) {
   bot.jam = stuck ? (bot.jam || 0) + 1 : Math.max(0, (bot.jam || 0) - 3); if (bot.jam > 60) { bot.jam = 0; if (yields) bot.lift = 45; else bot.off = c.d - shove * 2.4; }
   if (bot.lift > 0) { bot.lift--; return { steer: 0, throttle: 0, brake: u > .5 ? 1 : 0 }; }
   const boost = gap > 90 && u > 35 && !bot.done && (ahead && af < 26 ? c.ers > .12 : behind ? c.ers > .3 : c.ers > .85);
-  const A1 = aim(t, c, clamp(bot.off, -HALF + 1.2, HALF - 1.2), Ld), ease = 1 - clamp(Math.abs(A1.steer) * 1.1 - .2, 0, 1) * clamp(1.5 - u / 45, 0, .75) - (Math.abs(c.sr || 0) > .16 ? .5 : 0);
+  const A1 = aim(t, c, clamp(bot.off, -hw + 1.2, hw - 1.2), Ld), ease = 1 - clamp(Math.abs(A1.steer) * 1.1 - .2, 0, 1) * clamp(1.5 - u / 45, 0, .75) - (Math.abs(c.sr || 0) > .16 ? .5 : 0);
   return { ...A1, throttle: (u < v ? 1 : u < v + 1 ? .4 : 0) * Math.max(0, ease), brake: u > v + 1.5 ? clamp((u - v) / 4.5, .2, 1) : 0, boost };
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import qrcode from 'qrcode-generator';
-import { COLORS, COLOR_NAMES, LAPS, GRIDS, STEP, SEND_HZ, MAX_PLAYERS, F_AUTO, F_OFF, F_SLIDE, F_BRAKE, F_SAFE, F_LOCK, F_BOOST, ENVS, ENV_NAMES, HALF } from '../shared/const.js';
+import { COLORS, COLOR_NAMES, LAPS, GRIDS, STEP, SEND_HZ, MAX_PLAYERS, F_AUTO, F_OFF, F_SLIDE, F_BRAKE, F_SAFE, F_LOCK, F_BOOST, ENVS, ENV_NAMES } from '../shared/const.js';
 import { hydrate } from '../shared/track.js';
 import { newCar, placeOnGrid, stepCar, locate, advance, recover, collide, shove, towFrom, touch as touchCar } from '../shared/sim.js';
 import { Net } from './net.js';
@@ -22,7 +22,7 @@ const store = { get(k, d) { try { const v = localStorage.getItem('chalk.' + k); 
 const touch = input.touch; body.classList.toggle('touch', touch);
 addEventListener('touchstart', () => { if (!body.classList.contains('touch')) { input.touch = true; body.classList.add('touch'); } }, { once: true, passive: true });
 if (store.get('v', 0) < 4) { store.set('v', 4); store.set('line', false); store.set('gas', false); }   // 4.0 dropped the driving help
-const opt = { com: store.get('com', true), nam: store.get('nam', !touch), gas: store.get('gas', false), snd: store.get('snd', true), gfx: store.get('gfx', 'auto'), man: store.get('man', false), line: store.get('line', false), ghost: store.get('ghost', true) };
+const opt = { com: store.get('com', true), nam: store.get('nam', !touch), gas: store.get('gas', false), snd: store.get('snd', true), gfx: store.get('gfx', 'auto'), man: store.get('man', false), line: store.get('line', false), brk: store.get('brk', true), ghost: store.get('ghost', true) };
 let token = store.get('token', ''); if (!token) { token = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join(''); store.set('token', token); }
 if (new URLSearchParams(location.search).has('guest')) token += Math.random().toString(36).slice(2);   // second tab on one device
 
@@ -74,6 +74,7 @@ function onMsg(m) {
     case 'lobby': room = m; renderLobby(); break;
     case 'race': startRace(m); break;
     case 'go': if (G) G.goAt = m.at; break;
+    case 'paused': onPaused(m); break;
     case 'snap': if (G) snapshot(m.v); break;
     case 'control': if (G?.mine) { Object.assign(G.mine, { x: m.x, z: m.z, yaw: m.yaw, vx: m.vx, vz: m.vz, i: m.i, prog: m.prog, pi: m.pi, r: 0, steer: 0, ers: m.ers ?? .5, pen: m.pen || 0, gas: 0, brk: 0, ax: 0 }); G.auto = false; locate(G.t, G.mine); } break;
     case 'ord': if (G) { G.ord = m.o; watchOrder(G); } break;
@@ -183,21 +184,36 @@ $('pin').onsubmit = e => { e.preventDefault(); if (!board.res?.ok) return; $('tn
 
 /* ---------- settings ---------- */
 function renderColors() { const used = new Set(alone() ? [] : room?.players.map(p => p.color)), mine = my()?.color ?? store.get('color', null) ?? hall?.people.find(p => p.id === hall.me)?.color ?? 0; for (const box of document.querySelectorAll('.colors')) { box.textContent = ''; COLORS.forEach((c, i) => { const b = el('button'); b.type = 'button'; b.style.setProperty('--c', c); b.setAttribute('role', 'radio'); b.setAttribute('aria-label', COLOR_NAMES[i]); b.setAttribute('aria-checked', i === mine); b.disabled = (used.has(i) && i !== mine) || (!!G && !G.show); b.onclick = () => { store.set('color', i); net.send({ t: 'me', color: i }); renderColors(); }; box.append(b); }); } }
-const applyOpts = () => { for (const k of ['com', 'nam', 'gas', 'snd', 'gfx', 'man', 'line', 'ghost']) store.set(k, opt[k]); body.classList.toggle('autogas', opt.gas); snd.setMuted(!opt.snd); booth.enable(opt.com); if (G?.w && !G.show) G.w.aid.visible = opt.line; toggles(); };
-$('o-com').checked = opt.com; $('o-nam').checked = opt.nam; $('o-gas').checked = opt.gas; $('o-snd').checked = opt.snd; $('o-gfx').value = opt.gfx; $('o-man').checked = opt.man; $('o-line').checked = opt.line; $('o-ghost').checked = opt.ghost; applyOpts();
-for (const [id, k] of [['o-com', 'com'], ['o-nam', 'nam'], ['o-gas', 'gas'], ['o-snd', 'snd'], ['o-man', 'man'], ['o-line', 'line'], ['o-ghost', 'ghost']]) $(id).onchange = e => { opt[k] = e.target.checked; applyOpts(); if (k === 'com' || k === 'nam') rehearse(); };
+const applyOpts = () => { for (const k of ['com', 'nam', 'gas', 'snd', 'gfx', 'man', 'line', 'brk', 'ghost']) store.set(k, opt[k]); body.classList.toggle('autogas', opt.gas); snd.setMuted(!opt.snd); booth.enable(opt.com); if (G?.w && !G.show) { G.w.aid.visible = opt.line; G.w.brk.visible = opt.brk; } toggles(); };
+$('o-com').checked = opt.com; $('o-nam').checked = opt.nam; $('o-gas').checked = opt.gas; $('o-snd').checked = opt.snd; $('o-gfx').value = opt.gfx; $('o-man').checked = opt.man; $('o-line').checked = opt.line; $('o-brk').checked = opt.brk; $('o-ghost').checked = opt.ghost; applyOpts();
+for (const [id, k] of [['o-com', 'com'], ['o-nam', 'nam'], ['o-gas', 'gas'], ['o-snd', 'snd'], ['o-man', 'man'], ['o-line', 'line'], ['o-brk', 'brk'], ['o-ghost', 'ghost']]) $(id).onchange = e => { opt[k] = e.target.checked; applyOpts(); if (k === 'com' || k === 'nam') rehearse(); };
 $('o-gfx').onchange = e => { opt.gfx = e.target.value; applyOpts(); if (G) toast('Graphics change from the next race.'); };
 const openOpts = () => { renderColors(); $('leaveroom').hidden = alone() || !here; $('perf').textContent = G ? `${Math.round(perf.fps)} fps, ${Math.round(net.rtt)} ms to the host` : ''; if (!$('opts').open) $('opts').showModal(); };
 // Solo: the clock stops, so everything stops. Online: other people are still driving.
 const openPause = () => {
   const g = G; if (!g?.ready || g.show || !$('results').hidden) return openOpts(); if ($('pause').open) return $('pause').close();
-  if (alone()) { clock.pause(); snd.quiet(); snd.sleep(true); } $('ptitle').textContent = alone() ? 'Paused' : 'Menu'; $('pnote').textContent = `Yellow is the line you drove.${alone() ? '' : ' The race keeps going while this is open.'}`; $('restart').hidden = !alone(); $('endrace').hidden = alone() || !boss(); $('leaveroom2').textContent = alone() ? 'Quit' : 'Leave game';
+  if (alone()) freeze(true); else if (g.goAt && !paused && boss()) net.send({ t: 'pause', on: true }); pauseText();
   const o = g.ord.findIndex(q => q[0] === g.watch), L = g.ord[o]; $('pwhere').textContent = [g.m.name, g.m.country].filter(Boolean).join(', ') + (L ? `, lap ${Math.min(g.m.laps, L[1] + 1)} of ${g.m.laps}, P${o + 1} of ${g.cars.length}` : ''); $('pause').showModal(); drawPlan($('pplan'), g.t, { trace: g.trace?.length > 2 ? g.trace : null });
 };
-$('pause').addEventListener('close', () => { if (!$('opts').open) unpause(); }); $('opts').addEventListener('close', () => unpause());
-function unpause() { if (clock.paused && !document.hidden) { clock.resume(); snd.sleep(false); lastF = performance.now(); } }
+// Everything stands still: cars, clock, sound and commentary.
+let paused = null;   // online: who stopped the race
+function freeze(on) {
+  if (on) { clock.pause(); booth.hush(); snd.quiet(); snd.sleep(true); }
+  else { if (clock.paused) { clock.resume(); lastF = performance.now(); } if (!document.hidden) snd.sleep(false); }
+}
+const mayResume = () => alone() || !paused || paused.by === me || boss();
+function pauseText() {
+  $('ptitle').textContent = alone() || paused ? 'Paused' : 'Menu'; $('restart').hidden = !alone(); $('endrace').hidden = alone() || !boss(); $('leaveroom2').textContent = alone() ? 'Quit' : 'Leave game'; $('resume').hidden = !mayResume();
+  $('pnote').textContent = `Yellow is the line you drove.${alone() ? '' : !paused ? ' The race keeps going while this is open. Only the room leader can pause it.' : paused.by === me ? ' The race is stopped for everyone.' : ` ${paused.name || 'The room leader'} stopped the race for everyone.`}`;
+}
+function onPaused(m) {
+  const was = paused; paused = m.on ? m : null; net.freeze?.(m.on, m.now); if (m.on) freeze(true); else if (was || clock.paused) freeze(false);
+  if (m.on && G && !G.show && !$('pause').open) openPause(); pauseText(); if (!m.on && was && $('pause').open) $('pause').close(); if (!m.on && was && was.by !== me) toast('The race is on again');
+}
+$('pause').addEventListener('cancel', e => { if (!mayResume()) e.preventDefault(); });
+$('pause').addEventListener('close', () => { if (alone()) freeze(false); else if (paused && mayResume()) net.send({ t: 'pause', on: false }); });
 $('restart').onclick = () => { $('pause').close(); net.send({ t: 'restart' }); };
-$('mine').onclick = openOpts; $('menu').onclick = openPause; $('resume').onclick = () => $('pause').close(); $('psettings').onclick = () => { openOpts(); $('pause').close(); }; $('leaveroom').onclick = $('leaveroom2').onclick = () => { $('opts').close(); $('pause').close(); if (alone()) home(); else net.send({ t: 'exit' }); };
+$('mine').onclick = openOpts; $('menu').onclick = openPause; $('resume').onclick = () => $('pause').close(); $('psettings').onclick = openOpts; $('leaveroom').onclick = $('leaveroom2').onclick = () => { $('opts').close(); if (!alone() && paused && !boss()) paused = null; $('pause').close(); if (alone()) home(); else net.send({ t: 'exit' }); };
 $('optclose').onclick = () => $('opts').close(); $('endrace').onclick = () => { $('pause').close(); net.send({ t: 'lobby' }); };
 { const root = document.documentElement, rq = root.requestFullscreen || root.webkitRequestFullscreen; $('full').hidden = !rq; $('full').onclick = () => { if (document.fullscreenElement) document.exitFullscreen?.(); else { Promise.resolve(rq.call(root)).then(() => window.screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } $('opts').close(); }; }
 
@@ -273,7 +289,7 @@ function direct(g, c, dt, ts) {
 /* ---------- race ---------- */
 const pkt = new DataView(new ArrayBuffer(31)), camP = new THREE.Vector3(), camL = new THREE.Vector3(), tP = new THREE.Vector3(), tL = new THREE.Vector3(); let camMode = store.get('cam', 0);
 async function startRace(m) {
-  endRace(true); screen('race'); body.classList.remove('show'); if ($('opts').open) $('opts').close(); $('loading').classList.remove('off'); $('loadname').textContent = m.name; $('loadcountry').textContent = m.country || ''; $('loadby').textContent = `${m.practice ? 'Free practice' : `${m.laps} lap${m.laps > 1 ? 's' : ''}`}, ${m.desc || (m.by ? `drawn by ${m.by}` : ENV_NAMES[m.env])}`; $('loadgrid').textContent = ''; for (const c of m.cars) { const li = el('li'); li.style.setProperty('--c', COLORS[c.color]); li.append(el('i', 'n', c.slot + 1), car(), el('b', '', c.name), el('span', '', c.how || (c.id === me ? 'You' : ''))); $('loadgrid').append(li); } $('results').hidden = true; $('msg').classList.remove('on'); $('lights').className = ''; if ($('pause').open) $('pause').close(); if ($('setup').open) $('setup').close(); if ($('sharebox').open) $('sharebox').close(); m.showLine = opt.line;
+  endRace(true); screen('race'); body.classList.remove('show'); if ($('opts').open) $('opts').close(); $('loading').classList.remove('off'); $('loadname').textContent = m.name; $('loadcountry').textContent = m.country || ''; $('loadby').textContent = `${m.practice ? 'Free practice' : `${m.laps} lap${m.laps > 1 ? 's' : ''}`}, ${m.desc || (m.by ? `drawn by ${m.by}` : ENV_NAMES[m.env])}`; $('loadgrid').textContent = ''; for (const c of m.cars) { const li = el('li'); li.style.setProperty('--c', COLORS[c.color]); li.append(el('i', 'n', c.slot + 1), car(), el('b', '', c.name), el('span', '', c.how || (c.id === me ? 'You' : ''))); $('loadgrid').append(li); } $('results').hidden = true; $('msg').classList.remove('on'); $('lights').className = ''; if ($('pause').open) $('pause').close(); if ($('setup').open) $('setup').close(); if ($('sharebox').open) $('sharebox').close(); m.showLine = opt.line; m.showBrake = opt.brk;
   const g = G = { m, t: null, cars: [], byId: new Map(), mine: null, auto: false, goAt: 0, acc: 0, sent: 0, ord: [], lapT: 0, best: 0, last: 0, stage: -1, cam: 0, wrong: 0, hud: 0, ready: false, watch: 0, done: 0, beat: m.rec?.ms || 0, trace: [], lap: [], lapAt: 0, secs: [], gearN: 1 };
   try { await Promise.race([Promise.all([700, 800].map(w => document.fonts.load(`${w} 40px 'Barlow Condensed'`))), wait(1500)]); } catch {} await wait(40); if (G !== g) return;
   const t = g.t = hydrate(m.track); drawPlan($('loadpic'), t); await wait(60); if (G !== g) return; setupRenderer();
@@ -284,7 +300,7 @@ async function startRace(m) {
   g.ready = true; body.classList.toggle('practice', !!m.practice); rehearse(); setTimeout(() => G === g && booth.call(m.practice ? 'practice' : 'hello', { name: m.practice ? g.mine?.name : '', level: 1, then: m.practice ? 'practice' : '' }), 900); net.send({ t: 'loaded' }); $('loading').classList.add('off'); lastF = performance.now(); if (!looping) { looping = true; requestAnimationFrame(frame); }
 }
 function dropWorld(g) { if (!g?.w) return; g.env?.dispose(); g.f.wheels.dispose(); g.f.blob.dispose(); for (const i of g.f.items.values()) i.tag.material.map.dispose(); g.w.dispose(); R3.renderLists.dispose(); }
-function endRace(keep) { const g = G; G = null; if (clock.paused) clock.resume(); booth.hush(); snd.quiet(); if (g?.show) showNet.end(); dropWorld(g); body.classList.remove('show'); $('results').hidden = true; body.classList.remove('intro-on'); if ($('pause').open) $('pause').close(); if (!keep && here) { shown = ''; screen('lobby'); if (room) renderLobby(); } }
+function endRace(keep) { const g = G; G = null; paused = null; if (clock.paused) freeze(false); booth.hush(); snd.quiet(); if (g?.show) showNet.end(); dropWorld(g); body.classList.remove('show'); $('results').hidden = true; body.classList.remove('intro-on'); if ($('pause').open) $('pause').close(); if (!keep && here) { shown = ''; screen('lobby'); if (room) renderLobby(); } }
 
 // Where a remote car is right now, given where it was when it last reported.
 function ahead(c, s, now, out) { const a = Math.max(0, Math.min(.25, (now - s.stamp) / 1000)), h = s.r * a / 2, cs = Math.cos(h), sn = Math.sin(h); out.x = s.x + (s.vx * cs + s.vz * sn) * a; out.z = s.z + (s.vz * cs - s.vx * sn) * a; out.yaw = s.yaw + s.r * a; return out; }
@@ -363,9 +379,9 @@ function frame(ts) {
 // What the current camera would hear.
 function hear(g, c, inp, live, seat, dt) {
   if (!$('results').hidden) return; const kind = camMode === 3 ? (g.shot?.p ? 'tv' : g.shot?.kind === 'halo' ? 'halo' : 'close') : ['chase', 'close', 'halo'][camMode]; snd.camera(kind); const P = cam3.position, R = tL.set(1, 0, 0).applyQuaternion(cam3.quaternion), still = kind === 'tv', cvx = still ? 0 : c.vx, cvz = still ? 0 : c.vz;
-  const L = g.cars.map(o => { const dx = o.x - P.x, dy = o.y - P.y, dz = o.z - P.z, d = Math.max(1, Math.hypot(dx, dy, dz)), own = o === c && !still, app = -((o.vx - cvx) * dx + (o.vz - cvz) * dz) / d, man = own && seat && opt.man && !input.touch, rev = !live && o === g.mine; return { id: o.id, me: own, u: o.speed, rpm: rev ? .1 + inp.throttle * (.62 + Math.random() * .03) : man ? Math.max(.08, Math.min(1, (c.speed - (g.gearN - 1) * 9) / 24)) : undefined, gear: man ? g.gearN : undefined, gas: o === g.mine && seat ? (live ? g.gas > .1 : inp.throttle > .1) : live ? !(o.flags & F_BRAKE)   : false, vol: own ? .9 : Math.min(1, 9 / (d + 3)) * (still ? 1.5 : .85), pan: own ? 0 : Math.max(-.85, Math.min(.85, (dx * R.x + dz * R.z) / d)), dop: own ? 1 : Math.max(.72, Math.min(1.4, 343 / (343 - Math.max(-90, Math.min(90, app)) * .9))), dist: own ? 0 : d }; }).sort((a, b) => b.me - a.me || b.vol - a.vol).slice(0, 3);
+  const L = g.cars.map(o => { const dx = o.x - P.x, dy = o.y - P.y, dz = o.z - P.z, d = Math.max(1, Math.hypot(dx, dy, dz)), own = o === c && !still, app = -((o.vx - cvx) * dx + (o.vz - cvz) * dz) / d, man = own && seat && opt.man && !input.touch, rev = !live && o === g.mine; return { id: o.id, me: own, u: o.speed, rpm: rev ? .1 + inp.throttle * .63 : man ? Math.max(.08, Math.min(1, (c.speed - (g.gearN - 1) * 9) / 24)) : undefined, gear: man ? g.gearN : undefined, gas: o === g.mine && seat ? (live ? g.gas > .1 : inp.throttle > .1) : live ? !(o.flags & F_BRAKE)   : false, vol: own ? .9 : Math.min(1, 9 / (d + 3)) * (still ? 1.5 : .85), pan: own ? 0 : Math.max(-.85, Math.min(.85, (dx * R.x + dz * R.z) / d)), dop: own ? 1 : Math.max(.72, Math.min(1.4, 343 / (343 - Math.max(-90, Math.min(90, app)) * .9))), dist: own ? 0 : d }; }).sort((a, b) => b.me - a.me || b.vol - a.vol).slice(0, 3);
   snd.engines(L, dt); const off = c.flags & F_OFF, ad = Math.abs(c.d), far = still ? .4 : 1, near = Math.min(c.i, g.t.n - c.i) * g.t.ds;
-  g.scrape = Math.max(0, (g.scrape || 0) - dt * 5); snd.world({ scrape: (g.scrape || 0) * far, slide: (c.flags & (F_SLIDE | F_LOCK) && !off ? 1 : 0) * far, kerb: !off && ad > HALF - .9 && ad < HALF + 1 ? far : 0, dirt: off ? far : 0, u: c.speed, rain: g.w.wet ? 1 : 0, spray: g.w.wet ? far : 0, crowd: Math.max(0, 1 - near / 160) });
+  g.scrape = Math.max(0, (g.scrape || 0) - dt * 5); snd.world({ scrape: (g.scrape || 0) * far, slide: (c.flags & (F_SLIDE | F_LOCK) && !off ? 1 : 0) * far, kerb: !off && ad > g.t.w[c.i] - .9 && ad < g.t.w[c.i] + 1 ? far : 0, dirt: off ? far : 0, u: c.speed, rain: g.w.wet ? 1 : 0, spray: g.w.wet ? far : 0, crowd: Math.max(0, 1 - near / 160) });
 }
 function sendState(c, stamp) { if (!net.open) return; const p = pkt; p.setUint8(0, 1); p.setUint32(1, Math.max(0, Math.round(stamp)), true);[c.x, c.z, c.yaw, c.vx, c.vz, c.r].forEach((v, i) => p.setFloat32(5 + i * 4, v, true)); p.setInt8(29, Math.round(c.steer * 100)); p.setUint8(30, c.flags); net.raw(p.buffer); }
 // A blow: noise, sparks, bits of car, and a camera that feels it.

@@ -6,9 +6,8 @@ export const COLORS = ['#ff6b5e', '#5bc0f8', '#ffd84d', '#5fe3a1', '#b79cff', '#
 export const COLOR_NAMES = ['Coral', 'Sky', 'Lemon', 'Mint', 'Lilac', 'Orange', 'Pink', 'White', 'Teal', 'Lime'];
 export const LAPS = [1, 3, 5, 10];
 export const GRIDS = [0, 4, 6, 8, 10];
-export const PACES = { easy: 0.8, quick: 0.9, fierce: 0.985 };
+export const PACES = { easy: 0.77, quick: 0.87, fierce: 0.965 };
 export const TIMES = ['day', 'sunset', 'overcast', 'dusk', 'rain'];
 export const ENVS = ['country', 'town', 'forest', 'coast', 'hills'];
 export const ENV_NAMES = { country: 'Countryside', town: 'Old town', forest: 'Forest', coast: 'Coast', hills: 'Mountains' };
-export const LIMIT = HALF + 1.7;       // further out than this deletes the lap
 export const F_BRAKE = 1, F_SLIDE = 2, F_OFF = 4, F_SAFE = 8, F_LOCK = 16, F_BOOST = 32, F_AUTO = 128;
