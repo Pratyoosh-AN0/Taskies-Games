@@ -56,9 +56,9 @@
 <main id="draw" class="screen">
   <canvas id="sheet" tabindex="0" role="application" aria-label="Drawing board. Arrow keys move the crosshair, Space places a point, Enter closes the loop."></canvas>
   <header><input id="tname" maxlength="18" aria-label="Circuit name" autocomplete="off" spellcheck="false"><nav><button id="undo">Undo</button><button id="clear">Clear</button><button id="last">Last drawing</button><button id="drawback">Back</button></nav></header>
-  <div id="coach"><h1>Draw a circuit</h1><p>Press anywhere and draw one closed loop. Cross your own line to make a bridge.</p></div>
+  <div id="coach"><h1>Draw a circuit</h1><p>Press anywhere and draw one closed loop. Sharp corners and hairpins are fine. Cross your own line to make a bridge.</p></div>
   <p id="note" role="status"></p>
-  <form id="pin"><dl id="stats"></dl><button type="button" id="close" hidden>Close the loop</button><div id="tools" hidden><div id="envs" class="seg" role="radiogroup" aria-label="Setting"></div><button type="button" id="flip">Flip direction</button><button type="button" id="drawset">Race setup</button><button class="go" id="drawgo">Race this circuit</button></div></form>
+  <form id="pin"><dl id="stats"></dl><button type="button" id="close" hidden>Close the loop</button><div id="tools" hidden><div id="envs" class="seg" role="radiogroup" aria-label="Setting"></div><button type="button" id="hairpin" aria-pressed="false">Add hairpin</button><button type="button" id="flip">Flip direction</button><button type="button" id="drawset">Race setup</button><button class="go" id="drawgo">Race this circuit</button></div></form>
 </main>
 
 <main id="race" class="screen">

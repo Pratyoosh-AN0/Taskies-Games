@@ -1,6 +1,6 @@
 // Circuit plans in chalk: thumbnails, the lobby plan, the drawing board,
 // the share card and challenge links.
-import { buildTrack, readLine, closeLine, SHEET } from '../shared/track.js';
+import { buildTrack, readLine, closeLine, addHairpin, SHEET } from '../shared/track.js';
 import { scratch, beep } from './audio.js';
 
 const inks = {}; function ink(ctx, color) {
@@ -53,6 +53,7 @@ export class Board {
     const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }, near = (a, b, r) => Math.hypot(a[0] - b[0], a[1] - b[1]) < r;
     cv.addEventListener('pointerdown', e => {
       if (id !== null || this.anim) return; e.preventDefault(); id = e.pointerId; try { cv.setPointerCapture(id); } catch {} const p = at(e);
+      if (this.hp && this.res?.ok) { const from = this.nearestTrack(p, 34); if (!from) { id = null; return; } mode = 'hairpin'; this.hpFrom = from; this.hpPreview = null; this.paint(); return; }
       if (this.res?.ok && near(p, this.pt(0), 30)) { mode = 'start'; this.save(); return; }
       this.save(); mode = 'draw';
       if (this.open && near(p, this.raw[this.raw.length - 1], 34)) { this.res = null; } else { this.blank(); this.raw = [p]; } this.tip = p; this.read(true);   // carry on from the ring, or start afresh
@@ -60,19 +61,29 @@ export class Board {
     });
     cv.addEventListener('pointermove', e => {
       if (e.pointerId !== id) return;
+      if (mode === 'hairpin') { this.hpPreview = addHairpin(this.pts, this.hpFrom, this.toSheet(at(e)), this.m); this.queue(); return; }
       if (mode === 'start') { const p = at(e), t = this.res.track; let b = 0, m = 1e9; for (let i = 0; i < t.n; i++) { const q = this.pt(i), d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; b = i; } } const s = this.start; let k = s + b / t.n; if (k > .5) k -= 1; if (k < -.5) k += 1; const r = buildTrack(this.pts, this.flip, k, this.m); if (r.ok && r.track.startOk) { this.start = k; this.res = r; this.note = ''; } else this.note = 'The start line needs a flat, straight bit of track.'; this.tell(); return; }
       // the line trails the pen a little, which takes the shake out of a hand or a fingertip
       for (const q of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) { const p = at(q), l = this.raw[this.raw.length - 1], n = [l[0] + (p[0] - l[0]) * .55, l[1] + (p[1] - l[1]) * .55], d = Math.hypot(n[0] - l[0], n[1] - l[1]); this.tip = p; if (d > 1.4) { this.raw.push(n); scratch(d * 1.8); clearTimeout(this.hush); this.hush = setTimeout(() => scratch(0), 60); } } this.queue();
       if (e.timeStamp - (this.readAt || 0) > 80) { this.readAt = e.timeStamp; this.read(); }
     });
-    for (const k of ['pointerup', 'pointercancel']) cv.addEventListener(k, e => { if (e.pointerId !== id) return; id = null; this.live = false; scratch(0); if (mode === 'draw') { if (this.raw.length > 1 && this.tip) this.raw.push(this.tip); this.tip = null; this.read(); this.finish(false); } });
+    for (const k of ['pointerup', 'pointercancel']) cv.addEventListener(k, e => { if (e.pointerId !== id) return; id = null; this.live = false; scratch(0); if (mode === 'hairpin') { if (k === 'pointercancel') { this.hpFrom = this.hpPreview = null; this.paint(); } else this.commitHairpin(this.hpPreview); return; } if (mode === 'draw') { if (this.raw.length > 1 && this.tip) this.raw.push(this.tip); this.tip = null; this.read(); this.finish(false); } });
     addEventListener('resize', () => { if (document.body.dataset.screen === 'draw') { this.size(); this.frame(); } });
     cv.addEventListener('keydown', e => {
+      if ((e.key === 'h' || e.key === 'H') && this.res?.ok) { e.preventDefault(); this.setHairpin(!this.hp); return; }
+      if (e.key === 'Escape' && this.hp) { e.preventDefault(); this.setHairpin(false); return; }
       const s = e.shiftKey ? 40 : 10, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; this.cur ||= [this.w / 2, this.h / 2];
+      if (this.hp) {
+        if (m) { this.cur = [Math.max(0, Math.min(this.w, this.cur[0] + m[0])), Math.max(0, Math.min(this.h, this.cur[1] + m[1]))]; if (this.hpFrom) this.hpPreview = addHairpin(this.pts, this.hpFrom, this.toSheet(this.cur), this.m); }
+        else if (e.key === ' ') { const from = this.nearestTrack(this.cur, 34); if (from) { this.hpFrom = from; this.hpPreview = addHairpin(this.pts, this.hpFrom, this.toSheet(this.cur), this.m); } else { this.note = 'Move the crosshair onto the track, then press Space.'; this.tell(); return; } }
+        else if (e.key === 'Enter' && this.hpFrom) { e.preventDefault(); this.commitHairpin(this.hpPreview); return; }
+        else return;
+        e.preventDefault(); this.paint(); return;
+      }
       if (m) { this.cur = [Math.max(0, Math.min(this.w, this.cur[0] + m[0])), Math.max(0, Math.min(this.h, this.cur[1] + m[1]))]; } else if (e.key === ' ') { if (!this.keys) { this.save(); this.blank(); this.keys = []; } this.keys.push(this.cur.slice()); this.raw = smoothKeys(this.keys); } else if (e.key === 'Enter' && this.keys?.length > 3) { this.finish(true); this.keys = null; } else return; e.preventDefault(); this.paint();
     });
   }
-  blank() { this.raw = []; this.res = null; this.pts = null; this.flip = false; this.start = 0; this.m = SHEET; this.live = false; this.open = false; this.note = ''; this.keys = null; this.info = null; this.marks = []; this.rings = []; this.home = false; this.view = null; this.anim = this.mix = null; }
+  blank() { this.raw = []; this.res = null; this.pts = null; this.flip = false; this.start = 0; this.m = SHEET; this.live = false; this.open = false; this.note = ''; this.keys = null; this.info = null; this.marks = []; this.rings = []; this.home = false; this.view = null; this.anim = this.mix = null; this.hp = false; this.hpFrom = null; this.hpPreview = null; }
   get k() { return 1000 / Math.max(this.w, this.h); }   // screen pixels to sheet units
   // Looks at the unfinished line a dozen times a second: numbers new corners, rings new crossings, says when the loop can close.
   read(quiet) {
@@ -118,12 +129,36 @@ export class Board {
     this.view = null; if (!this.res?.ok || !this.room) return; const [top, end] = this.room(), m = 34, t = this.res.track; let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < t.n; i += 2) { const p = this.pt(i); a = Math.min(a, p[0]); c = Math.max(c, p[0]); b = Math.min(b, p[1]); d = Math.max(d, p[1]); }
     if (a > m * .6 && c < this.w - m * .6 && b > top + 14 && d < end - 14) return this.paint(); const H = Math.max(80, end - top - m * 2), k = Math.min(1, (this.w - m * 2) / (c - a), H / (d - b)), x = Math.max(m - a * k, Math.min(this.w - m - c * k, (a + c) / 2 * (1 - k))); this.view = [k, x, Math.max(top + m - b * k, Math.min(end - m - d * k, (b + d) / 2 * (1 - k)))]; this.paint();
   }
+  toCanvas(q) { const k = this.k, v = this.view || [1, 0, 0]; return [q[0] / k * v[0] + v[1], q[1] / k * v[0] + v[2]]; }
+  toSheet(p) { const k = this.k, v = this.view || [1, 0, 0]; return [(p[0] - v[1]) / v[0] * k, (p[1] - v[2]) / v[0] * k]; }
+  nearestTrack(p, maxPx = 34) {
+    const t = this.res?.track; if (!t) return null; let best = -1, m = maxPx;
+    for (let i = 0; i < t.n; i++) { const q = this.pt(i), d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; best = i; } }
+    return best < 0 ? null : this.res.map(t.x[best], t.z[best]);
+  }
+  setHairpin(on) {
+    this.hp = !!on && !!this.res?.ok; this.hpFrom = null; this.hpPreview = null;
+    this.note = this.hp ? 'Drag from the track to where the hairpin should end.' : (this.res?.ok ? explain(this.res.notes) : '');
+    this.tell();
+  }
+  commitHairpin(h) {
+    this.hpFrom = null; this.hpPreview = null;
+    if (!h) { this.note = 'No room for a hairpin there.'; return this.tell(); }
+    const prevU = this.res.notes.untangled.length, prev = { pts: this.pts, start: this.start, res: this.res, view: this.view };
+    this.save();
+    let tol = 1.1, s = simplify(h.pts, tol); while (s.length > 360) s = simplify(h.pts, tol *= 1.5);
+    const nextPts = s.map(q => [Math.round(q[0]), Math.round(q[1])]), r = buildTrack(nextPts, this.flip, 0, this.m);
+    if (!r.ok || r.notes.untangled.length > prevU) { this.past.pop(); Object.assign(this, prev); this.note = 'No room for a hairpin there.'; return this.tell(); }
+    this.pts = nextPts; this.start = 0; this.res = r; this.marks = []; this.rings = []; this.view = null;
+    this.note = 'Drag from the track to where the hairpin should end.';
+    beep(660, .14, .14, 'triangle'); this.tell(); this.frame();
+  }
   // canvas position of track sample i
   pt(i) { const t = this.res.track, k = 1000 / Math.max(this.w, this.h), q = this.res.map(t.x[i], t.z[i]); const v = this.view || [1, 0, 0]; return [q[0] / k * v[0] + v[1], q[1] / k * v[0] + v[2]]; }
   paint() {
     const g = this.g; if (!g) return; g.clearRect(0, 0, this.w, this.h); g.lineJoin = g.lineCap = 'round'; const r = this.res, u = Math.max(.72, Math.min(1.1, this.h / 620));
     const k = this.k; if (this.mix) { g.strokeStyle = ink(g, '#ffffff'); g.lineWidth = 5.5 * u; line(g, this.mix, true); g.stroke(); }
-    else if (r?.ok) { plan(g, r.track, i => this.pt(i), { u, w: 5.5 * u }); const p = this.pt(0); g.strokeStyle = 'rgba(255,210,31,.55)'; g.lineWidth = 2; g.setLineDash([5, 5]); g.beginPath(); g.arc(p[0], p[1], 26, 0, 7); g.stroke(); g.setLineDash([]); }
+    else if (r?.ok) { plan(g, r.track, i => this.pt(i), { u, w: 5.5 * u }); const p = this.pt(0); g.strokeStyle = 'rgba(255,210,31,.55)'; g.lineWidth = 2; g.setLineDash([5, 5]); g.beginPath(); g.arc(p[0], p[1], 26, 0, 7); g.stroke(); g.setLineDash([]); if (this.hpFrom) { const f = this.toCanvas(this.hpFrom); g.fillStyle = '#ffd21f'; g.beginPath(); g.arc(f[0], f[1], 6, 0, 7); g.fill(); } if (this.hpPreview?.pts) { g.strokeStyle = '#ffd21f'; g.lineWidth = 3.5 * u; g.setLineDash([10, 7]); line(g, this.hpPreview.pts.map(q => this.toCanvas(q)), true); g.stroke(); g.setLineDash([]); } }
     else if (this.raw.length) {
       g.strokeStyle = ink(g, '#ffffff'); g.lineWidth = 6; line(g, this.live && this.tip ? [...this.raw, this.tip] : this.raw, !!r); g.stroke(); const a = this.raw[0], z = this.raw[this.raw.length - 1], now = performance.now(), pop = t => { const q = Math.min(1, (now - t) / 160); if (q < 1) this.queue(); return calm() ? 1 : q * (2 - q); };
       for (const c of this.rings) { const x = c.x / k, y = c.y / k; g.strokeStyle = c.bridge ? '#ffd21f' : '#ffffff'; g.lineWidth = 2.5; g.setLineDash(c.bridge ? [] : [5, 5]); g.beginPath(); g.arc(x, y, 20 * u * (1.6 - .6 * pop(c.t)), 0, 7); g.stroke(); g.setLineDash([]); }
@@ -140,7 +175,7 @@ function even(p, N) { const n = p.length, c = [0]; for (let i = 0; i < n; i++) {
 function explain(n) {
   const o = [], u = n.untangled.length, e = n.eased; if (n.bridges) o.push(`The line crosses itself, so there ${n.bridges > 1 ? `are ${n.bridges} bridges` : 'is a bridge'}.`);
   if (u) o.push(`${u > 1 ? `${u} crossings` : 'One crossing'} had no room for a bridge and ${u > 1 ? 'were' : 'was'} untangled.`);
-  if (e.length) o.push(e.length === 1 ? `Corner ${e[0]} was too tight for a car, so it is wider.` : 'The tightest corners were too tight for a car, so they are wider.');
+  if (e.length) o.push(e.length === 1 ? `Corner ${e[0]} is as tight as a car can turn.` : 'The tightest corners are as tight as a car can turn.');
   if (n.scaled) o.push(n.scaled > 0 ? 'The loop was short, so it is scaled up.' : 'The loop was long for one lap, so it is scaled down.'); return o.slice(0, 2).join(' ');
 }
 function smoothKeys(p) { if (p.length < 3) return p; const o = [], n = p.length; for (let i = 0; i < n; i++) for (let t = 0; t < 1; t += .1) { const [a, b, c, d] = [-1, 0, 1, 2].map(k => p[(i + k + n) % n]); o.push([0, 1].map(k => .5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3))); } return o; }
