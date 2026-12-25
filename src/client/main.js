@@ -63,7 +63,7 @@ function onMsg(m) {
     case 'down': if (body.dataset.screen === 'hall') $('joinmsg').textContent = 'Cannot reach the game server. Trying again. Solo modes still work.'; else toast('Lost the host. Reconnecting…'); break;
     case 'replaced': leave('You joined from another tab, so this one stopped.'); break;
     case 'toast': toast(m.msg); break;
-    case 'track': { const was = tracks.get(m.id); tracks.set(m.id, m); if (was && cards.has(m.id)) { cards.get(m.id).remove(); cards.delete(m.id); if (room) renderLobby(); } break; }
+    case 'track': { if (!m.pts) { const p = PRESETS.find(x => x.id === m.id); if (p) m.pts = p.pts; } const was = tracks.get(m.id); tracks.set(m.id, m); if (was && cards.has(m.id)) { cards.get(m.id).remove(); cards.delete(m.id); if (room) renderLobby(); } break; }
     case 'sec': if (G) sector(m); break;
     case 'cut': if (G) { say('Track limits, lap deleted', 2400, 'bad'); G.cut = true; } break;
     case 'pen': if (G) penalty(m); break;
@@ -440,7 +440,7 @@ if (dare) { const d = dare; $('m-dare').hidden = false; $('m-draw').classList.re
 
 /* ---------- the race running behind the menu ---------- */
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches; const showNet = new Solo(m => showMsg(m));
-function startShow() { if (calm || G?.show) return; endRace(true); const p = PRESETS[Math.random() * PRESETS.length | 0]; showNet.begin({ name: '', color: 9 }, { watch: true, rules: { laps: 10, grid: 8, pace: 'quick', time: ['rain', 'rain', 'sunset', 'day'][Math.random() * 4 | 0] } }); setTimeout(() => { showNet.send({ t: 'vote', id: p.id }); showNet.send({ t: 'start' }); }, 30); }
+function startShow() { if (calm || G?.show) return; endRace(true); const p = PRESETS[Math.random() * 6 | 0]; showNet.begin({ name: '', color: 9 }, { watch: true, rules: { laps: 10, grid: 8, pace: 'quick', time: ['rain', 'rain', 'sunset', 'day'][Math.random() * 4 | 0] } }); setTimeout(() => { showNet.send({ t: 'vote', id: p.id }); showNet.send({ t: 'start' }); }, 30); }
 function showMsg(m) { if (m.t === 'race') startShowRace(m); else if (G?.show) { if (m.t === 'go') G.goAt = m.at; else if (m.t === 'snap') snapshot(m.v); else if (m.t === 'ord') G.ord = m.o; else if (m.t === 'results') showNet.send({ t: 'restart' }); } }
 async function startShowRace(m) {
   if (G && !G.show) return; if (G?.show) { const w = G; G = null; dropWorld(w); } const g = G = { m, show: true, cars: [], byId: new Map(), mine: null, goAt: 0, ord: [], ready: false }; try { await document.fonts.load("700 40px 'Barlow Condensed'"); } catch {} await wait(60); if (G !== g) return;

@@ -10,7 +10,7 @@ import { clock } from './clock.js';
 export const now = () => Math.round(clock.now());
 export const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 const info = t => ({ len: Math.round(t.len), corners: t.corners, bridges: t.bridges, straight: t.straight });
-const READY = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts: p.pts, flip: false, start: 0, env: p.env, desc: p.desc, ...info(buildTrack(p.pts).track) }));
+const READY = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts: p.pts, flip: false, start: 0, env: p.env, desc: p.desc, ready: true, ...(p.country ? { country: p.country } : {}), ...(p.street ? { street: p.street } : {}), ...(p.m !== undefined ? { m: p.m } : {}), ...(p.len ? { len: p.len, corners: p.corners, bridges: p.bridges, straight: p.straight } : info(buildTrack(p.pts).track)) }));
 
 // meta: {code, name, group, main}. onKick(token) and onChange() call back into the hub.
 // Solo extras: `extra` circuits of your own, `recs` saved lap records, `rules`, a fixed bot
@@ -29,7 +29,7 @@ function lobby() {
   if (!players.get(leader)?.ws) leader = online()[0]?.id || 0;
   onChange(); all({ t: 'lobby', phase, leader, set, urls: urls(), players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall.map(w => w.id) });
 }
-const wallMsg = w => ({ t: 'track', id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, start: w.start, env: w.env, desc: w.desc || '', ...(w.m !== undefined ? { m: w.m } : {}), len: w.len, corners: w.corners, bridges: w.bridges, straight: w.straight, rec: w.rec ? { name: w.rec.name, ms: w.rec.ms, color: w.rec.color } : null });
+const wallMsg = w => ({ t: 'track', id: w.id, name: w.name, by: w.by, color: w.color, ...(w.ready ? {} : { pts: w.pts }), flip: w.flip, start: w.start, env: w.env, desc: w.desc || '', ...(w.ready ? { ready: true } : {}), ...(w.country ? { country: w.country } : {}), ...(w.street ? { street: w.street } : {}), ...(w.m !== undefined ? { m: w.m } : {}), len: w.len, corners: w.corners, bridges: w.bridges, straight: w.straight, rec: w.rec ? { name: w.rec.name, ms: w.rec.ms, color: w.rec.color } : null });
 const freeColor = want => { const used = new Set([...players.values()].map(p => p.color)); if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want; return COLORS.findIndex((_, i) => !used.has(i)); };
 
 function drop(p) { players.delete(p.id); for (const q of players.values()) if (!wall.some(w => w.id === q.vote)) q.vote = null; }
@@ -89,7 +89,7 @@ function handle(p, m) {
       const start = Number.isFinite(m.start) ? Math.max(-1, Math.min(1, m.start)) : 0, b = buildTrack(pts, !!m.flip, start, unit); if (!b.ok) return send(p, { t: 'toast', msg: b.msg });
       const w = { id: 't' + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, start, env: ENVS.includes(m.env) ? m.env : 'country', ...(unit !== undefined ? { m: unit } : {}), ...info(b.track) };
       if (m.rec && Number.isFinite(m.rec.ms) && m.rec.ms > 8000 && m.rec.ms < 900000) w.rec = { name: clean(m.rec.name, 12) || 'A friend', ms: Math.round(m.rec.ms), color: 7 };
-      const own = wall.filter(x => !x.id.startsWith('p')); if (own.length >= 16) { const dead = wall.indexOf(own[0]); wall.splice(dead, 1); for (const q of players.values()) if (q.vote === own[0].id) q.vote = null; }
+      const own = wall.filter(x => !x.ready); if (own.length >= 16) { const old = own[own.length - 1], dead = wall.indexOf(old); wall.splice(dead, 1); for (const q of players.values()) if (q.vote === old.id) q.vote = null; }
       wall.unshift(w); p.vote = w.id; all(wallMsg(w)); return lobby();
     }
     case 'set':
@@ -142,7 +142,7 @@ function startRace(force) {
   race = { id: ++raceNo, wallId: w.id, w, track, packed: packTrack(track), cars, laps: practice ? 999 : set.laps, practice, pens: set.pens && !practice, inc: [], pairs: new Map(), met: new Map(), time: set.time, goAt: 0, made: now(), endAt: 0, ord: [], sbest: [0, 0, 0], fl: null };
   phase = 'race'; lobby(); all(raceMsg());
 }
-const raceMsg = () => ({ t: 'race', id: race.id, track: race.packed, name: race.w.name, by: race.w.by, color: race.w.color, wall: race.wallId, env: race.w.env, desc: race.w.desc || '', rec: race.w.rec ? { name: race.w.rec.name, ms: race.w.rec.ms, ghost: race.w.rec.ghost || null } : null, laps: race.laps, practice: race.practice, pens: race.pens, time: race.time, cars: race.cars.map(c => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot, how: c.how })) });
+const raceMsg = () => ({ t: 'race', id: race.id, track: race.packed, name: race.w.name, country: race.w.country || '', by: race.w.by, color: race.w.color, wall: race.wallId, env: race.w.env, desc: race.w.desc || '', rec: race.w.rec ? { name: race.w.rec.name, ms: race.w.rec.ms, ghost: race.w.rec.ghost || null } : null, laps: race.laps, practice: race.practice, pens: race.pens, time: race.time, cars: race.cars.map(c => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, slot: c.slot, how: c.how })) });
 function maybeGo() {
   if (!race || race.goAt || phase !== 'race') return;
   const w = online().filter(p => race.cars.some(c => c.id === p.id) && !p.loaded);
@@ -217,7 +217,7 @@ function finish() {
   if (!race.practice && race.cars.some(c => c.done)) for (const c of race.cars) if (!c.done) { const t = now() - race.goAt; c.done = Math.round(t + Math.max(.1, race.laps * race.track.len - c.prog) / Math.max(15, c.prog / t * 1000) * 1000); c.proj = true; }
   const o = standings(); phase = 'results';
   const w = o.find(c => c.done && c.human && !c.proj) && o[0].human ? players.get(o[0].id) : null; if (w) w.wins++;
-  race.results = { t: 'results', name: race.w.name, rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done && total(c), proj: c.proj, pen: c.pen, best: Math.round(c.best), lap: c.lap, laps: c.laps, hist: c.hist, top: Math.round(c.top * 3.6), slot: c.slot + 1 })) };
+  race.results = { t: 'results', name: race.w.name, country: race.w.country || '', rows: o.map((c, k) => ({ id: c.id, name: c.name, color: c.color, bot: !c.human, pos: k + 1, total: c.done && total(c), proj: c.proj, pen: c.pen, best: Math.round(c.best), lap: c.lap, laps: c.laps, hist: c.hist, top: Math.round(c.top * 3.6), slot: c.slot + 1 })) };
   all(race.results); lobby();
 }
 
