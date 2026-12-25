@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Geo, lin } from './world.js';
 import { COLORS, F_BRAKE, F_SLIDE, F_LOCK, F_OFF } from '../shared/const.js';
 import { TYRES } from '../shared/sim.js';
+import { shape, livery, wheelShape, bandTexture } from './model.js';
 
 // Rounded tube through a list of [z, halfWidth, bottom, top] sections.
 function loft(sec, seg = 14, pow = .62, dx = 0) {
@@ -65,15 +66,16 @@ export class Fleet {
     this.wet = wet;
     this.scene = scene; this.tier = tier; const n = cars.length, hi = tier === 'high';
     const lo = tier === 'low', mat = lo ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: wet ? .2 : .32, metalness: .12, envMap: env, envMapIntensity: wet ? 1.5 : .62 });
-    this.mat = mat; this.items = new Map(); this.lampOn = new THREE.MeshBasicMaterial({ color: wet ? new THREE.Color(5, .2, .18) : '#ff2a3c' }); this.lampOff = new THREE.MeshBasicMaterial({ color: '#5a1a22' }); const lg = new THREE.BoxGeometry(.16, .16, .05);
+    this.mat = mat; if (!lo) this.parts = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: wet ? .3 : .48, metalness: .25, envMap: env, envMapIntensity: wet ? 1.2 : .6, side: THREE.DoubleSide }); this.items = new Map(); this.lampOn = new THREE.MeshBasicMaterial({ color: wet ? new THREE.Color(5, .2, .18) : '#ff2a3c' }); this.lampOff = new THREE.MeshBasicMaterial({ color: '#5a1a22' }); const lg = new THREE.BoxGeometry(.16, .16, .05);
     cars.forEach((c, k) => {
-      const root = new THREE.Group(), shell = new THREE.Group(), m = new THREE.Mesh(body(COLORS[c.color], c.slot, lo), mat), l = new THREE.Mesh(lg, this.lampOff); l.position.set(0, .34, -2.08); m.castShadow = hi; m.receiveShadow = hi; shell.add(m, l, decals(c, c.id % 99 + 1, lo, c.slot)); root.add(shell); root.rotation.order = 'YXZ';
-      const t = tag(c.name, c.color); scene.add(root, t); this.items.set(c.id, { k, root, shell, lamp: l, tag: t, spin: 0, roll: 0, pitch: 0, u: 0, last: [null, null] });
+      const root = new THREE.Group(), shell = new THREE.Group(), l = new THREE.Mesh(lg, this.lampOff); l.position.set(0, .34, -2.08); let skin = null; if (lo) shell.add(new THREE.Mesh(body(COLORS[c.color], c.slot, lo), mat), l, decals(c, c.id % 99 + 1, lo, c.slot));
+      else { const o = { map: livery(c, COLORS[c.color], hi ? 1024 : 512), roughness: wet ? .22 : .34, metalness: .08, envMap: env, envMapIntensity: wet ? 1.5 : .7 }, pm = hi ? new THREE.MeshPhysicalMaterial({ ...o, clearcoat: 1, clearcoatRoughness: .05 }) : new THREE.MeshStandardMaterial(o); skin = new THREE.Mesh(shape(hi).paint, pm); const parts = new THREE.Mesh(shape(hi).parts, this.parts); skin.castShadow = parts.castShadow = skin.receiveShadow = parts.receiveShadow = hi; shell.add(skin, parts, l); l.position.z = -2.225; l.scale.set(.6, .8, .4); skin.userData.parts = parts; } root.add(shell); root.rotation.order = 'YXZ';
+      const t = tag(c.name, c.color); scene.add(root, t); this.items.set(c.id, { skin, k, root, shell, lamp: l, tag: t, spin: 0, roll: 0, pitch: 0, u: 0, last: [null, null] });
     });
-    this.wheels = new THREE.InstancedMesh(wheel(lo), new THREE.MeshLambertMaterial({ vertexColors: true }), n * 4); this.wheels.frustumCulled = false; this.wheels.castShadow = hi; scene.add(this.wheels);
+    this.wheels = new THREE.InstancedMesh(lo ? wheel(lo) : wheelShape(hi), lo ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: wet ? .45 : .72, metalness: .05, envMap: env, envMapIntensity: wet ? 1 : .5 }), n * 4); this.wheels.frustumCulled = false; this.wheels.castShadow = hi; scene.add(this.wheels);
     // the coloured sidewall that tells you which tyre a car is on
-    const bg = new Geo(); for (const s of [-1, 1]) bg.add(new THREE.RingGeometry(.7, .84, lo ? 16 : 26).rotateY(s * Math.PI / 2).translate(s * .512, 0, 0), [1, 1, 1]);
-    this.bands = new THREE.InstancedMesh(bg.done(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), n * 4); this.bands.frustumCulled = false; scene.add(this.bands); this.C = new THREE.Color(); cars.forEach(c => this.tyre(c.id, c.ty ?? 1));
+    const bg = new Geo(); for (const s of [-1, 1]) bg.add(new THREE.RingGeometry(lo ? .7 : .66, lo ? .84 : .93, lo ? 16 : 26).rotateY(s * Math.PI / 2).translate(s * .512, 0, 0), [1, 1, 1]);
+    this.bands = new THREE.InstancedMesh(bg.done(), new THREE.MeshLambertMaterial({ vertexColors: true, side: lo ? THREE.DoubleSide : THREE.FrontSide, map: lo ? null : bandTexture(), transparent: !lo, depthWrite: lo, polygonOffset: !lo, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), n * 4); this.bands.frustumCulled = false; scene.add(this.bands); this.C = new THREE.Color(); cars.forEach(c => this.tyre(c.id, c.ty ?? 1));
     const bc = document.createElement('canvas'); bc.width = bc.height = 64; const g = bc.getContext('2d'); g.filter = 'none'; const gr = g.createRadialGradient(32, 32, 4, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,.62)'); gr.addColorStop(.6, 'rgba(0,0,0,.42)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     this.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.7, 6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bc), transparent: true, depthWrite: false, opacity: hi ? .55 : .95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), n); this.blob.frustumCulled = false; this.blob.renderOrder = 4; scene.add(this.blob);
     // tyre marks: one ring buffer shared by everyone
@@ -107,6 +109,7 @@ export class Fleet {
     }
     this.M.copy(it.root.matrix).multiply(this.W.makeTranslation(0, .035, 0)); this.blob.setMatrixAt(it.k, this.M);
     const dist = Math.hypot(cam.position.x - p.x, cam.position.z - p.z), slide = p.flags & (F_SLIDE | F_LOCK), off = p.flags & F_OFF;
+    if (it.skin && this.tier === 'high') { const g = shape(dist * Math.tan((cam.fov || 60) * .00873) < 24); if (it.skin.geometry !== g.paint) { it.skin.geometry = g.paint; it.skin.userData.parts.geometry = g.parts; } }   // far cars use the lighter shape
     if (slide && !off && dist < 120) { const e = p.flags & F_LOCK ? -1.6 : 1.5; for (let w = 0; w < 2; w++) { const s = w ? .79 : -.79; this.mark(it, w, p.x - sn * e - cs * s, p.y + .025, p.z - cs * e + sn * s, -cs, sn); } } else it.last[0] = it.last[1] = null;
     if ((slide || off) && !(this.wet && !off) && Math.abs(p.speed) > 9 && dist < 70 && Math.random() < dt * (this.tier === 'low' ? 14 : 34)) { const s = Math.random() < .5 ? .8 : -.8; this.puff(p.x - sn * 1.7 - cs * s, p.y + .3, p.z - cs * 1.7 + sn * s, p.vx * .25, p.vz * .25, off ? this.cDust : this.cSmoke); }
     it.tag.visible = !mine && dist < 130 && dist > 5; if (it.tag.visible) { const z = Math.max(2.6, dist * .115); it.tag.position.set(p.x, p.y + 1.7 + z * .14, p.z); it.tag.scale.set(z, z * .22, 1); it.tag.material.opacity = Math.min(1, (130 - dist) / 40); }
