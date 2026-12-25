@@ -1,6 +1,6 @@
 {
   "name": "chalk-gp",
-  "version": "3.2.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "description": "Draw a track in chalk, then race it with up to 10 people on the same Wi-Fi.",

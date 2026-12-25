@@ -23,7 +23,7 @@ class P {
   }
   step(dt) {
     if (!this.t || this.auto || this.mute || !this.goAt || this.now() < this.goAt || this.ws.readyState !== 1) return; this.acc = (this.acc || 0) + dt; const oth = [...this.others.values()].filter(c => c.id !== this.id);
-    while (this.acc > 1 / 60) { this.acc -= 1 / 60; S.stepCar(this.t, this.c, S.botInput(this.t, this.c, this.bot, oth), 1 / 60, S.towFrom(this.c, oth)); for (const o of oth) S.bump(this.c, o, .5); }
+    while (this.acc > 1 / 60) { this.acc -= 1 / 60; S.stepCar(this.t, this.c, S.botInput(this.t, this.c, this.bot, oth), 1 / 60, S.towFrom(this.c, oth)); for (const o of oth) { const T = performance.now(), fresh = T - (o.met || -9e9) < 240, h = S.collide(this.c, o, true, false, fresh); if (h && !fresh && h.v > 1.2) { o.met = T; const k = S.touch(this.c, o); this.tx({ t: 'touch', id: o.id, v: k?.v || 0, f: k?.f || 0, along: k?.along || 0, jx: h.jx, jz: h.jz, x: h.x, z: h.z }); } } }
     if (this.now() - (this.sent || 0) > 30) { this.sent = this.now(); const p = Buffer.alloc(31), c = this.c; p[0] = 1; p.writeUInt32LE(Math.round(this.now()), 1);[c.x, c.z, c.yaw, c.vx, c.vz, c.r].forEach((v, i) => p.writeFloatLE(v, 5 + i * 4)); p.writeInt8(Math.round(c.steer * 100), 29); p[30] = c.flags; this.tx(p); }
   }
 }

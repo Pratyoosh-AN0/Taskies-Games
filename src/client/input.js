@@ -1,6 +1,6 @@
 // Keyboard, touch and gamepad all end up as {steer, throttle, brake}.
 export const input = { steer: 0, throttle: 0, brake: 0, touch: matchMedia('(pointer: coarse)').matches };
-const keys = new Set(); let tSteer = 0, tGas = false, tBrake = false, tBoost = false, padWas = 0; export const tapped = new Set();
+const keys = new Set(); let tSteer = 0, tGas = false, tBrake = false, tBoost = false; export const tapped = new Set();
 const KEY = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'g', KeyW: 'g', ArrowDown: 'b', KeyS: 'b', Space: 'b', ShiftLeft: 'x', ShiftRight: 'x' };
 addEventListener('keydown', e => { if (e.target.matches?.('input')) return; if (KEY[e.code]) { keys.add(KEY[e.code]); if (document.body.dataset.screen === 'race') e.preventDefault(); } if (!e.repeat) tapped.add(e.code); });
 addEventListener('keyup', e => keys.delete(KEY[e.code])); addEventListener('blur', () => { keys.clear(); tGas = tBrake = tBoost = false; tSteer = 0; });
@@ -16,6 +16,6 @@ export function bindTouch(zone, knob, gas, brake, boost) {
 export function poll(autoGas) {
   let s = (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0), g = keys.has('g') ? 1 : 0, b = keys.has('b') ? 1 : 0;
   if (tSteer) s = tSteer; if (tGas) g = 1; if (tBrake) b = 1; let x = keys.has('x') || tBoost;
-  const pads = navigator.getGamepads?.() || []; for (const p of pads) { if (!p?.connected) continue; const a = p.axes[0] || 0; if (Math.abs(a) > .12) s = Math.sign(a) * ((Math.abs(a) - .12) / .88) ** 1.4; g = Math.max(g, p.buttons[7]?.value || 0, p.buttons[0]?.pressed ? 1 : 0); b = Math.max(b, p.buttons[6]?.value || 0, p.buttons[2]?.pressed ? 1 : 0); if (p.buttons[5]?.pressed) x = true; const now = (p.buttons[3]?.pressed ? 1 : 0) | (p.buttons[12]?.pressed ? 2 : 0); if (now & ~padWas & 1) tapped.add('KeyB'); if (now & ~padWas & 2) tapped.add('KeyT'); padWas = now; }
+  const pads = navigator.getGamepads?.() || []; for (const p of pads) { if (!p?.connected) continue; const a = p.axes[0] || 0; if (Math.abs(a) > .12) s = Math.sign(a) * ((Math.abs(a) - .12) / .88) ** 1.4; g = Math.max(g, p.buttons[7]?.value || 0, p.buttons[0]?.pressed ? 1 : 0); b = Math.max(b, p.buttons[6]?.value || 0, p.buttons[2]?.pressed ? 1 : 0); if (p.buttons[5]?.pressed) x = true; }
   if (autoGas && !b) g = 1; input.steer = s; input.throttle = g; input.brake = b; input.boost = x; return input;
 }

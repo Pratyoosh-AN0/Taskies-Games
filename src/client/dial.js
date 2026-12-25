@@ -1,4 +1,4 @@
-// The dash: speed sweep, shift lights, gear, pedals, battery and four tyres. Built once as SVG,
+// The dash: speed sweep, shift lights, gear, pedals, and battery. Built once as SVG,
 // then only the parts that changed are touched, so it can run every frame.
 const N = 'http://www.w3.org/2000/svg', S = (t, a, p, x) => { const e = document.createElementNS(N, t); for (const k in a) e.setAttribute(k, a[k]); if (x !== undefined) e.textContent = x; p?.append(e); return e; };
 const C = 130, A0 = 144, SW = 252, TOP = 340, P = (r, a) => [C + r * Math.cos(a * Math.PI / 180), C + r * Math.sin(a * Math.PI / 180)];
@@ -19,18 +19,5 @@ export class Dial {
     const d = (e, k, v) => this.set(k, Math.round(Math.max(0, Math.min(1, v)) * 250), q => e.setAttribute('stroke-dasharray', `${q / 2.5} 200`)), km = Math.abs(u) * 3.6;
     d(this.speed, 's', km / TOP); d(this.gas, 'g', gas); d(this.brk, 'b', brk); this.set('n', Math.round(rpm * 15), n => this.leds.forEach((e, i) => e.classList.toggle('on', i < n))); this.set('fl', flash, v => this.v.classList.toggle('shift', v));
     this.set('k', Math.round(km), v => this.kmh.textContent = v); this.set('ge', gear, v => this.gear.textContent = v); this.set('e', Math.round(ers * 92), v => this.ers.setAttribute('width', v)); this.set('bo', !!boost, v => this.v.classList.toggle('boost', v));
-  }
-}
-const heat = T => T < 80 ? '#5aa9ff' : T < 112 ? '#3ddc84' : T < 124 ? '#ffb020' : '#ff3b4e', worn = w => w < .5 ? '#3ddc84' : w < .78 ? '#ffd21f' : '#ff3b4e';
-export class Tyres {
-  constructor(root) {
-    const v = this.v = S('svg', { viewBox: '0 0 96 112', role: 'img', 'aria-label': 'Tyre condition' }); root.append(v); S('path', { d: 'M48 8l6 16v24l8 10v26l-8 12H42l-8-12V58l8-10V24z', class: 'chassis' }, v);
-    this.t = [[4, 10], [66, 10], [4, 66], [66, 66]].map(([x, y]) => { S('rect', { x, y, width: 26, height: 36, rx: 5, class: 'tb' }, v); return { x, y, fill: S('rect', { x: x + 2, y: y + 2, width: 22, height: 32, rx: 3 }, v), rim: S('rect', { x: x + .5, y: y + .5, width: 25, height: 35, rx: 5, class: 'rim' }, v), n: S('text', { x: x + 13, y: y + 23.5 }, v, '') }; });
-    this.ring = S('circle', { cx: 48, cy: 57, r: 12, class: 'ring' }, v); this.k = S('text', { x: 48, y: 62.5, class: 'kind' }, v, ''); this.key = '';
-  }
-  // wt: wear per tyre, T: temperature, ty: {k, color}
-  draw(wt, T, ty) {
-    const key = wt.map(w => Math.round(w * 100)).join() + (T / 3 | 0) + ty.k; if (key === this.key) return; this.key = key; this.ring.setAttribute('stroke', ty.color); this.k.textContent = ty.k;
-    wt.forEach((w, i) => { const q = this.t[i], left = Math.max(0, Math.min(1, 1 - w)); q.fill.setAttribute('height', 32 * left); q.fill.setAttribute('y', q.y + 2 + 32 * (1 - left)); q.fill.setAttribute('fill', worn(w)); q.rim.setAttribute('stroke', heat(T)); q.n.textContent = Math.round(left * 100); });
   }
 }

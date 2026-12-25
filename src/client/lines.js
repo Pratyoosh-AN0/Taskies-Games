@@ -1,4 +1,4 @@
-// The commentary script. {n} is a driver's name: bots are pre-recorded, players are spoken live
+// The commentary script. null keeps the place of a retired line, because recordings are found by position. {n} is a driver's name: bots are pre-recorded, players are spoken live
 // by the voice model. `lead` calls the action, `pundit` explains it.
 export const NAMED = {
   start: ['{n} gets a brilliant start!'],
@@ -10,9 +10,6 @@ export const NAMED = {
   lock: ['{n} locks the front wheels!'],
   spin: ['{n} is in trouble!'],
   contact: ['Contact! {n} is involved!'],
-  pit: ['{n} is into the pits.', 'In comes {n} for new tyres.'],
-  out: ['{n} is back out on fresh tyres.'],
-  worn: ['The tyres are gone for {n}.'],
   penalty: ['{n} gets a five second penalty.'],
   limits: ['{n} is on a warning for track limits.'],
   fastest: ['Fastest lap of the race, {n}!'],
@@ -29,7 +26,7 @@ export const LEAD = {
   final: ['This is the final lap!', 'One lap to go!'],
   flag: ['And there is the chequered flag!'],
   contact: ['Contact! There is contact!'],
-  green: ['The pit lane is open. Practice is under way.'],
+  green: [null],
 };
 export const PUNDIT = {
   start: ['Watch the run down to turn one. Everybody wants the same piece of road.', 'Cold tyres here. Be careful with that first corner.'],
@@ -40,13 +37,11 @@ export const PUNDIT = {
   contact: ['The stewards will want to look at that.', 'Not enough room for two cars there.'],
   penalty: ['Five seconds. That could cost two or three places.', 'I think that is fair. The other car had nowhere to go.'],
   limits: ['The white line is the white line. Everyone gets the same rule.'],
-  pit: ['Fresh rubber now. Watch how much quicker that car is through the corners.', 'You lose the time now, and you get it back later. That is the gamble.'],
-  worn: ['Look at the car sliding. Those tyres are finished.', 'Time to stop. The grip has fallen off a cliff.'],
   close: ['The gap is under a second. That is striking distance.', 'In the tow now. This is the moment.'],
   final: ['Everything you have left, you use it now.'],
   win: ['Controlled from start to finish. Well driven.', 'That is how you win a race. No mistakes when it mattered.'],
-  quiet: ['The leaders are managing their tyres. The race is won in the last few laps.', 'It is all about the exits here. Get on the power early.', 'Smooth hands, clean lines. That is where the lap time is.', 'Look how much downforce these cars have in the fast corners.', 'Save the battery for the straight. That is where you want it.'],
-  practice: ['No pressure here. Find your braking points, then build up.', 'Try a different tyre. Learn what each one does.'],
+  quiet: [null, 'It is all about the exits here. Get on the power early.', 'Smooth hands, clean lines. That is where the lap time is.', 'Look how much downforce these cars have in the fast corners.', 'Save the battery for the straight. That is where you want it.'],
+  practice: ['No pressure here. Find your braking points, then build up.'],
 };
 export const BOT_NAMES = ['Okafor', 'Lindqvist', 'Moreau', 'Tanaka', 'Haddad', 'Pires', 'Novak', 'Baines', 'Iyer', 'Duval'];
 export const PITCH = 1.05;   // both booths are played back a touch fast and high, as if on their feet

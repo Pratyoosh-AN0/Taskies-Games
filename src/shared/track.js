@@ -258,16 +258,10 @@ export function hydrate(t) {
   for (let k = 0; k < 2; k++) for (let i = n - 1; i >= 0; i--) { const m = Math.sqrt(v[(i + 1) % n] ** 2 + 2 * (BRAKE_A + BRAKE_B * v[(i + 1) % n] ** 2) * .8 * seg(i)); if (m < v[i]) v[i] = m; }
   for (let i = 0; i < n; i++) { const m = v[(i + 1) % n]; t.brake[i] = v[i] < cap[i] - 1 && m < v[i] - .15 ? 1 : 0; }
   // For each point, which corner comes next.
+  // Gravel traps lie outside the faster corners. gk: how much of the run-off they fill, gs: which side.
+  { const k = new Float32Array(n), m = new Float32Array(n); t.gs = new Int8Array(n); t.gk = new Float32Array(n); for (let i = 0; i < n; i++) { let q = 0; for (let o = -3; o < 3; o++) { const a = (i + o + n) % n, b = (a + 1) % n; q += t.tx[a] * t.tz[b] - t.tz[a] * t.tx[b]; } k[i] = q / (6 * t.ds); m[i] = Math.abs(k[i]) > 1 / 130 && t.h[i] < .4 ? 1 : 0; } const w = Math.round(16 / t.ds); for (let i = 0; i < n; i++) { let q = 0, z = 0; for (let o = -w; o <= w; o++) { const j = (i + o + n) % n; q += m[j]; z += m[j] * k[j]; } t.gk[i] = Math.min(1, q / w * .9); t.gs[i] = z > 0 ? -1 : 1; } t.k = k; }
   t.nx = new Uint16Array(n); if (t.cn.length) for (let i = 0; i < n; i++) { let b = 0, m = 1e9; t.cn.forEach(([c], k) => { const d = (c - i + n) % n; if (d < m) { m = d; b = k; } }); t.nx[i] = b; }
-  t.pit = pitLane(t);
   t.v = v; t.corners = t.cn.length; t.trap = Math.round(n * .12); { let b = 0; for (let i = Math.round(20 / t.ds); i < n; i++) if (t.brake[(i + 1) % n] && !t.brake[i] && v[i] > b + .5) { b = v[i]; t.trap = (i - 3 + n) % n; } }   // flat out, just before the hardest stop
   return t;
 }
 
-// Finds room for a pit lane beside the start line. If the drawing leaves none, cars stop at the
-// edge of the road instead, so every circuit has pit stops.
-function pitLane(t) {
-  const n = t.n, run = (side, wide) => { const ok = i => t.h[mod(i, n)] < .6 && (!wide || (side > 0 ? t.lr : t.ll)[mod(i, n)] > HALF + 5.8), most = Math.min(140, t.len * .14); let a = 0, b = 0; while (a * t.ds < most && ok(-a - 1)) a++; while (b * t.ds < 100 && ok(b + 1)) b++; return { side, wide, from: -a * t.ds, to: b * t.ds }; };
-  const L = p => p.to - p.from, fits = p => p.from < -50 && p.to > 30 && L(p) > 125; let p = [run(1, true), run(-1, true)].sort((a, b) => L(b) - L(a))[0]; if (!fits(p)) p = { ...run(1, false), wide: false }; if (L(p) < 110) { p.from = -80; p.to = 60; }
-  p.lane = p.wide ? HALF + 2.1 : HALF - 1.9; p.box = p.wide ? HALF + 4.45 : HALF - .6; p.gap = Math.min(7.5, (L(p) - 85) / 9); return p;
-}

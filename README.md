@@ -47,7 +47,7 @@ src/shared/  clock (pause), const, track (drawing to circuit), sim (physics, bot
 src/client/  page, solo.js (runs a room in the page), 3D world, cars, input, sound; host.js runs the hub inside the Android app
 src/server/  web server and sockets for Node and the exe
 android/     app shell and its small socket server (Relay.java)
-test/        solo.py (menu, modes, pause), lan.mjs (10-player race, start the server with MAIN_ROOM=1), hub.mjs (discovery), resume.mjs (reconnects), sim.mjs (tracks), *.py (browser checks)
+test/        solo.py (menu, modes, pause), lan.mjs (10-player race, start the server with MAIN_ROOM=1), hub.mjs (discovery), resume.mjs (reconnects), crash.mjs and shove.mjs (collisions), drive.mjs (handling), sim.mjs (tracks), *.py (browser checks)
 ```
 
 Your own car is simulated on your device, so steering never waits for the network. Other cars are moved forward to "now" from their last report. The host runs bots, laps and results.
@@ -63,13 +63,14 @@ npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it n
 
 ## What is in it
 
-- **Driving help:** Assisted brakes and steers for you, and any steering you add moves the car off that line. Standard keeps anti-lock brakes and traction control. Pro has no help: brake too hard and the wheels lock, too much throttle and it slides.
-- **Tyres:** soft, medium, hard. They warm up, wear per corner of the car and fall away past 75% worn. `B` (or the Pit button, or Y on a gamepad) asks for a stop, `T` picks the tyre. The car drives itself through the pit lane.
+- **Driving** (`stepCar` in `sim.js`): nothing drives for you. Each axle has one grip limit shared between turning, braking and power. Weight moves as you brake and accelerate, so braking while turning washes the nose wide and too much power out of a slow corner steps the tail out. Steer into the slide to catch it. Grass is slippery and gravel stops you.
+- **Collisions** (`collide`, `shove`, `wall`): cars are solid rectangles with weight and spin. A tap on the rear corner turns a car round, brushing a wall scrapes, nose first stops you. Online, whoever sees the contact first tells the other car, so both feel it once.
 - **Boost:** Shift, RB or the Boost button. Braking recharges the battery.
 - **Stewards:** 3 deleted laps give a warning, each one after costs 5 s. Hitting a car from behind costs 5 or 10 s if it hurts them. Penalties are served at your next stop or added at the end. Off in time trial and practice.
-- **Bots** (`botInput` in `sim.js`): one decision per corner (follow the line, dive inside, go round, defend, or make a mistake), weighted by each driver's character. They manage tyres and pit.
-- **Sound** (`src/client/audio.js`, made by `tools/sound/render.py`): a turbo V6 built from nine loops blended by revs and throttle, gear shifts, exhaust pops, kerbs, dirt, tyres, wind, rain, crowd and pit guns, with Doppler and a different mix for each camera. No recordings are used.
+- **Bots** (`botInput` in `sim.js`): one decision per corner (follow the line, dive inside, go round, defend, or make a mistake), weighted by each driver's character. They use the same physics as you.
+- **Sound** (`src/client/audio.js`, made by `tools/sound/render.py`): a V10 in stereo built from nine loops blended by revs and throttle and pushed through overdrive, with shift cracks, overrun bangs, crashes, scraping metal, kerbs, dirt, wind, rain and crowd, with Doppler and a different mix for each camera. There is no music.
 - **Night rain** (`wet.js`, `post.js`): a mirrored view smeared across the road, spray from every car, rain, glow and motion blur. Grip drops 10%. Heavy effects switch off by themselves if the frame rate falls. `C` cycles chase, close, driver and TV cameras.
+- **World** (`world.js`, `tex.js`, `sky.js`, `flora.js`): asphalt, grass, gravel, concrete, leaves and crowds are all painted in code when the page starts, so nothing extra downloads. High adds surface bumps, reflections, soft shadows and shading in corners (`post.js`).
 - **Cars** (`src/client/model.js`): one detailed shape shared by all cars, about 20,000 triangles on High and 8,000 on Medium, with a painted skin per car. Distant cars swap to the lighter shape, and Low keeps the simple car. All sponsors are invented.
 - **Commentary:** `src/client/lines.js` is the script. Stock lines are recorded by `tools/voice`. Lines with a player's name are spoken in the browser by Kitten TTS nano (`tts.js`, 38 MB with its runtime, loaded once). Licences: Kitten TTS and Kokoro are Apache 2.0; the `phonemizer` package contains eSpeak NG, which is GPL 3.
 - **Networks that block WebSockets** (some colleges and offices): the page switches to plain web requests by itself (`Pipe` in `net.js`).
@@ -80,7 +81,6 @@ npm run build:apk    # dist/ChalkGP-host.apk, see android/build.sh for what it n
 
 The look is a circuit plan: white chalk on blueprint. Colours are the variables at the top of `src/client/style.css`; light and scenery are the tables at the top of `src/client/world.js`.
 
-The theme is written as notes in `tools/theme/theme.js`; `python3 tools/theme/render.py` turns it into the two loops the game plays.
 
 ## Versions
 

@@ -1,6 +1,6 @@
 # Renders every race sound from maths, no recordings. Usage: python3 render.py <outdir>
-# Loops are built to repeat exactly, so they have no seam. The engine is a turbo V6: three
-# firings per crank turn, so 12,000 rpm sings at 600 Hz.
+# Loops are built to repeat exactly, so they have no seam. The engine is a V10,
+# so 18,000 rpm screams at 1,500 Hz. Everything is stereo.
 import json, subprocess, sys, numpy as np
 SR = 44100; R = np.random.default_rng(5); clips = {}
 def shape(x, f):                       # circular filter: f(hz) -> gain
@@ -12,34 +12,39 @@ def norm(x, rms=.16): x = x * rms / np.sqrt((x ** 2).mean()); return np.tanh(x *
 def wobble(n, k):                      # slow random curve that joins up with itself
     f = np.zeros(n // 2 + 1, complex); f[1:k] = R.normal(size=k - 1) + 1j * R.normal(size=k - 1); y = np.fft.irfft(f, n); return y / np.abs(y).max()
 
-def engine(F, load, secs=2.0):
-    cyc = F / 6; nc = round(secs * cyc); n = round(nc / cyc * SR); t = np.arange(n) / n * nc   # t counts engine cycles
-    t = t + .0022 * wobble(n, 14); amp = np.array([1, .5, 1.3, .66, 1.15, .46]); off = np.array([0, .012, -.008, .01, -.012, .006]) * .55
-    x = np.zeros(n); env = np.zeros(n); flutter = 1 + .10 * wobble(n, 90)
-    for c in range(6):
-        p = (t * 1 - (c + off[c]) / 6) % 1 * 6                                    # firing intervals since this cylinder fired
-        s = np.minimum(p / .05, 1); d = np.exp(-p * (6.5 if load else 7)); x += amp[c] * s * d * (1 - 1.5 * np.exp(-((p - .3) / .1) ** 2)); env += amp[c] * s * np.exp(-p * 2.4)
-    x -= x.mean(); x *= flutter; x = np.tanh(x * (2.6 if load else 1.2) + .25)  - .24; x -= x.mean()
-    noise = R.normal(size=n); noise = shape(noise, lambda h: bell(h, 1700, 1.1) + .5 * bell(h, 520, .6)) ; noise *= (env / env.max()) ** 1.4; noise /= np.sqrt((noise ** 2).mean())
-    x /= np.sqrt((x ** 2).mean()); x = x + noise * (.34 if load else .62)
-    # pipe and bodywork: the notes that stay put while the revs climb
-    x = shape(x, lambda h: hp(h, 110) * lp(h, 5200 if load else 2600, 1) * (.5 + 1.9 * bell(h, 600, .6) + 1.0 * bell(h, 1150, .45) + .9 * bell(h, 2050, .35) + .6 * bell(h, 3500, .35)))
-    x /= np.sqrt((x ** 2).mean()); x = np.tanh(x * (1.25 if load else .8))
-    rev = cyc * 2; whine = 0
-    for mult, a in ((11, .035), (17, .02), (23.5, .014)): m = round(mult * 2 * nc) ; whine = whine + a * np.sin(2 * np.pi * (m / nc) * t + .8 * wobble(n, 30))
-    x = x + whine * (1 if load else 1.5)
-    if not load:                       # unburnt fuel popping in the exhaust
-        for _ in range(int(secs * 9)): i = R.integers(n); m = int(SR * .035); b = R.normal(size=m) * np.exp(-np.arange(m) / SR * 130); x[(i + np.arange(m)) % n] += b * R.uniform(.6, 1.6)
-    return norm(x, .17 if load else .11), n / nc and nc * 6 / (n / SR)
+def engine(rev, load, secs=2.0):
+    # A screaming V10: five firings per crank turn. Ten cylinders that never fire quite alike give the
+    # growl under the scream, and the two banks sit left and right of you.
+    cyc = rev / 2; nc = round(secs * cyc); n = round(nc / cyc * SR); base = np.arange(n) / n * nc; base = base + .0016 * wobble(n, 12)
+    amp = np.array([1, .62, 1.22, .5, 1.12, .74, 1.3, .56, .94, .7]); late = R.normal(size=10) * .035; k = np.floor(base).astype(int) % nc; jit = 1 + R.normal(size=(nc, 10)) * (.16 if load else .4); chans = []
+    for side in (0, 1):
+        x = np.zeros(n); env = np.zeros(n)
+        for c in range(10):
+            g = 1 if c % 2 == side else .42; p = (base - (c + late[c]) / 10) % 1 * 10; a = amp[c] * g * jit[np.floor(base - (c + late[c]) / 10).astype(int) % nc, c]
+            rise = np.minimum(p / .06, 1); x += a * rise * np.exp(-p * (4.2 if load else 5.5)) * (1 - 1.7 * np.exp(-((p - .42) / .13) ** 2)); env += a * rise * np.exp(-p * 1.6)
+        x -= x.mean(); x /= x.std(); x = np.tanh(x * (3.4 if load else 1.5) + .35) - .33; x -= x.mean()
+        roar = R.normal(size=n); roar = shape(roar, lambda h: bell(h, 950, 1.0) + .8 * bell(h, 2700, .7) + .4 * bell(h, 5200, .5)); roar *= np.clip(env / env.max(), 0, None) ** 1.7; roar /= roar.std(); x = x / x.std() + roar * (.42 if load else .7)
+        f0 = 1 + .05 * (side - .5)                                                  # each exhaust has its own note
+        x = shape(x, lambda h: hp(h, 70) * (lp(h, 7800, 1) if load else lp(h, 3000, 1)) * (.42 + 1.1 * bell(h, 210 * f0, .7) + 1.5 * bell(h, 640 * f0, .5) + 1.5 * bell(h, 1380 * f0, .42) + 1.55 * bell(h, 2900 * f0, .4) + .8 * bell(h, 4700 * f0, .35)))
+        x /= x.std(); x = np.tanh(x * (1.9 if load else 1.0))                       # the pipe itself overloads
+        for mult, a in ((1, .30), (2, .14)): x = x + a * np.sin(2 * np.pi * 2 * mult * base + side * .9) * (1 if load else .6)   # the block shaking at crank speed
+        for mult, a in ((21, .035), (33.5, .02)): x = x + a * np.sin(2 * np.pi * (round(mult * 2 * nc) / nc) * base + .7 * wobble(n, 26) + side)
+        chans.append(x)
+    if not load:                       # fuel going off in the exhaust on the overrun
+        for _ in range(int(secs * 15)): i = R.integers(n); m = int(SR * .045); b = R.normal(size=m) * np.exp(-np.arange(m) / SR * 95) + 1.2 * np.sin(2 * np.pi * 120 * np.arange(m) / SR) * np.exp(-np.arange(m) / SR * 60); g = R.uniform(.8, 2.6); w = R.uniform(.5, 1); chans[0][(i + np.arange(m)) % n] += b * g * w; chans[1][(i + np.arange(m)) % n] += b * g * (1.5 - w)
+    x = np.stack(chans); x = x * (.24 if load else .15) / np.sqrt((x ** 2).mean()); return np.tanh(x * 1.15) / 1.15, 2 * nc / (n / SR)
 
-def add(name, x, loop=False, **k): clips[name] = (np.asarray(x, float), loop, k)
-for i, F in enumerate((150, 250, 360, 470, 590, 740)): x, f = engine(F, True); add(f'on{i}', x, True, f=round(f, 3))
-for i, F in enumerate((190, 380, 640)): x, f = engine(F, False); add(f'off{i}', x, True, f=round(f, 3))
+def add(name, x, loop=False, **k):
+    x = np.asarray(x, float)
+    if x.ndim == 1: x = np.stack([x, np.roll(x, len(x) // 2 + 137) if loop and name != 'kerb' else x])
+    clips[name] = (x, loop, k)
+for i, F in enumerate((88, 122, 160, 202, 248, 300)): x, f = engine(F, True); add(f'on{i}', x, True, f=round(f, 3))
+for i, F in enumerate((100, 180, 280)): x, f = engine(F, False); add(f'off{i}', x, True, f=round(f, 3))
 
 def loop(secs, f): n = int(secs * SR); return shape(R.normal(size=n), f)
 T = lambda s: np.arange(int(s * SR)) / SR
 # tyres: a howl made of a few wandering tones plus rubber hiss
-n = int(2 * SR); t = np.arange(n) / n; sq = sum(a * np.sin(2 * np.pi * round(f * 2) * t + 9 * w * wobble(n, 60)) for f, a, w in ((742, 1, 1), (1118, .7, 1.3), (1487, .4, 1.6), (2230, .2, 2))); hiss = loop(2, lambda h: bell(h, 2600, .8)); add('squeal', norm(sq * (1 + .35 * wobble(n, 120)) + hiss / hiss.std() * .7, .13), True)
+n = int(2 * SR); t = np.arange(n) / n; sq = sum(a * np.sin(2 * np.pi * round(f * 2) * t + 9 * w * wobble(n, 60)) for f, a, w in ((742, 1, 1), (1118, .7, 1.3), (1487, .4, 1.6), (2230, .2, 2))); hiss = loop(2, lambda h: bell(h, 2600, .8)); add('squeal', norm(sq * (1 + .35 * wobble(n, 120)) + hiss / hiss.std() * 1.3, .15), True)
 # kerb: ribs hitting the tyre, rate follows speed
 n = int(1 * SR); k = np.zeros(n); per = n // 24
 for i in range(24): m = per; k[i * per:(i + 1) * per] += np.exp(-np.arange(m) / SR * 95) * np.sin(2 * np.pi * 88 * np.arange(m) / SR) * R.uniform(.85, 1.15) + np.exp(-np.arange(m) / SR * 220) * R.normal(size=m) * .35
@@ -61,8 +66,12 @@ fade = lambda x: x * np.minimum(1, np.minimum(np.arange(len(x)) / 60, np.arange(
 add('up', fade(np.tanh(1.8 * (burst(.16, lambda h: bell(h, 700, 1), 42) + hit(.16, ((130, 1.2, 34, 1.3),)))) * .75))
 add('down', fade(np.tanh(1.6 * (burst(.2, lambda h: bell(h, 420, .9), 30) + hit(.2, ((95, 1.5, 26, 1.1),)))) * .6))
 for i in range(3): x = np.zeros(int(.42 * SR)); [x.__setitem__(slice(j, j + 1800), x[j:j + 1800] + (burst(.05, lambda h: bell(h, 620 + 260 * i, 1), 95)[:1800] * R.uniform(.5, 1.2))) for j in (R.integers(0, int(.36 * SR) - 1800, 5 + i))]; add(f'pop{i}', fade(np.tanh(x * 1.6) * .6))
-add('crunch', fade(np.tanh(2.2 * (burst(.7, lambda h: bell(h, 1500, 1.2), 11) * .7 + hit(.7, ((62, 2, 13, 1.6), (311, 0, 17, .4), (523, 0, 21, .3), (1217, 0, 15, .2))))) * .8))
-gun = np.zeros(int(.9 * SR)); m = int(.55 * SR); tt = T(.55); gun[:m] = np.sign(np.sin(2 * np.pi * np.cumsum(150 + 90 * np.minimum(1, tt * 6)) / SR)) * .5 * np.minimum(1, tt * 40); gun += burst(.9, lambda h: bell(h, 3100, .8), .1) * .5 * (np.arange(len(gun)) < m); gun[m:m + 4000] += burst(4000 / SR, lambda h: bell(h, 1900, .7), 60)[:4000] * 1.4; add('gun', fade(norm(shape(gun, lambda h: hp(h, 180) * lp(h, 6500)), .16)))
+def crash(secs, low, bright, bits):     # the thump, the carbon tearing, then the pieces landing
+    n = int(secs * SR); x = hit(secs, ((low, 3, 9, 1.7), (low * 1.9, 2, 14, .9), (311, 0, 16, .35), (743, 0, 21, .3), (1730, 0, 18, .22))) + burst(secs, lambda h: bell(h, bright, 1.3), 9) * .9
+    for _ in range(bits): i = int(R.uniform(.03, .85) ** 1.4 * (n - 3000)); m = 2600; x[i:i + m] += burst(m / SR, lambda h: bell(h, R.uniform(1800, 5200), .5), 130)[:m] * R.uniform(.2, .9) * (1 - i / n)
+    return fade(np.tanh(2.6 * x) * .85)
+add('crunch', crash(.9, 58, 1500, 14)); add('bump', crash(.35, 74, 900, 2) * .8); add('smash', crash(1.5, 46, 1900, 34))
+n = 2 * SR; m = np.arange(n) / n; sc = loop(2, lambda h: bell(h, 3300, .7) + .6 * bell(h, 1150, .5)); sc = sc / sc.std() * (.6 + .8 * np.abs(wobble(n, 300))) + sum(a * np.sin(2 * np.pi * round(f * 2) * m + 6 * wobble(n, 90)) for f, a in ((1840, .5), (2710, .4), (4150, .25))); add('scrape', norm(sc, .19), True)
 def tone(fs, secs, d): t = T(secs); return fade(sum(np.sin(2 * np.pi * f * t) * a for f, a in fs) * np.exp(-t * d) * np.minimum(1, t * 250))
 add('light', tone(((440, .5), (880, .16), (1320, .05)), .34, 7)); add('green', tone(((880, .42), (1320, .16), (1760, .12)), .9, 3.4))
 add('good', np.concatenate([tone(((f, .4), (2 * f, .1)), .13, 9) for f in (784, 988, 1175)] + [tone(((1568, .4), (3136, .08)), .5, 6)])); add('bad', np.concatenate([tone(((330, .45), (660, .14)), .16, 7), tone(((247, .5), (494, .15)), .4, 6)])); add('tick', tone(((1250, .3), (2500, .1)), .06, 60))
@@ -72,12 +81,12 @@ add('room', fade(shape(ir, lambda h: hp(h, 200) * lp(h, 3800, 1)) * .25))
 
 PAD = .12; out, idx, at = [], {}, 0.0
 for k, (x, lp_, extra) in clips.items():
-    p = int(PAD * SR); y = np.concatenate([x[-p:], x, x[:p]]) if lp_ else np.concatenate([np.zeros(p), x, np.zeros(p)]); out.append(y); idx[k] = [round(at + PAD, 6), round(len(x) / SR, 6)] + ([extra['f']] if 'f' in extra else []); at += len(y) / SR
-y = np.concatenate(out); print(f'{len(clips)} sounds, {at:.1f} s, peak {np.abs(y).max():.2f}'); D = sys.argv[1]
-subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-c:a', 'libmp3lame', '-b:a', '112k', D + '/sounds.mp3'], input=np.clip(y, -1, 1).astype('float32').tobytes(), check=True); json.dump(idx, open(D + '/sounds.json', 'w'))
+    p = int(PAD * SR); z = np.zeros((2, p)); y = np.concatenate([x[:, -p:], x, x[:, :p]] if lp_ else [z, x, z], 1); out.append(y); idx[k] = [round(at + PAD, 6), round(x.shape[1] / SR, 6)] + ([extra['f']] if 'f' in extra else []); at += y.shape[1] / SR
+y = np.concatenate(out, 1); print(f'{len(clips)} sounds, {at:.1f} s, peak {np.abs(y).max():.2f}'); D = sys.argv[1]
+subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'f32le', '-ar', str(SR), '-ac', '2', '-i', '-', '-c:a', 'libmp3lame', '-b:a', '160k', D + '/sounds.mp3'], input=np.clip(y, -1, 1).T.astype('float32').tobytes(), check=True); json.dump(idx, open(D + '/sounds.json', 'w'))
 if len(sys.argv) > 2:                  # report, to compare against a reference
     for k in idx:
-        x, l, _ = clips[k]; h = np.fft.rfftfreq(len(x), 1 / SR); P = np.abs(np.fft.rfft(x)) ** 2; b = [P[(h >= a) & (h < c)].sum() / P.sum() for a, c in ((0, 150), (150, 500), (500, 1500), (1500, 5000), (5000, 3e4))]; seam = abs(x[0] - x[-1]) / (np.abs(np.diff(x)).max() + 1e-9)
+        x, l, _ = clips[k]; x = x[0]; h = np.fft.rfftfreq(len(x), 1 / SR); P = np.abs(np.fft.rfft(x)) ** 2; b = [P[(h >= a) & (h < c)].sum() / P.sum() for a, c in ((0, 150), (150, 500), (500, 1500), (1500, 5000), (5000, 3e4))]; seam = abs(x[0] - x[-1]) / (np.abs(np.diff(x)).max() + 1e-9)
         pk = sorted(range(1, len(P) - 1), key=lambda i: -P[i])[:1]; print(f'{k:7} {len(x)/SR:.2f}s centroid {int((P*h).sum()/P.sum()):5} peak {int(h[pk[0]]):5}', '/'.join(f'{int(v*100):2}' for v in b), f'seam {seam:.2f}' if l else '', 'max %.2f' % np.abs(x).max())
     for k in idx:
-        if k.startswith('on'): x, _, e = clips[k]; P = np.abs(np.fft.rfft(x)); q = lambda f: 20 * np.log10(P[max(0, round((f - 4) * len(x) / SR)):round((f + 4) * len(x) / SR) + 1].max()); print(k, 'harmonics dB from firing note:', [round(q(e['f'] * m) - q(e['f'])) for m in (1 / 3, .5, 1, 1.5, 2, 3, 4, 5)])
+        if k.startswith('on'): x, _, e = clips[k]; x = x[0]; P = np.abs(np.fft.rfft(x)); q = lambda f: 20 * np.log10(P[max(0, round((f - 4) * len(x) / SR)):round((f + 4) * len(x) / SR) + 1].max()); print(k, 'harmonics dB from crank note:', [round(q(e['f'] * m) - q(e['f'])) for m in (.5, 1, 2.5, 5, 7.5, 10, 15, 20)])

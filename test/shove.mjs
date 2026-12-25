@@ -1,0 +1,11 @@
+// Two people on one server: when one hits the other, both cars must feel it, once.
+import { createRoom } from '../src/shared/room.js'; import { clock } from '../src/shared/clock.js'; import { hydrate } from '../src/shared/track.js'; import * as S from '../src/shared/sim.js';
+let T = 0; clock.now = () => T; const seat = n => { const s = { token: n, name: n, color: null, player: null, got: [], ws: { open: true, queued: 0, send: d => { if (typeof d === 'string') { const m = JSON.parse(d); if (m.t === 'race') s.race = m; if (m.t === 'go') s.go = m.at; if (m.t === 'shove') s.got.push(m); if (m.t === 'hit') s.hits = (s.hits || 0) + 1; } } } }; return s; };
+const a = seat('Ann'), b = seat('Bob'), r = createRoom({ code: 'T', name: '' }, { urls: () => [], onKick() {}, onChange() {}, rules: { laps: 3, grid: 0 } }); for (const s of [a, b]) r.enter(s); r.message(a, { t: 'start' }); for (const s of [a, b]) r.message(s, { t: 'loaded' });
+const t = hydrate(a.race.track), mk = s => { const c = S.newCar(s.player.id); S.placeOnGrid(t, c, 0); s.c = c; }; mk(a); mk(b); while (!a.go || T < a.go + 20) { T += 16; r.tick(); }
+const put = (c, f, u) => { const s = Math.sin(c.yaw), k = Math.cos(c.yaw); c.x += s * f; c.z += k * f; c.vx = s * u; c.vz = k * u; c.speed = u; S.locate(t, c); }; put(b.c, 7, 20); put(a.c, 0, 45);
+const state = s => { const c = s.c, v = new DataView(new ArrayBuffer(31)); v.setUint8(0, 1); v.setUint32(1, T, true); [c.x, c.z, c.yaw, c.vx, c.vz, c.r].forEach((q, j) => v.setFloat32(5 + j * 4, q, true)); r.state(s, new Uint8Array(v.buffer)); };
+let sent = 0; for (let k = 0; k < 90; k++) { T += 1000 / 60; for (const s of [a, b]) { S.stepCar(t, s.c, { steer: 0, throttle: 0, brake: 0 }, 1 / 60); } state(a); state(b); r.tick();
+  const g = { ...b.c }, h = S.collide(a.c, g, true, false, sent > 0); if (h && !sent) { sent++; r.message(a, { t: 'touch', id: b.player.id, v: h.v, f: -5, along: h.v, jx: h.jx, jz: h.jz, x: h.x, z: h.z }); r.message(a, { t: 'touch', id: b.player.id, v: h.v, f: -5, along: h.v, jx: h.jx, jz: h.jz, x: h.x, z: h.z }); }
+  for (const m of b.got.splice(0)) { b.n = (b.n || 0) + 1; S.shove(b.c, m.jx, m.jz, m.x, m.z); } }
+console.log('Ann 45 ->', a.c.speed.toFixed(1), ' Bob 20 ->', b.c.speed.toFixed(1), ' shoves', b.n, ' reported', a.hits); process.exit(b.n === 1 && b.c.speed > 26 && a.c.speed < 36 ? 0 : 1);

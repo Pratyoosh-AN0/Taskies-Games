@@ -14,7 +14,7 @@ const db = () => new Promise((ok, no) => { try { const r = indexedDB.open('chalk
 const keep = async (k, x) => { try { (await db()).transaction('c', 'readwrite').objectStore('c').put(x, k); } catch {} };
 const recall = async ks => { try { const s = (await db()).transaction('c').objectStore('c'); return Promise.all(ks.map(k => new Promise(r => { const q = s.get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(); }))); } catch { return []; } };
 
-const ORDER = ['pass', 'leader', 'win', 'off', 'start', 'pit', 'lost', 'penalty', 'last', 'fastest', 'lock', 'contact', 'podium', 'out', 'dive', 'limits', 'worn', 'practice', 'spin'];
+const ORDER = ['pass', 'leader', 'win', 'off', 'start', 'lost', 'penalty', 'last', 'fastest', 'lock', 'contact', 'podium', 'dive', 'limits', 'practice', 'spin'];
 export const spoken = n => String(n || '').replace(/[^\p{L}\p{N} '.-]/gu, ' ').replace(/\s+/g, ' ').trim();
 // Gets every named line ready for this driver, most useful first.
 export async function learn(names) {
@@ -24,7 +24,7 @@ export async function learn(names) {
   if (!worker) { try { worker = new Worker('tts.js', { type: 'module' }); } catch { return status(state = 'fail'); } worker.onmessage = e => { const m = e.data; if (m.t === 'clip') { clips.set(m.id, m.x); keep(m.id, m.x); } else if (m.t === 'load') { if (m.label === 'model') status(state = 'load', m.p); } else if (m.t === 'ready') status(state = 'ready'); else { status(state = 'fail'); worker.terminate(); worker = null; asked.clear(); } }; worker.onerror = () => { status(state = 'fail'); worker = null; }; }
   worker.postMessage({ jobs });
 }
-const pick = (set, key) => { const n = set[key]?.length; if (!n) return -1; let i = Math.random() * n | 0; if (n > 1 && i === lastPick[key]) i = (i + 1) % n; lastPick[key] = i; return i; };
+const pick = (set, key) => { const l = (set[key] || []).map((t, i) => t ? i : -1).filter(i => i >= 0); if (!l.length) return -1; const m = l.filter(i => i !== lastPick[key]), i = (m.length ? m : l)[Math.random() * (m.length || l.length) | 0]; return lastPick[key] = i; };
 async function sound(id) {
   if (clips.has(id)) return snd.raw(clips.get(id), RATE); await stock(); const q = index?.[id]; return q ? snd.decode(blob.slice(q[0], q[0] + q[1])) : null;
 }

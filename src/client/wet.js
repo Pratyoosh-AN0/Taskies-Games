@@ -18,7 +18,7 @@ export class Wet {
   }
   // Turns a road material into wet asphalt. With a mirror it shows the scene upside down, smeared the way rough wet ground does.
   soak(m, amount = 1) {
-    const u = { mR: this.uR, mM: this.uM, mH: this.uH, mS: this.sky, wT: this.uT, wA: { value: amount } }, mir = this.mirror ? 1 : 0; m.onBeforeCompile = s => {
+    const u = { mR: this.uR, mM: this.uM, mH: this.uH, mS: this.sky, wT: this.uT, wA: { value: amount } }, mir = this.mirror ? 1 : 0; const was = m.onBeforeCompile, key = m.customProgramCacheKey?.() || ''; m.onBeforeCompile = s => { was?.call(m, s);
       Object.assign(s.uniforms, u); s.vertexShader = 'varying vec3 wP;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nwP=(modelMatrix*vec4(transformed,1.)).xyz;');
       s.fragmentShader = `varying vec3 wP;uniform sampler2D mR;uniform mat4 mM;uniform float mH,wT,wA;uniform vec3 mS;${HASH}\n` + s.fragmentShader.replace('#include <opaque_fragment>', `{
         vec3 V=normalize(cameraPosition-wP);float dist=length(cameraPosition-wP),pud=smoothstep(.42,.72,nn(wP.xz*.16)*.65+nn(wP.xz*.55)*.35),fr=.06+.94*pow(1.-clamp(V.y,0.,1.),3.6);
@@ -30,7 +30,7 @@ export class Wet {
         #endif
         outgoingLight=outgoingLight*mix(.62,.42,pud)+R*fr*mix(.55,1.25,pud)*wA;}
         #include <opaque_fragment>`);
-    }; m.customProgramCacheKey = () => 'wet' + mir; m.needsUpdate = true; return m;
+    }; m.customProgramCacheKey = () => 'wet' + mir + key; m.needsUpdate = true; return m;
   }
   // Renders the upside-down view before the real one.
   reflect(R, cam, y) {

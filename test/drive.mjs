@@ -1,13 +1,13 @@
-// Drives laps the way a person would at each level of driving help, including not steering at all.
-import { buildTrack } from '../src/shared/track.js'; import { PRESETS } from '../src/shared/presets.js'; import * as S from '../src/shared/sim.js';
-const A = { full: { brake: true, steer: true, tc: true, abs: true }, some: { tc: true, abs: true }, none: { tc: false, abs: false } }; let bad = 0;
+// Drives laps the way different people would. Holding the throttle and nothing else must NOT work.
+import { buildTrack } from '../src/shared/track.js'; import { PRESETS } from '../src/shared/presets.js'; import * as S from '../src/shared/sim.js'; let bad = 0;
+const late = (n, f) => { const q = []; return (...a) => { q.push(f(...a)); return q.length > n ? q.shift() : q[0]; }; };   // reaction time
+const press = (v, at = .3) => Math.abs(v) > at ? Math.sign(v) : 0;
 const drivers = {
-  'hands off, assisted': ['full', () => ({ steer: 0, throttle: 1, brake: 0 })],
-  'keyboard, assisted': ['full', (t, c, b) => { const s = S.botInput(t, c, b, [c]).steer; return { steer: Math.abs(s) > .35 ? Math.sign(s) : 0, throttle: 1, brake: 0 }; }],
-  'keyboard, standard': ['some', (t, c, b) => { const i = S.botInput(t, c, b, [c]); return { steer: Math.abs(i.steer) > .3 ? Math.sign(i.steer) : 0, throttle: i.throttle > .3 ? 1 : 0, brake: i.brake > .3 ? 1 : 0 }; }],
-  'smooth, pro': ['none', (t, c, b) => { const i = S.botInput(t, c, b, [c]); return { ...i, brake: Math.min(.88, i.brake), throttle: i.throttle * (1 - .65 * Math.abs(c.steer) * Math.max(0, 1 - c.speed / 42)) }; }],
-  'full pedals, pro': ['none', (t, c, b) => { const i = S.botInput(t, c, b, [c]); return { ...i, throttle: i.throttle > .3 ? 1 : 0, brake: i.brake > .3 ? 1 : 0 }; }] };
-for (const wet of [false, true]) for (const p of PRESETS) for (const [name, [aid, f]] of Object.entries(drivers)) {
-  const t = buildTrack(p.pts).track, c = S.newCar(1), b = { pace: .95, lane: 0, slip: 0, aggr: 0, def: 0 }, laps = []; S.placeOnGrid(t, c, 0); c.wet = wet; S.fit(c, 1, 1); let off = 0, slide = 0, lock = 0, hit = 0; for (let s = 0; s < 60 * 240 && laps.length < 3; s++) { S.stepCar(t, c, S.assist(t, c, f(t, c, b), A[aid]), 1 / 60); if (c.flags & 4) off++; if (c.flags & 2) slide++; if (c.flags & 16) lock++; if (c.hit > 3) hit++; if (S.advance(t, c)) laps.push(s / 60); }
-  const ok = laps.length === 3 || name === 'full pedals, pro'; if (!ok) bad++; console.log(ok ? 'ok ' : 'BAD', wet ? 'wet' : 'dry', p.name.padEnd(12), name.padEnd(20), 'laps', laps.map((x, i) => (x - (laps[i - 1] || 0)).toFixed(1)).join(' ').padEnd(17), `off ${(off / 60).toFixed(1)}s slide ${(slide / 60).toFixed(1)}s lock ${(lock / 60).toFixed(1)}s walls ${hit}`);
-} process.exit(bad ? 1 : 0);
+  'just holds the throttle': [false, () => ({ steer: 0, throttle: 1, brake: 0 })],
+  'smooth, gamepad': [true, (t, c, b) => S.botInput(t, c, b, [c])],
+  'keyboard, careful': [true, late(5, (t, c, b) => { const i = S.botInput(t, c, b, [c]); return { steer: press(i.steer), throttle: i.throttle > .2 ? 1 : 0, brake: i.brake > .3 ? 1 : 0 }; })],
+  'keyboard, foot flat': [null, late(5, (t, c, b) => { const i = S.botInput(t, c, b, [c]); return { steer: press(i.steer), throttle: i.throttle > 0 ? 1 : 0, brake: i.brake > .3 ? 1 : 0 }; })] };
+for (const wet of [false, true]) for (const p of PRESETS) for (const [name, [must, f]] of Object.entries(drivers)) {
+  const t = buildTrack(p.pts).track, c = S.newCar(1), b = { pace: name[0] === 's' ? .97 : .9, lane: 0, slip: 0, aggr: 0, def: 0 }, laps = []; S.placeOnGrid(t, c, 0); c.wet = wet; let still = 0, off = 0, slide = 0, lock = 0, hit = 0, back = 0, ang = 0, spun = 0; for (let s = 0; s < 60 * 260 && laps.length < 3; s++) { S.stepCar(t, c, f(t, c, b), 1 / 60); still = Math.abs(c.speed) < 3 && s > 120 || Math.sin(c.yaw) * c.cx + Math.cos(c.yaw) * c.cz < -.2 ? still + 1 : 0; if (still > 90 && must !== false) { S.recover(t, c); back++; still = 0; } if (c.flags & 4) off++; if (c.flags & 2) slide++; if (c.flags & 16) lock++; if (c.hit > 3) hit++; const a = Math.abs(c.sr); if (c.speed > 8) ang = Math.max(ang, a); if (a > 1 && Math.hypot(c.vx, c.vz) > 6) spun++; if (S.advance(t, c)) laps.push(s / 60); if (![c.x, c.z, c.r].every(Number.isFinite)) { console.log('NaN'); bad++; break; } }
+  const done = laps.length === 3, ok = must === null || (must ? done && off < 60 * 6 : !(done && off < 600 && hit < 5)); if (!ok) bad++; console.log(ok ? 'ok ' : 'BAD', wet ? 'wet' : 'dry', p.name.padEnd(10), name.padEnd(24), 'laps', laps.map((x, i) => (x - (laps[i - 1] || 0)).toFixed(1)).join(' ').padEnd(17), `off ${(off / 60).toFixed(1)}s slide ${(slide / 60).toFixed(1)}s most ${(ang * 57.3).toFixed(0)}° spun ${(spun / 60).toFixed(1)}s lock ${(lock / 60).toFixed(1)}s walls ${hit} put back ${back}`);
+} console.log(bad ? bad + ' problems' : 'ok'); process.exit(bad ? 1 : 0);

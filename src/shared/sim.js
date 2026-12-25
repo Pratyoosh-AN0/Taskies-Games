@@ -1,25 +1,21 @@
 // Car physics. The same code drives your car on your device and the bots on the host.
-import { HALF, F_BRAKE, F_SLIDE, F_OFF, F_PIT, F_LOCK, F_BOOST } from './const.js';
+// Four tyres on two axles, each with a limit to share between turning, braking and power. Ask one
+// axle for too much and it lets go: the nose washes wide, or the tail steps out and you catch it.
+import { HALF, F_BRAKE, F_SLIDE, F_OFF, F_SAFE, F_LOCK, F_BOOST } from './const.js';
 
 // Downforce grows with speed squared, so fast corners hold more grip than slow ones and the
 // brakes bite hardest at the top end.
-export const VMAX = 88, LAT_A = 19.5, LAT_B = .0047, BRAKE_A = 20, BRAKE_B = .0045, PIT_V = 22;
-const POWER = 900, DRAG = POWER / VMAX ** 3, THRUST = 13.5, WALL = 1.05;
+export const VMAX = 88, LAT_A = 19.5, LAT_B = .0047, BRAKE_A = 20, BRAKE_B = .0045;
+const POWER = 900, DRAG = POWER / VMAX ** 3, THRUST = 14.5, SUB = 3;
+const AF = 1.67, AR = 1.43, KZ = 2.1, PF = .105, PR = .085;   // axles from the middle, turning inertia, slip angle where each axle peaks
+export const HL = 2.62, HW = .97;                             // half the car's length and width
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
-
-/* ---------- tyres ---------- */
-export const TYRES = [{ k: 'S', name: 'Soft', mu: 1.035, life: 7000, color: '#ff3b4e' }, { k: 'M', name: 'Medium', mu: 1, life: 11000, color: '#ffd21f' }, { k: 'H', name: 'Hard', mu: .968, life: 18000, color: '#ffffff' }];
-export const WET = .9;   // a soaked road holds this much of a dry one
-export function tyreGrip(c) {
-  const wet = c.wet ? WET : 1; if (!c.wm) return TYRES[c.ty].mu * wet;
-  const w = c.w, heat = (c.temp - 98) / 100;
-  return wet * TYRES[c.ty].mu * (1 - .055 * Math.min(w, 1) - .3 * Math.max(0, Math.min(w, 1.35) - .75)) * (1 - Math.min(.09, heat * heat * .8));
-}
-export function fit(c, ty, wm = c.wm) { c.ty = ty; c.wm = wm; c.w = 0; c.wt = [0, 0, 0, 0]; c.temp = 82; c.mu = tyreGrip(c); }
+export const WET = .88;   // a soaked road holds this much of a dry one
+// Grip against slip: rises to a peak, then falls away gently so a slide can be held.
+const grab = x => { const a = Math.abs(x), g = a < 1 ? a * (1.5 - .5 * a * a) : Math.max(.8, 1 - .055 * (a - 1)); return x < 0 ? -g : g; };
 
 export function newCar(id) {
-  const c = { id, x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, r: 0, steer: 0, i: 0, f: 0, d: 0, slope: 0, speed: 0, flags: 0, hit: 0, prog: 0, pi: 0, ers: .8, pit: 0, box: false, next: 1, pen: 0, hold: 0, wm: 0, slot: 0, latG: 0, lonG: 0 };
-  fit(c, 1); return c;
+  return { id, x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, r: 0, steer: 0, gas: 0, brk: 0, i: 0, f: 0, d: 0, slope: 0, speed: 0, flags: 0, hit: 0, prog: 0, pi: 0, ers: .8, pen: 0, slot: 0, safe: 0, mu: 1, ax: 0, sr: 0, latG: 0, lonG: 0 };
 }
 // Nearest point on the centre line, searched only around where the car just was.
 export function locate(t, c, wide) {
@@ -46,111 +42,79 @@ export function advance(t, c) {
 export function placeOnGrid(t, c, slot) {
   const back = 9 + slot * 8, n = t.n, i = ((Math.round(-back / t.ds) % n) + n) % n, side = slot % 2 ? 2.6 : -2.6;
   c.x = t.x[i] - t.tz[i] * side; c.z = t.z[i] + t.tx[i] * side; c.yaw = Math.atan2(t.tx[i], t.tz[i]);
-  c.vx = c.vz = c.r = c.steer = c.speed = c.hit = 0; c.i = i; locate(t, c); c.pi = (c.i + c.f) * t.ds; c.prog = c.pi - t.len; c.slot = slot;
+  c.vx = c.vz = c.r = c.steer = c.gas = c.brk = c.ax = c.sr = c.speed = c.hit = 0; c.i = i; locate(t, c); c.pi = (c.i + c.f) * t.ds; c.prog = c.pi - t.len; c.slot = slot;
 }
 export function recover(t, c) {
-  const i = c.i; c.x = t.x[i]; c.z = t.z[i]; c.yaw = Math.atan2(t.tx[i], t.tz[i]); c.vx = t.tx[i] * 8; c.vz = t.tz[i] * 8; c.r = 0; locate(t, c);
+  const i = c.i; c.x = t.x[i]; c.z = t.z[i]; c.yaw = Math.atan2(t.tx[i], t.tz[i]); c.vx = t.tx[i] * 8; c.vz = t.tz[i] * 8; c.r = c.sr = 0; c.safe = 2.5; locate(t, c);
 }
 
 /* ---------- driving ---------- */
-// inp: steer, throttle, brake, boost, and the driver aids `tc` (traction control) and `abs`, on unless false.
+export const inGravel = (t, c) => t.gk[c.i] > .5 && c.d * t.gs[c.i] > HALF + 3;
+// inp: steer, throttle, brake, boost. Nothing here drives for you.
 export function stepCar(t, c, inp, dt, tow = 0) {
-  if (c.merge > 0) c.merge -= dt; const lane = c.pit >= 2, off = !lane && Math.abs(c.d) > HALF + .5, mu = c.mu = tyreGrip(c), grip = (off ? .5 : 1) * mu;
-  const st = clamp(inp.steer, -1, 1), rate = (Math.abs(st) < Math.abs(c.steer) || st * c.steer < 0 ? 10 : 5.6) * dt;
-  c.steer += clamp(st - c.steer, -rate, rate);
-  let sx = Math.sin(c.yaw), cz = Math.cos(c.yaw), u = c.vx * sx + c.vz * cz, w = -c.vx * cz + c.vz * sx;
-  let brake = inp.brake, gas = brake > .05 ? 0 : inp.throttle; const au = Math.abs(u), turn = Math.abs(c.steer), slow = clamp(1 - au / 42, 0, 1);
-  // Past the limit the front wheels lock: less stopping, hardly any steering, and a scrubbed tyre.
-  const lock = inp.abs === false && brake > .9 && u > 9 && !off; if (lock) brake = .8;
-  // Off-throttle and trail braking help the nose in; power pushes it wide.
-  let lat = (LAT_A + LAT_B * u * u) * grip * (1 - .05 * tow); const front = lat * Math.sqrt(1 - (.52 * brake) ** 2) * (lock ? .38 : 1 - .06 * gas * slow);
-  const target = -c.steer * Math.sign(u || 1) * Math.min(au / 6.8, front * 1.03 / Math.max(au, 1));
-  c.r += (target - c.r) * Math.min(1, (10 + 3 * brake) * dt);
-  // Too much power out of a slow corner spins the rear tyres. Traction control trims the throttle instead.
-  let spin = 0; const ask = gas * slow * turn; if (inp.tc === false) spin = clamp((ask - .3) * 2.2, 0, 1); else gas *= 1 - .35 * slow * turn * (mu < .95 ? 1.4 : 1);
-  if (spin) c.r += -Math.sign(c.steer) * spin * 3.4 * dt; c.yaw += c.r * dt;
-  const boost = inp.boost && c.ers > .01 && gas > .5 && u > 15 && !lane;
-  let a = 0;
-  if (gas > 0) a += gas * Math.min(THRUST * grip * (1 - .3 * spin), POWER * (1 + tow * .2 + (boost ? .2 : 0)) / Math.max(u, 1));
-  else if (u > 1) a -= 2.2;
-  a -= DRAG * (1 - tow * .2) * u * au + c.slope * 6 * (sx * c.cx + cz * c.cz) + (off ? .2 * u : 0) + .028 * Math.abs(c.r * u);
-  if (brake) { if (u > .6) a -= (BRAKE_A + BRAKE_B * u * u) * grip * brake; else a -= u > -7 ? 7 * brake : 0; }
-  c.ers = clamp(c.ers + (boost ? -dt / 8 : brake > .2 && u > 12 ? dt / 7 * brake : gas ? dt / 60 : dt / 22), 0, 1);
-  // Turn the velocity with the car, keeping whatever the tyres can't hold as a slide.
-  sx = Math.sin(c.yaw); cz = Math.cos(c.yaw); u = c.vx * sx + c.vz * cz; w = -c.vx * cz + c.vz * sx;
-  const nu = u + a * dt; if (brake && u > 0 && nu < 0) u = 0; else u = nu;
-  if (!gas && !brake && Math.abs(u) < .4) u = 0;
-  const hold = lat * (1.12 - .5 * spin) * dt; w = Math.abs(w) <= hold ? 0 : w - Math.sign(w) * hold; const slide = Math.abs(w) > 1.2; if (slide && u > 0) u -= Math.min(u, Math.abs(w) * .5 * dt);
-  c.vx = sx * u - cz * w; c.vz = cz * u + sx * w;
-  c.x += c.vx * dt; c.z += c.vz * dt; locate(t, c); c.hit = 0;
-  const right = c.d > 0, lim = (right ? t.lr[c.i] : t.ll[c.i]) - WALL, over = Math.abs(c.d) - lim;
-  if (over > 0) {
-    const nx = right ? -c.cz : c.cz, nz = right ? c.cx : -c.cx, vn = c.vx * nx + c.vz * nz;
-    c.x -= nx * over; c.z -= nz * over; c.d -= right ? over : -over;
-    if (vn > 0) {
-      c.vx -= nx * vn * 1.25; c.vz -= nz * vn * 1.25; const k = 1 - Math.min(.35, vn * .022); c.vx *= k; c.vz *= k; c.hit = vn;
-      const along = Math.sin(c.yaw) * c.cx + Math.cos(c.yaw) * c.cz, ty = Math.atan2(c.cx * Math.sign(along || 1), c.cz * Math.sign(along || 1));
-      let e = ty - c.yaw; e = Math.atan2(Math.sin(e), Math.cos(e)); c.yaw += e * Math.min(1, .05 + vn * .02);
-    }
+  if (c.safe > 0) c.safe -= dt; const off = Math.abs(c.d) > HALF + .5, sand = off && inGravel(t, c), grip = (c.mu = c.wet ? WET : 1) * (sand ? .46 : off ? .55 : 1), h = dt / SUB;
+  // Hands and feet take time to move, which is also what makes a keyboard usable.
+  const st = clamp(inp.steer, -1, 1), back = Math.abs(st) < Math.abs(c.steer) || st * c.steer < 0, rs = (back ? 9 : 4.6) * dt; c.steer += clamp(st - c.steer, -rs, rs);
+  const wantB = clamp(inp.brake, 0, 1), wantG = wantB > .05 ? 0 : clamp(inp.throttle, 0, 1); c.gas += clamp(wantG - c.gas, -12 * dt, 4.5 * dt); c.brk += clamp(wantB - c.brk, -12 * dt, 6.5 * dt);
+  const boost = inp.boost && c.ers > .01 && c.gas > .5 && c.speed > 15; let u = 0, v = 0, ax = 0, lock = 0, spin = 0, sr = 0, fy = 0;
+  for (let q = 0; q < SUB; q++) {
+    const s = Math.sin(c.yaw), k = Math.cos(c.yaw); u = c.vx * s + c.vz * k; v = c.vx * k - c.vz * s; const au = Math.abs(u), N = (LAT_A + LAT_B * u * u) * grip * (1 - .05 * tow);
+    // Weight moves forward under braking and back under power.
+    const F = clamp(.46 - c.ax * .0042, .34, .64), Nf = N * F, Nr = N * (1 - F) * 1.15;
+    ax = 0; let fb = 0, rx = 0;
+    if (c.brk > .01) { if (u > .5) { const B = (BRAKE_A + BRAKE_B * u * u) * grip * c.brk; fb = B * .63; rx = -B * .37; } else rx = u > -7 ? -7 * c.brk : 0; }
+    else if (c.gas > .01) rx = c.gas * Math.min(THRUST, POWER * (1 + tow * .2 + (boost ? .2 : 0)) / Math.max(u, 1)); else if (u > 1) rx = -2.4;
+    // What is left for turning once the pedals have taken their share.
+    lock = u > 6 && fb > Nf && Math.abs(c.steer) > .5 ? 1 : 0; const useF = Math.min(1, fb / Nf), latF = lock ? .36 : Math.max(.44, Math.sqrt(1 - useF * useF * .92));
+    const over = rx > 0 ? rx / Nr : 0; spin = clamp((over - .9) * 3, 0, 1); if (rx > 0) rx = Math.min(rx, Nr * (1 - .12 * spin)); const useR = Math.min(1, Math.abs(rx) / Nr) * (rx > 0 ? .78 : .7), latR = Math.max(rx > 0 ? .5 : .66, Math.sqrt(1 - useR * useR));
+    // The front wheels follow the road by themselves, like a real caster. Steering asks for slip on top.
+    const vf = v + AF * c.r, bf = Math.atan2(vf, Math.max(au, 3)), delta = clamp(bf - Math.sign(u || 1) * c.steer * PF * 1.15, -.44, .44), Ff = -Nf * latF * grab((bf - delta) / PF);
+    sr = Math.atan2(v - AR * c.r, Math.max(au, 3)); const Fr = -Nr * latR * grab(sr / PR); fy = Ff * Math.cos(delta) + Fr;
+    ax = rx - fb - Ff * Math.sin(delta) * Math.sign(u || 1) - DRAG * (1 - tow * .2) * u * au - c.slope * 6 * (s * c.cx + k * c.cz) - (sand ? .5 * u : off ? .2 * u : 0);
+    // Crawling, a car simply goes where the wheels point.
+    const go = smooth((au - 2) / 5); let nu = u + ax * h; if (c.brk > .01 && u > 0 && nu < 0) nu = 0; if (c.gas < .01 && c.brk < .01 && Math.abs(nu) < .4) nu = 0;
+    c.r += (AF * Ff * Math.cos(delta) - AR * Fr) / KZ * h * go; c.r *= 1 - .9 * h; if (go < 1) c.r += (-u * Math.tan(c.steer * .34) / (AF + AR) - c.r) * Math.min(1, 14 * h) * (1 - go);
+    const dv = (au < 2 ? 0 : fy) * h; let nv = v + dv; if (go < 1) nv *= 1 - Math.min(1, 14 * h) * (1 - go); if (Math.abs(nv) > Math.abs(v) + 2 * Math.abs(dv)) nv = v;
+    c.vx = s * nu + k * nv; c.vz = k * nu - s * nv; c.yaw += c.r * h; c.x += c.vx * h; c.z += c.vz * h; c.ax += (ax - c.ax) * Math.min(1, 9 * h);
   }
-  c.speed = u; c.latG += (c.r * u / 9.8 - c.latG) * Math.min(1, dt * 10); c.lonG += (a / 9.8 - c.lonG) * Math.min(1, dt * 10);
-  if (c.wm && !lane) {
-    const load = Math.min(1.2, Math.abs(c.r * u) / (LAT_A + LAT_B * u * u)), d = Math.abs(u) * dt / TYRES[c.ty].life * c.wm * (.72 + .55 * load * load + (lock ? 5 : 0) + (slide ? 2.5 : 0) + spin * 3 + (off ? .6 : 0)); c.w += d;
-    const out = c.r > 0 ? 1 : -1, s = load * .7;   // the outside tyres and the braking or driving axle work hardest
-    c.wt[0] += d * (1 - s * out + .25 * brake); c.wt[1] += d * (1 + s * out + .25 * brake); c.wt[2] += d * (1 - s * out + .2 * gas); c.wt[3] += d * (1 + s * out + .2 * gas);
-    c.temp += (74 + 30 * load + 14 * brake + (slide || lock ? 34 : 0) + spin * 30 + c.w * 8 - c.temp) * dt / 7;
-  }
-  c.flags = (brake > .2 ? F_BRAKE : 0) | (slide || spin > .3 ? F_SLIDE : 0) | (off ? F_OFF : 0) | (c.pit || c.merge > 0 ? F_PIT : 0) | (lock ? F_LOCK : 0) | (boost ? F_BOOST : 0);
+  c.ers = clamp(c.ers + (boost ? -dt / 8 : c.brk > .2 && u > 12 ? dt / 7 * c.brk : c.gas > .1 ? dt / 60 : dt / 22), 0, 1);
+  locate(t, c); wall(t, c); c.speed = c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw); c.sr = sr;
+  c.latG += (fy / 9.8 - c.latG) * Math.min(1, dt * 10); c.lonG += (ax / 9.8 - c.lonG) * Math.min(1, dt * 10);
+  const slide = c.speed > 5 && (Math.abs(sr) > PR * 1.7 || spin > .35 && Math.abs(c.steer) > .3); c.flags = (c.brk > .2 ? F_BRAKE : 0) | (slide ? F_SLIDE : 0) | (off ? F_OFF : 0) | (c.safe > 0 ? F_SAFE : 0) | (lock ? F_LOCK : 0) | (boost ? F_BOOST : 0);
 }
 
-/* ---------- pit lane ---------- */
-// The lane runs beside the start straight. Once you ask for a stop the car drives itself through:
-// it slows for the entry, holds the limit, stops in its box, changes tyres and rejoins.
-const rel = (t, c) => { let s = (c.i + c.f) * t.ds; return s > t.len / 2 ? s - t.len : s; };
-export const boxAt = (t, slot) => t.pit.from + 40 + slot * t.pit.gap;
-export function pitInput(t, c, dt) {
-  const P = t.pit; if (!P || (!c.pit && !c.box)) return null; const s = rel(t, c), u = Math.max(0, c.speed);
-  if (c.pit < 2) {
-    if (s > P.from + 14 || s < P.from - 190) { c.pit = 0; return null; } const go = P.from - s, v = Math.sqrt(PIT_V ** 2 + 2 * 21 * Math.max(0, go));
-    if (go > 45 && u < v - 1) return null; c.pit = 1; if (go <= 0) { c.pit = 2; c.box = false; }
-    return { ...aim(t, c, P.side * (HALF - 2.2) * smooth(1 - go / 60)), ...pace(u, v) };
-  }
-  const box = boxAt(t, c.slot), left = box - s;
-  if (c.pit === 2) {
-    if (left < .5 && u < 1.2 || left < -1) { c.pit = 3; c.hold = 2.1 + Math.abs(Math.sin(c.slot * 7 + c.prog)) * .7 + c.pen; c.held = c.hold; }
-    return { ...aim(t, c, P.side * (P.lane + (P.box - P.lane) * smooth(1 - (left - 4) / 13))), ...pace(u, Math.min(PIT_V, Math.sqrt(2 * 9 * Math.max(0, left - .2)) + .4)) };
-  }
-  if (c.pit === 3) { c.vx = c.vz = c.r = 0; c.hold -= dt; if (c.hold <= 0) { fit(c, c.next); c.pit = 4; c.served = true; } return { steer: 0, throttle: 0, brake: 1 }; }
-  if (s > P.to) { c.pit = 0; c.merge = 2.5; return null; }   // nobody can hit you while you get up to speed
-  return { ...aim(t, c, P.side * (P.lane * (1 - smooth((s - P.to + 32) / 32)) + (P.box - P.lane) * smooth(1 - (s - box) / 13))), ...pace(u, s > P.to - 34 ? 60 : PIT_V) };
+/* ---------- hitting things ---------- */
+// A push (jx, jz) at a point (px, pz) moves the car and turns it.
+export function shove(c, jx, jz, px, pz, turn = .75) { c.vx += jx; c.vz += jz; const rx = px - c.x, rz = pz - c.z; c.r = clamp(c.r + (rz * jx - rx * jz) / KZ * turn, -7, 7); }
+const spinAt = (c, px, pz) => [c.vx + c.r * (pz - c.z), c.vz - c.r * (px - c.x)];   // how fast that point of the car is moving
+// The corner that went furthest into the barrier takes the blow: hit it nose first and the car stops,
+// brush it and the car scrapes along, clip it with the tail and it snaps round.
+function wall(t, c) {
+  c.hit = 0; const lx = -c.cz, lz = c.cx, s = Math.sin(c.yaw), k = Math.cos(c.yaw), R = t.lr[c.i], L = t.ll[c.i]; let worst = 0, side = 0, px = 0, pz = 0;
+  for (const a of [-HL, HL]) for (const b of [-HW, HW]) { const ox = s * a + k * b, oz = k * a - s * b, d = c.d + ox * lx + oz * lz, over = d > 0 ? d - R : -d - L; if (over > worst) { worst = over; side = d > 0 ? 1 : -1; px = c.x + ox; pz = c.z + oz; } }
+  if (!side) return; const nx = lx * side, nz = lz * side; c.x -= nx * worst; c.z -= nz * worst; c.d -= side * worst; px -= nx * worst; pz -= nz * worst;
+  const [wx, wz] = spinAt(c, px, pz), vn = wx * nx + wz * nz; if (vn <= 0) return; const arm = (pz - c.z) * nx - (px - c.x) * nz, j = vn * (1.22) / (1 + arm * arm / KZ), tx = -nz, tz = nx, vt = wx * tx + wz * tz, f = clamp(-vt * .3, -j * .32, j * .32);
+  shove(c, -nx * j + tx * f, -nz * j + tz * f, px, pz, .55); c.r *= .86; c.hit = vn; c.hx = px; c.hz = pz;
 }
-const pace = (u, v) => ({ throttle: u < v - .4 ? 1 : u < v ? .3 : 0, brake: u > v + .5 ? clamp((u - v) / 3, .15, 1) : 0 });
-// Steering that heads for an offset `d` from the centre line a little way ahead.
-export function aim(t, c, d, reach = 0) {
-  const u = Math.max(c.speed, 0), Ld = reach || 9 + u * .3, k = Math.round(c.i + c.f + Ld / t.ds) % t.n, gx = t.x[k] - t.tz[k] * d - c.x, gz = t.z[k] + t.tx[k] * d - c.z; let e = Math.atan2(gx, gz) - c.yaw; e = Math.atan2(Math.sin(e), Math.cos(e));
-  const cap = Math.min(Math.max(u, 1) / 6.8, (LAT_A + LAT_B * u * u) * (c.mu || 1) / Math.max(u, 1)); return { steer: clamp(-(2 * Math.max(u, 4) * Math.sin(e) / Ld) / cap, -1, 1) };
-}
-
-/* ---------- other cars ---------- */
-const ghosted = (a, b) => (a.flags | b.flags) & F_PIT || a.pit || b.pit;
-// Pushes car a out of car b. Each side only ever moves itself, so it works across the network.
-export function bump(a, b, half) {
-  const dx = a.x - b.x, dz = a.z - b.z; if (dx * dx + dz * dz > 36 || Math.abs(a.y - b.y) > 3 || ghosted(a, b)) return 0;
-  const as = Math.sin(a.yaw) * 1.35, ac = Math.cos(a.yaw) * 1.35, bs = Math.sin(b.yaw) * 1.35, bc = Math.cos(b.yaw) * 1.35; let hit = 0;
-  for (let p = -1; p <= 1; p += 2) for (let q = -1; q <= 1; q += 2) {
-    const x = a.x + as * p - b.x - bs * q, z = a.z + ac * p - b.z - bc * q, d = Math.hypot(x, z);
-    if (d < 2.05 && d > .001) {
-      const nx = x / d, nz = z / d, o = (2.05 - d) * half * .7; a.x += nx * o; a.z += nz * o;
-      const vn = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
-      if (vn < 0) { a.vx -= nx * vn * .62; a.vz -= nz * vn * .62; hit = Math.max(hit, -vn); }
-    }
-  }
-  return hit;
+const free = (a, b) => (a.flags | b.flags) & F_SAFE || a.safe > 0 || b.safe > 0;
+// Two solid rectangles. Finds the shallowest way apart and the point where they meet, then works out
+// the blow. `ma` and `mb` say which of the two cars this device is allowed to move.
+export function collide(a, b, ma = true, mb = false, soft = false) {
+  const dx = a.x - b.x, dz = a.z - b.z; if (dx * dx + dz * dz > 32 || Math.abs(a.y - b.y) > 2.2 || free(a, b)) return null;
+  const as = Math.sin(a.yaw), ac = Math.cos(a.yaw), bs = Math.sin(b.yaw), bc = Math.cos(b.yaw); let deep = 1e9, nx = 0, nz = 0;
+  for (const [x, z] of [[as, ac], [ac, -as], [bs, bc], [bc, -bs]]) { const ra = HL * Math.abs(as * x + ac * z) + HW * Math.abs(ac * x - as * z), rb = HL * Math.abs(bs * x + bc * z) + HW * Math.abs(bc * x - bs * z), d = dx * x + dz * z, o = ra + rb - Math.abs(d); if (o <= 0) return null; if (o < deep) { deep = o; const g = d < 0 ? -1 : 1; nx = x * g; nz = z * g; } }
+  let px = 0, pz = 0, n = 0; const inside = (o, os, oc, x, z) => { const X = x - o.x, Z = z - o.z; return Math.abs(X * os + Z * oc) <= HL + .02 && Math.abs(X * oc - Z * os) <= HW + .02; };
+  for (const e of [-HL, HL]) for (const w of [-HW, HW]) { let x = a.x + as * e + ac * w, z = a.z + ac * e - as * w; if (inside(b, bs, bc, x, z)) { px += x; pz += z; n++; } x = b.x + bs * e + bc * w; z = b.z + bc * e - bs * w; if (inside(a, as, ac, x, z)) { px += x; pz += z; n++; } }
+  if (n) { px /= n; pz /= n; } else { px = (a.x + b.x) / 2; pz = (a.z + b.z) / 2; }
+  const push = Math.min(deep, .5) * (ma && mb ? .5 : .55); if (ma) { a.x += nx * push; a.z += nz * push; } if (mb) { b.x -= nx * push; b.z -= nz * push; }
+  const [ax, az] = spinAt(a, px, pz), [bx, bz] = spinAt(b, px, pz), rx = ax - bx, rz = az - bz, vn = rx * nx + rz * nz, out = { v: Math.max(0, -vn), x: px, z: pz, jx: 0, jz: 0, f: dx * b.cx + dz * b.cz };
+  if (vn >= 0 || soft) return out; const aa = (pz - a.z) * nx - (px - a.x) * nz, ab = (pz - b.z) * nx - (px - b.x) * nz, j = -vn * (vn < -2 ? 1.28 : 1) / (2 + (aa * aa + ab * ab) / KZ * .75), tx = -nz, tz = nx, vt = rx * tx + rz * tz, f = clamp(-vt * .25, -j * .3, j * .3);
+  out.jx = nx * j + tx * f; out.jz = nz * j + tz * f; if (ma) shove(a, out.jx, out.jz, px, pz); if (mb) shove(b, -out.jx, -out.jz, px, pz); return out;
 }
 // For the stewards: how hard two cars met, and how far a is ahead of b along the road.
 export function touch(a, b) {
-  const dx = a.x - b.x, dz = a.z - b.z; if (dx * dx + dz * dz > 27 || Math.abs(a.y - b.y) > 3 || ghosted(a, b)) return null;
-  const f = dx * b.cx + dz * b.cz, side = Math.abs(a.d - b.d); if (Math.abs(f) > 4.7 || side > 1.8) return null;
+  const dx = a.x - b.x, dz = a.z - b.z; if (dx * dx + dz * dz > 34 || Math.abs(a.y - b.y) > 3 || free(a, b)) return null;
+  const f = dx * b.cx + dz * b.cz, side = Math.abs(a.d - b.d); if (Math.abs(f) > 5.5 || side > 2.1) return null;
   const l = Math.hypot(dx, dz) || 1; return { v: -((a.vx - b.vx) * dx + (a.vz - b.vz) * dz) / l, f, along: -Math.sign(f) * ((a.vx - b.vx) * b.cx + (a.vz - b.vz) * b.cz) };
 }
 export function towFrom(a, others) {
@@ -161,13 +125,12 @@ export function towFrom(a, others) {
   }
   return best;
 }
-export function safeSpeed(t, c, ahead) { const k = (c.i + c.f) + Math.max(0, c.speed) * ahead / t.ds, i = Math.floor(k); return (t.v[i % t.n] + (t.v[(i + 1) % t.n] - t.v[i % t.n]) * (k - i)) * Math.sqrt(Math.min(1.03, c.mu || 1)); }
-// Driver aids for people: brakes for the corner, and turns in gently to hold the lane you chose.
-export function assist(t, c, inp, on) {
-  if (on.brake) { const v = safeSpeed(t, c, .12) * .985, over = c.speed - v; if (over > 1.2) { inp.brake = Math.max(inp.brake, Math.min(1, over / 5)); inp.throttle = 0; } else if (over > 0) inp.throttle = Math.min(inp.throttle, .3); }
-  // Hands off, it follows the racing line by itself. Steer, and it only takes the edge off, so the car goes where you point it.
-  if (on.steer && c.speed > 6 && Math.abs(c.d) < HALF + 4) { const idle = 1 - Math.min(1, Math.abs(inp.steer) * 1.6), k = Math.round(c.i + c.f + (9 + c.speed * .3) / t.ds) % t.n, keep = clamp(c.d, 1.3 - HALF, HALF - 1.3); inp.steer = clamp(inp.steer + aim(t, c, keep + (t.line[k] - keep) * .5 * idle).steer * (.7 + .3 * idle), -1, 1); }
-  inp.tc = on.tc; inp.abs = on.abs; return inp;
+export function safeSpeed(t, c, ahead) { const k = (c.i + c.f) + Math.max(0, c.speed) * ahead / t.ds, i = Math.floor(k); return (t.v[i % t.n] + (t.v[(i + 1) % t.n] - t.v[i % t.n]) * (k - i)) * Math.sqrt(c.mu || 1); }
+// Steering that heads for an offset `d` from the centre line a little way ahead.
+export function aim(t, c, d, reach = 0) {
+  const u = Math.max(c.speed, 0), Ld = reach || 9 + u * .3, k = Math.round(c.i + c.f + Ld / t.ds) % t.n, gx = t.x[k] - t.tz[k] * d - c.x, gz = t.z[k] + t.tx[k] * d - c.z, go = Math.hypot(c.vx, c.vz) > 6 && u > 5 ? Math.atan2(c.vx, c.vz) : c.yaw; let e = Math.atan2(gx, gz) - go; e = Math.atan2(Math.sin(e), Math.cos(e));
+  if (Math.abs(e) > 1.7) return { steer: -Math.sign(e) }; const cap = Math.min(Math.max(u, 1) / 8.5, (LAT_A + LAT_B * u * u) * (c.mu || 1) / Math.max(u, 1)), y = clamp((2 * Math.max(u, 4) * Math.sin(e) / Ld * 1.04 + (u > 9 ? (2 * u * Math.sin(e) / Ld - c.r) * .22 : 0)) / cap, -1.1, 1.1), a = Math.abs(y);
+  return { steer: clamp(-Math.sign(y) * a * (.62 + .3 * a * a * a), -1, 1) };
 }
 
 /* ---------- bots ---------- */
@@ -176,7 +139,7 @@ export function assist(t, c, inp, on) {
 export function botInput(t, c, bot, others) {
   const u = Math.max(c.speed, 0), n = t.n, ac = t.cn.length ? t.cn[t.nx[c.i]] : null, gap = ac ? ((ac[0] - c.i + n) % n) * t.ds : 999, inside = ac ? ac[1] : 1, A = bot.aggr ?? .4;
   let ahead = null, af = 40, behind = null, bf = -26;
-  for (const o of others) { if (o === c || Math.abs(o.y - c.y) > 3 || o.pit || o.flags & F_PIT) continue; const f = (o.x - c.x) * c.cx + (o.z - c.z) * c.cz, s = Math.abs(o.d - c.d); if (s > 9) continue; if (f > 1 && f < af) { af = f; ahead = o; } if (f < 0 && f > bf) { bf = f; behind = o; } }
+  for (const o of others) { if (o === c || Math.abs(o.y - c.y) > 3 || o.flags & F_SAFE) continue; const f = (o.x - c.x) * c.cx + (o.z - c.z) * c.cz, s = Math.abs(o.d - c.d); if (s > 9) continue; if (f > 1 && f < af) { af = f; ahead = o; } if (f < 0 && f > bf) { bf = f; behind = o; } }
   if (ac && bot.ck !== t.nx[c.i]) { bot.ck = t.nx[c.i]; bot.plan = 0; bot.late = 1; bot.rolled = false; bot.wide = Math.random() < (bot.push ?? .3); }
   if (ac && !bot.rolled && gap < 60 + u * 1.3 && !bot.done && !bot.tame) {
     const R = Math.random(), pressed = behind && bf > -14; bot.rolled = true;
@@ -188,7 +151,7 @@ export function botInput(t, c, bot, others) {
   if (bot.plan === 1) { want = inside * (HALF - 1.5); room = 0; } else if (bot.plan === 2) want = -inside * (HALF - 1.6); else if (bot.plan === 3) want = gap > 40 ? inside * (HALF - 2.6) : want * .5 + inside * (HALF - 2.6) * .5;
   let v = safeSpeed(t, c, .1) * bot.pace * (gap > 12 ? bot.late || 1 : 1), stuck = false, yields = false, shove = 0, rub = 0;
   for (const o of others) {
-    if (o === c || Math.abs(o.y - c.y) > 3 || o.pit || o.flags & F_PIT) continue;
+    if (o === c || Math.abs(o.y - c.y) > 3 || o.flags & F_SAFE) continue;
     const dx = o.x - c.x, dz = o.z - c.z, f = dx * c.cx + dz * c.cz, side = o.d - c.d, as = Math.abs(side);
     if (f > 0 && f < 9 + u * .25 && as < 2.7 && o.speed < u + 2) { if (room) want += (o.d > 0 ? -1 : 1) * (bot.clean ? 3.8 : room); }
     else if (Math.abs(f) < 5.5 && as < 3) want -= Math.sign(side || 1) * (bot.wide && gap > 60 ? -(bot.push ?? .3) * .9 : 1.2);   // some leave room, some lean on you
@@ -203,5 +166,6 @@ export function botInput(t, c, bot, others) {
   bot.jam = stuck ? (bot.jam || 0) + 1 : Math.max(0, (bot.jam || 0) - 3); if (bot.jam > 60) { bot.jam = 0; if (yields) bot.lift = 45; else bot.off = c.d - shove * 2.4; }
   if (bot.lift > 0) { bot.lift--; return { steer: 0, throttle: 0, brake: u > .5 ? 1 : 0 }; }
   const boost = gap > 90 && u > 35 && !bot.done && (ahead && af < 26 ? c.ers > .12 : behind ? c.ers > .3 : c.ers > .85);
-  return { ...aim(t, c, clamp(bot.off, -HALF + 1.2, HALF - 1.2), Ld), throttle: u < v ? 1 : u < v + 1 ? .4 : 0, brake: u > v + 1.5 ? clamp((u - v) / 4.5, .2, 1) : 0, boost };
+  const A1 = aim(t, c, clamp(bot.off, -HALF + 1.2, HALF - 1.2), Ld), ease = 1 - clamp(Math.abs(A1.steer) * 1.1 - .2, 0, 1) * clamp(1.5 - u / 45, 0, .75) - (Math.abs(c.sr || 0) > .16 ? .5 : 0);
+  return { ...A1, throttle: (u < v ? 1 : u < v + 1 ? .4 : 0) * Math.max(0, ease), brake: u > v + 1.5 ? clamp((u - v) / 4.5, .2, 1) : 0, boost };
 }
