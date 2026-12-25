@@ -5947,7 +5947,7 @@ function botInput(t, c, bot, others) {
 }
 
 // src/shared/track.js
-var RMIN = 17;
+var RMIN = 11;
 var DS = 3;
 var SEP = HALF * 2 + 4.5;
 var CLEAR = 7;
@@ -6021,6 +6021,73 @@ function openCorners(P, step) {
     }
     P = resample(P, step);
     if (!bad) break;
+  }
+  return P;
+}
+function rebuildHairpins(P, step) {
+  const R = 13, W = Math.round(R * 1.9 / step), near = Math.round(R * 1.57 / step);
+  for (let round = 0; round < 24; round++) {
+    const n = P.length;
+    if (n < W * 6) return P;
+    const H = P.map((p, i) => {
+      const q = P[(i + 1) % n];
+      return Math.atan2(q[1] - p[1], q[0] - p[0]);
+    }), D = H.map((h, i) => {
+      const d = h - H[mod(i - 1, n)];
+      return Math.atan2(Math.sin(d), Math.cos(d));
+    }), gap = (i, k) => {
+      const a = P[mod(i - k, n)], b = P[(i + k) % n];
+      return Math.hypot(a[0] - b[0], a[1] - b[1]);
+    }, rough = (i) => {
+      for (let o = -near; o <= near; o++) if (Math.abs(D[mod(i + o, n)]) > step / RMIN) return true;
+      return false;
+    };
+    let best = -1, top = 2.2, T = 0;
+    for (let o = -W; o <= W; o++) T += D[mod(o, n)];
+    for (let i = 0; i < n; i++) {
+      const g = Math.abs(T) > top ? gap(i, near) : 1e9;
+      if (g < 2 * R * 0.9 || g < 2 * R * 1.5 && rough(i)) {
+        top = Math.abs(T);
+        best = i;
+      }
+      T += D[(i + W + 1) % n] - D[mod(i - W, n)];
+    }
+    if (best < 0) return P;
+    let c = 0, m = 0;
+    for (let o = -W; o <= W; o++) {
+      const a = Math.abs(D[mod(best + o, n)]);
+      c += a * o;
+      m += a;
+    }
+    const tip = mod(best + Math.round(c / m), n), t = P[tip], side = Math.sign(D.reduce((q, _, o) => o <= 2 * W ? q + D[mod(best + o - W, n)] : q, 0)) || 1;
+    const kMax = Math.floor(n * 0.4), w = Math.max(R, Math.min(R * 1.5, gap(tip, near) / 2));
+    let k0 = 2;
+    while (k0 < kMax && gap(tip, k0) < 2 * w) k0++;
+    if (k0 >= kMax) return P;
+    let mid = [];
+    for (let k = k0; k > 0; k--) {
+      const a = P[mod(tip - k, n)], b = P[(tip + k) % n], q = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (Math.hypot(q[0] - t[0], q[1] - t[1]) > w + step * 0.5) mid.push(q);
+    }
+    if (!mid.length) {
+      const a = P[mod(tip - k0, n)], b = P[(tip + k0) % n];
+      mid = [[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]];
+    }
+    for (let q = 0; q < 4; q++) mid = mid.map((p, i) => i && i < mid.length - 1 ? [0, 1].map((z) => (mid[i - 1][z] + 2 * p[z] + mid[i + 1][z]) / 4) : p);
+    const e = mid[mid.length - 1], l = Math.hypot(t[0] - e[0], t[1] - e[1]) || 1, ax = (t[0] - e[0]) / l, ay = (t[1] - e[1]) / l, C = [t[0] - ax * w, t[1] - ay * w], out = [], back = [];
+    mid.forEach((p, i) => {
+      const a = mid[Math.max(0, i - 1)], b = mid[i + 1] || t, d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx2 = -(b[1] - a[1]) / d * side, ny2 = (b[0] - a[0]) / d * side;
+      out.push([p[0] - nx2 * w, p[1] - ny2 * w]);
+      back.unshift([p[0] + nx2 * w, p[1] + ny2 * w]);
+    });
+    const nx = -ay * side, ny = ax * side;
+    for (let q = 0; q <= 10; q++) {
+      const f = q / 10 * Math.PI, x = -Math.cos(f) * w, y = Math.sin(f) * w;
+      out.push([C[0] + nx * x + ax * y, C[1] + ny * x + ay * y]);
+    }
+    const rest = [];
+    for (let k = k0 + 1; k < n - k0; k++) rest.push(P[(tip + k) % n]);
+    P = resample(out.concat(back, rest), step);
   }
   return P;
 }
@@ -6126,9 +6193,10 @@ function solveHeights(P, X, step) {
   for (const c of X) if (Math.abs(best[c.i] - best[c.j]) < 5.4) return null;
   return best;
 }
+var SHEET = 1.5;
 var UNIT = 0.95;
 var LMIN = 1350;
-var LMAX = 4300;
+var LMAX = 7300;
 var MAXBRIDGES = 4;
 var LOOP = 135;
 var shortArc = (c, n, ds) => Math.min(c.j - c.i, n - (c.j - c.i)) * ds;
@@ -6169,7 +6237,7 @@ function fatten(P, w) {
     p[1] += uy * d;
   }
 }
-function buildTrack(points, flip = false, start = 0) {
+function buildTrack(points, flip = false, start = 0, unit = UNIT) {
   let P = [];
   for (const p of points) if (!P.length || Math.hypot(p[0] - P[P.length - 1][0], p[1] - P[P.length - 1][1]) > 1e-6) P.push([+p[0], +p[1]]);
   const raw = P.length > 2 ? length(P) : 0;
@@ -6181,13 +6249,13 @@ function buildTrack(points, flip = false, start = 0) {
     x1 = Math.max(x1, x);
     y1 = Math.max(y1, y);
   }
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, st = 6;
-  let k = UNIT, fixed = [], grow = 1;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, st = 4;
+  let k = unit, fixed = [], grow = 1;
   for (let round = 0; round < 16; round++) {
     const last = round >= 13;
     fixed = [];
     let Q = resample(P.map((p) => [(p[0] - cx) * k, (p[1] - cy) * k]), st);
-    Q = smooth2(Q, 5 + (round > 4 ? (round - 4) ** 2 * 5 : 0));
+    Q = smooth2(Q, 1 + (round > 4 ? (round - 4) ** 2 * 5 : 0));
     if (round > 8) fatten(Q, 45 * (round - 8));
     if (last) {
       const n = Q.length;
@@ -6209,6 +6277,7 @@ function buildTrack(points, flip = false, start = 0) {
       const K = curvature(smooth2(Q.map((q) => q.slice()), 1)), n = Q.length;
       for (let i = 0; i < n; i++) if (Math.abs(K[i]) > 1 / (RMIN - 2) && Math.abs(K[i]) >= Math.abs(K[mod(i - 1, n)]) && Math.abs(K[i]) > Math.abs(K[(i + 1) % n])) tight.push(Q[i].slice());
     }
+    if (unit === SHEET && round < 9) Q = rebuildHairpins(Q, st);
     Q = openCorners(Q, st);
     let X = verdicts(crossings(Q), Q.length, st);
     const drop2 = (c) => {
@@ -6235,7 +6304,7 @@ function buildTrack(points, flip = false, start = 0) {
       }
     }
     Q = openCorners(resample(Q, st), st);
-    Q = smooth2(resample(Q, DS), 4);
+    Q = smooth2(resample(Q, DS), 1);
     Q = resample(Q, DS);
     X = verdicts(crossings(Q), Q.length, DS);
     const L = length(Q), close = tooClose(Q, DS, X, false);
@@ -6270,7 +6339,7 @@ function buildTrack(points, flip = false, start = 0) {
     }
     {
       const K = curvature(Q);
-      if (K.some((k2) => Math.abs(k2) > 1 / 13)) continue;
+      if (K.some((k2) => Math.abs(k2) > 1 / 8.5)) continue;
     }
     const track = finish(Q, h, X.length, start), un = (p) => ({ x: p[0] / k + cx, y: p[1] / k + cy }), eased = /* @__PURE__ */ new Set();
     for (const p of tight) {
@@ -6284,7 +6353,7 @@ function buildTrack(points, flip = false, start = 0) {
       });
       if (b) eased.add(b);
     }
-    return { ok: true, track, map: (x, z) => [x / k + cx, z / k + cy], notes: { bridges: X.length, untangled: fixed.map(un), eased: [...eased].sort((a, b) => a - b), scaled: k > UNIT * 1.06 ? 1 : k < UNIT * 0.94 ? -1 : 0 } };
+    return { ok: true, track, map: (x, z) => [x / k + cx, z / k + cy], notes: { bridges: X.length, untangled: fixed.map(un), eased: [...eased].sort((a, b) => a - b), scaled: k > unit * 1.06 ? 1 : k < unit * 0.94 ? -1 : 0 } };
   }
   return { ok: false, msg: "This line did not make a circuit. Undo, or draw another loop." };
 }
@@ -6324,6 +6393,9 @@ function finish(Q, h, bridges, shift) {
     const a = Q[mod(i - 1, n)], b = Q[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l;
     const base = h[i] > 0.8 ? HALF + 1.3 : HALF + 6.5;
     let R = base, L = base;
+    const inner = Math.max(HALF + 0.9, 1 / Math.max(1e-6, Math.abs(K[i])) - 2);
+    if (K[i] > 0) R = Math.min(R, inner);
+    else L = Math.min(L, inner);
     for (let j = 0; j < n; j++) {
       if (arc(i, j, n) * DS < 45 || Math.abs(h[i] - h[j]) > 4.5) continue;
       const dx = Q[j][0] - Q[i][0], dz = Q[j][1] - Q[i][1];
@@ -6507,7 +6579,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
   const players = /* @__PURE__ */ new Map();
   const wall2 = [];
   for (const w of extra) {
-    const b = buildTrack(w.pts, w.flip, w.start || 0);
+    const b = buildTrack(w.pts, w.flip, w.start || 0, w.m);
     if (b.ok) wall2.push({ by: "", color: 7, start: 0, ...w, ...info(b.track) });
   }
   for (const w of READY) wall2.push({ ...w });
@@ -6527,7 +6599,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     onChange();
     all({ t: "lobby", phase, leader, set, urls: urls2(), players: [...players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall2.map((w) => w.id) });
   }
-  const wallMsg = (w) => ({ t: "track", id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, start: w.start, env: w.env, desc: w.desc || "", len: w.len, corners: w.corners, bridges: w.bridges, straight: w.straight, rec: w.rec ? { name: w.rec.name, ms: w.rec.ms, color: w.rec.color } : null });
+  const wallMsg = (w) => ({ t: "track", id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, start: w.start, env: w.env, desc: w.desc || "", ...w.m !== void 0 ? { m: w.m } : {}, len: w.len, corners: w.corners, bridges: w.bridges, straight: w.straight, rec: w.rec ? { name: w.rec.name, ms: w.rec.ms, color: w.rec.color } : null });
   const freeColor = (want) => {
     const used = new Set([...players.values()].map((p) => p.color));
     if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want;
@@ -6651,9 +6723,10 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
         if (!Array.isArray(m.pts) || m.pts.length > 400 || now() - (p.lastDraw || -9e9) < 700) return;
         p.lastDraw = now();
         const pts = m.pts.filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map((q) => [Math.round(Math.max(-5e3, Math.min(5e3, q[0]))), Math.round(Math.max(-5e3, Math.min(5e3, q[1])))]);
-        const start = Number.isFinite(m.start) ? Math.max(-1, Math.min(1, m.start)) : 0, b = buildTrack(pts, !!m.flip, start);
+        const unit = Number.isFinite(m.m) && m.m >= 0.5 && m.m <= 2 ? m.m : void 0;
+        const start = Number.isFinite(m.start) ? Math.max(-1, Math.min(1, m.start)) : 0, b = buildTrack(pts, !!m.flip, start, unit);
         if (!b.ok) return send(p, { t: "toast", msg: b.msg });
-        const w = { id: "t" + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, start, env: ENVS.includes(m.env) ? m.env : "country", ...info(b.track) };
+        const w = { id: "t" + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, start, env: ENVS.includes(m.env) ? m.env : "country", ...unit !== void 0 ? { m: unit } : {}, ...info(b.track) };
         if (m.rec && Number.isFinite(m.rec.ms) && m.rec.ms > 8e3 && m.rec.ms < 9e5) w.rec = { name: clean(m.rec.name, 12) || "A friend", ms: Math.round(m.rec.ms), color: 7 };
         const own = wall2.filter((x) => !x.id.startsWith("p"));
         if (own.length >= 16) {
@@ -6746,7 +6819,7 @@ function createRoom(meta, { urls: urls2, onKick, onChange, extra = [], recs = {}
     return pool[Math.floor(Math.random() * pool.length)];
   }
   function startRace(force) {
-    const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start).track, humans = watch ? [] : online(), cars = [];
+    const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start, w.m).track, humans = watch ? [] : online(), cars = [];
     for (const p of [...players.values()]) if (!p.ws) drop2(p);
     const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - 0.5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
     const used = new Set(humans.map((p) => p.color)), spare = COLORS.map((_, i) => i).filter((i) => !used.has(i)), names = roster ? roster.map((n) => BOTS.find((b) => b.name === n)).filter(Boolean) : [...BOTS].sort(() => Math.random() - 0.5);

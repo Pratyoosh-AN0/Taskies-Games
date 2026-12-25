@@ -1,6 +1,6 @@
 // Circuit plans in chalk: thumbnails, the lobby plan, the drawing board,
 // the share card and challenge links.
-import { buildTrack, readLine, closeLine } from '../shared/track.js';
+import { buildTrack, readLine, closeLine, SHEET } from '../shared/track.js';
 import { scratch, beep } from './audio.js';
 
 const inks = {}; function ink(ctx, color) {
@@ -11,7 +11,7 @@ const line = (g, p, close) => { g.beginPath(); p.forEach((q, i) => i ? g.lineTo(
 export function car() { const N = 'http://www.w3.org/2000/svg', s = document.createElementNS(N, 'svg'), u = document.createElementNS(N, 'use'); u.setAttribute('href', '#car'); s.setAttribute('class', 'car'); s.setAttribute('viewBox', '0 0 86 40'); s.setAttribute('aria-hidden', 'true'); s.append(u); return s; }
 
 const cache = new Map();
-export function trackOf(w) { if (!cache.has(w.id)) { const b = buildTrack(w.pts, w.flip, w.start || 0); cache.set(w.id, b.ok ? b.track : null); if (cache.size > 60) cache.delete(cache.keys().next().value); } return cache.get(w.id); }
+export function trackOf(w) { if (!cache.has(w.id)) { const b = buildTrack(w.pts, w.flip, w.start || 0, w.m); cache.set(w.id, b.ok ? b.track : null); if (cache.size > 60) cache.delete(cache.keys().next().value); } return cache.get(w.id); }
 
 // Draws a built track. pt(i) gives canvas pixels for sample i. Labels only when `full`.
 function plan(g, t, pt, { color = '#ffffff', w = 4, full = true, u = 1, trace } = {}) {
@@ -53,7 +53,7 @@ export class Board {
     });
     cv.addEventListener('pointermove', e => {
       if (e.pointerId !== id) return;
-      if (mode === 'start') { const p = at(e), t = this.res.track; let b = 0, m = 1e9; for (let i = 0; i < t.n; i++) { const q = this.pt(i), d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; b = i; } } const s = this.start; let k = s + b / t.n; if (k > .5) k -= 1; if (k < -.5) k += 1; const r = buildTrack(this.pts, this.flip, k); if (r.ok && r.track.startOk) { this.start = k; this.res = r; this.note = ''; } else this.note = 'The start line needs a flat, straight bit of track.'; this.tell(); return; }
+      if (mode === 'start') { const p = at(e), t = this.res.track; let b = 0, m = 1e9; for (let i = 0; i < t.n; i++) { const q = this.pt(i), d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; b = i; } } const s = this.start; let k = s + b / t.n; if (k > .5) k -= 1; if (k < -.5) k += 1; const r = buildTrack(this.pts, this.flip, k, this.m); if (r.ok && r.track.startOk) { this.start = k; this.res = r; this.note = ''; } else this.note = 'The start line needs a flat, straight bit of track.'; this.tell(); return; }
       // the line trails the pen a little, which takes the shake out of a hand or a fingertip
       for (const q of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) { const p = at(q), l = this.raw[this.raw.length - 1], n = [l[0] + (p[0] - l[0]) * .55, l[1] + (p[1] - l[1]) * .55], d = Math.hypot(n[0] - l[0], n[1] - l[1]); this.tip = p; if (d > 1.4) { this.raw.push(n); scratch(d * 1.8); clearTimeout(this.hush); this.hush = setTimeout(() => scratch(0), 60); } } this.queue();
       if (e.timeStamp - (this.readAt || 0) > 80) { this.readAt = e.timeStamp; this.read(); }
@@ -65,11 +65,11 @@ export class Board {
       if (m) { this.cur = [Math.max(0, Math.min(this.w, this.cur[0] + m[0])), Math.max(0, Math.min(this.h, this.cur[1] + m[1]))]; } else if (e.key === ' ') { if (!this.keys) { this.save(); this.blank(); this.keys = []; } this.keys.push(this.cur.slice()); this.raw = smoothKeys(this.keys); } else if (e.key === 'Enter' && this.keys?.length > 3) { this.finish(true); this.keys = null; } else return; e.preventDefault(); this.paint();
     });
   }
-  blank() { this.raw = []; this.res = null; this.pts = null; this.flip = false; this.start = 0; this.live = false; this.open = false; this.note = ''; this.keys = null; this.info = null; this.marks = []; this.rings = []; this.home = false; this.view = null; this.anim = this.mix = null; }
+  blank() { this.raw = []; this.res = null; this.pts = null; this.flip = false; this.start = 0; this.m = SHEET; this.live = false; this.open = false; this.note = ''; this.keys = null; this.info = null; this.marks = []; this.rings = []; this.home = false; this.view = null; this.anim = this.mix = null; }
   get k() { return 1000 / Math.max(this.w, this.h); }   // screen pixels to sheet units
   // Looks at the unfinished line a dozen times a second: numbers new corners, rings new crossings, says when the loop can close.
   read(quiet) {
-    const k = this.k, I = this.info = readLine(this.raw.map(p => [p[0] * k, p[1] * k])), now = performance.now(), far = (a, b, r) => Math.hypot(a.x - b.x, a.y - b.y) > r;
+    const k = this.k, I = this.info = readLine(this.raw.map(p => [p[0] * k, p[1] * k]), this.m), now = performance.now(), far = (a, b, r) => Math.hypot(a.x - b.x, a.y - b.y) > r;
     // a corner keeps its number once shown; the end of the line is still changing, so only settled corners count
     I.corners.forEach((c, i) => { const m = this.marks[i]; if (m) Object.assign(m, c); else { this.marks.push({ ...c, t: now }); if (!quiet && this.live) beep(520 + Math.min(12, i) * 35, .07, .1, 'triangle'); } }); this.marks.length = I.corners.length;
     let fresh = null; const rings = I.crossings.map(c => { const o = this.rings.find(r => !far(r, c, 30)); if (!o) fresh = c; return { ...c, t: o ? o.t : now }; }); this.rings = rings; if (fresh && !quiet && this.live) beep(fresh.bridge ? 392 : 220, .16, .14, 'triangle');
@@ -79,10 +79,10 @@ export class Board {
   }
   span() { let L = 0; for (let i = 1; i < this.raw.length; i++) L += Math.hypot(this.raw[i][0] - this.raw[i - 1][0], this.raw[i][1] - this.raw[i - 1][1]); return L; }
   canClose() { const L = this.span(); if (L * this.k < 200 || this.raw.length < 8) return false; const a = this.raw[0], z = this.live && this.tip || this.raw[this.raw.length - 1]; return Math.hypot(a[0] - z[0], a[1] - z[1]) < Math.min(60, Math.max(30, L * .07)); }
-  save() { this.past.push({ raw: this.raw.slice(), res: this.res, pts: this.pts, flip: this.flip, start: this.start, open: this.open, view: this.view }); if (this.past.length > 30) this.past.shift(); }
+  save() { this.past.push({ raw: this.raw.slice(), res: this.res, pts: this.pts, flip: this.flip, start: this.start, m: this.m, open: this.open, view: this.view }); if (this.past.length > 30) this.past.shift(); }
   undo() { const p = this.past.pop(); if (p) { this.blank(); Object.assign(this, p, { raw: p.raw.slice() }); if (this.open) { this.read(true); this.note = 'Keep going from the ring, or close the loop.'; } else if (this.res) this.note = this.res.ok ? explain(this.res.notes) : this.res.msg; this.tell(); } }
   clear() { if (!this.raw.length && !this.pts) return; this.save(); this.blank(); this.note = 'Cleared. Undo brings it back.'; this.tell(); }
-  load(w) { this.blank(); this.pts = w.pts; this.flip = w.flip; this.start = w.start || 0; this.raw = []; this.check(); }
+  load(w) { this.blank(); this.pts = w.pts; this.flip = w.flip; this.start = w.start || 0; this.m = w.m; this.raw = []; this.check(); }
   size() { const d = Math.min(2, devicePixelRatio || 1), r = this.cv.getBoundingClientRect(); this.cv.width = r.width * d; this.cv.height = r.height * d; this.g = this.cv.getContext('2d'); this.g.setTransform(d, 0, 0, d, 0, 0); this.w = r.width; this.h = r.height; this.paint(); }
   queue() { if (this.q) return; this.q = true; requestAnimationFrame(() => { this.q = false; this.paint(); }); }
   tell() { this.paint(); this.onChange(this); }
@@ -105,7 +105,7 @@ export class Board {
     for (const src of [A0, A0.slice().reverse()]) for (let o = 0; o < N; o += 4) { let d = 0; for (let i = 0; i < N; i += 6) { const p = src[(i + o) % N], q = B[i]; d += (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; } if (d < best) { best = d; A = src.map((_, i) => src[(i + o) % N]); } }
     this.play(420, u => { const e = u * u * (3 - 2 * u); this.mix = A.map((p, i) => [p[0] + (B[i][0] - p[0]) * e, p[1] + (B[i][1] - p[1]) * e]); }, () => { this.mix = null; });
   }
-  check() { this.anim = this.mix = null; this.res = buildTrack(this.pts, this.flip, this.start); this.note = this.res.ok ? explain(this.res.notes) : this.res.msg; this.marks = []; this.rings = []; this.view = null; this.tell(); this.frame(); }
+  check() { this.anim = this.mix = null; this.res = buildTrack(this.pts, this.flip, this.start, this.m); this.note = this.res.ok ? explain(this.res.notes) : this.res.msg; this.marks = []; this.rings = []; this.view = null; this.tell(); this.frame(); }
   // On a small screen the buttons can cover the finished circuit, so it is fitted into the space that is left.
   frame() {
     this.view = null; if (!this.res?.ok || !this.room) return; const [top, end] = this.room(), m = 34, t = this.res.track; let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < t.n; i += 2) { const p = this.pt(i); a = Math.min(a, p[0]); c = Math.max(c, p[0]); b = Math.min(b, p[1]); d = Math.max(d, p[1]); }
@@ -140,8 +140,8 @@ function smoothKeys(p) { if (p.length < 3) return p; const o = [], n = p.length;
 
 /* ---------- sharing ---------- */
 const b64 = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), un = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
-export function toLink(base, w, rec) { let p = w.pts, tol = 1.5; while (p.length > 110) p = simplify(w.pts, tol *= 1.4); const d = []; let x = 0, y = 0; for (const q of p) { d.push(q[0] - x, q[1] - y); [x, y] = q; } return `${base}?c=${b64(JSON.stringify([1, w.name, w.env, w.flip ? 1 : 0, +(w.start || 0).toFixed(4), d, rec ? [rec.name, rec.ms] : 0]))}`; }
-export function fromLink(c) { try { const [v, name, env, f, start, d, r] = JSON.parse(un(c)); if (v !== 1 || !Array.isArray(d) || d.length < 16) return null; const pts = []; let x = 0, y = 0; for (let i = 0; i + 1 < d.length; i += 2) pts.push([x += +d[i], y += +d[i + 1]]); return buildTrack(pts, !!f, start).ok ? { name: String(name), env, flip: !!f, start, pts, rec: r ? { name: String(r[0]), ms: +r[1] } : null } : null; } catch { return null; } }
+export function toLink(base, w, rec) { let p = w.pts, tol = 1.5; while (p.length > 110) p = simplify(w.pts, tol *= 1.4); const d = []; let x = 0, y = 0; for (const q of p) { d.push(q[0] - x, q[1] - y); [x, y] = q; } const a = [2, w.name, w.env, w.flip ? 1 : 0, +(w.start || 0).toFixed(4), d, rec ? [rec.name, rec.ms] : 0]; if (w.m != null) a.push(+w.m.toFixed(4)); return `${base}?c=${b64(JSON.stringify(a))}`; }
+export function fromLink(c) { try { const [v, name, env, f, start, d, r, rawM] = JSON.parse(un(c)); if ((v !== 1 && v !== 2) || !Array.isArray(d) || d.length < 16) return null; const pts = []; let x = 0, y = 0; for (let i = 0; i + 1 < d.length; i += 2) pts.push([x += +d[i], y += +d[i + 1]]); const m = v === 2 && Number.isFinite(rawM) && rawM >= .5 && rawM <= 2 ? rawM : undefined; return buildTrack(pts, !!f, start, m).ok ? { name: String(name), env, flip: !!f, start, pts, ...(m !== undefined ? { m } : {}), rec: r ? { name: String(r[0]), ms: +r[1] } : null } : null; } catch { return null; } }
 export function shareCard(cv, t, info, tall) {
   const W = tall ? 1080 : 1200, H = tall ? 1350 : 630; cv.width = W; cv.height = H; const g = cv.getContext('2d'), F = (s, x, y, z, w = 700, c = '#fff', al = 'left') => { g.font = `${w} ${z}px "Barlow Condensed",sans-serif`; g.fillStyle = c; g.textAlign = al; g.textBaseline = 'alphabetic'; g.fillText(s, x, y, W - 100); };
   g.fillStyle = '#14409b'; g.fillRect(0, 0, W, H); g.strokeStyle = 'rgba(255,255,255,.09)'; g.lineWidth = 1; for (let x = 0; x < W; x += 30) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); } for (let y = 0; y < H; y += 30) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }

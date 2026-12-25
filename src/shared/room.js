@@ -17,7 +17,7 @@ const READY = PRESETS.map(p => ({ id: p.id, name: p.name, by: '', color: 7, pts:
 // `roster` for the tour, and `watch` for a race with bots only.
 export function createRoom(meta, { urls, onKick, onChange, extra = [], recs = {}, rules = {}, roster = null, watch = false }) {
 const players = new Map();   // id -> {id, token, name, color, ws, wins, vote, loaded}
-const wall = []; for (const w of extra) { const b = buildTrack(w.pts, w.flip, w.start || 0); if (b.ok) wall.push({ by: '', color: 7, start: 0, ...w, ...info(b.track) }); }
+const wall = []; for (const w of extra) { const b = buildTrack(w.pts, w.flip, w.start || 0, w.m); if (b.ok) wall.push({ by: '', color: 7, start: 0, ...w, ...info(b.track) }); }
 for (const w of READY) wall.push({ ...w }); for (const w of wall) if (recs[w.id]) w.rec = recs[w.id];
 const set = { laps: 3, grid: 6, pace: 'quick', time: 'day', pens: true, kind: 'race', ...rules };
 let nextId = 1, nextTrack = 1, leader = 0, race = null, phase = 'lobby';
@@ -29,7 +29,7 @@ function lobby() {
   if (!players.get(leader)?.ws) leader = online()[0]?.id || 0;
   onChange(); all({ t: 'lobby', phase, leader, set, urls: urls(), players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, wins: p.wins, vote: p.vote, on: !!p.ws })), wall: wall.map(w => w.id) });
 }
-const wallMsg = w => ({ t: 'track', id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, start: w.start, env: w.env, desc: w.desc || '', len: w.len, corners: w.corners, bridges: w.bridges, straight: w.straight, rec: w.rec ? { name: w.rec.name, ms: w.rec.ms, color: w.rec.color } : null });
+const wallMsg = w => ({ t: 'track', id: w.id, name: w.name, by: w.by, color: w.color, pts: w.pts, flip: w.flip, start: w.start, env: w.env, desc: w.desc || '', ...(w.m !== undefined ? { m: w.m } : {}), len: w.len, corners: w.corners, bridges: w.bridges, straight: w.straight, rec: w.rec ? { name: w.rec.name, ms: w.rec.ms, color: w.rec.color } : null });
 const freeColor = want => { const used = new Set([...players.values()].map(p => p.color)); if (Number.isInteger(want) && COLORS[want] && !used.has(want)) return want; return COLORS.findIndex((_, i) => !used.has(i)); };
 
 function drop(p) { players.delete(p.id); for (const q of players.values()) if (!wall.some(w => w.id === q.vote)) q.vote = null; }
@@ -85,8 +85,9 @@ function handle(p, m) {
       if (!Array.isArray(m.pts) || m.pts.length > 400 || now() - (p.lastDraw || -9e9) < 700) return;
       p.lastDraw = now();
       const pts = m.pts.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => [Math.round(Math.max(-5000, Math.min(5000, q[0]))), Math.round(Math.max(-5000, Math.min(5000, q[1])))]);
-      const start = Number.isFinite(m.start) ? Math.max(-1, Math.min(1, m.start)) : 0, b = buildTrack(pts, !!m.flip, start); if (!b.ok) return send(p, { t: 'toast', msg: b.msg });
-      const w = { id: 't' + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, start, env: ENVS.includes(m.env) ? m.env : 'country', ...info(b.track) };
+      const unit = Number.isFinite(m.m) && m.m >= .5 && m.m <= 2 ? m.m : undefined;
+      const start = Number.isFinite(m.start) ? Math.max(-1, Math.min(1, m.start)) : 0, b = buildTrack(pts, !!m.flip, start, unit); if (!b.ok) return send(p, { t: 'toast', msg: b.msg });
+      const w = { id: 't' + nextTrack++, name: clean(m.name, 18) || p.name + "'s loop", by: p.name, color: p.color, pts, flip: !!m.flip, start, env: ENVS.includes(m.env) ? m.env : 'country', ...(unit !== undefined ? { m: unit } : {}), ...info(b.track) };
       if (m.rec && Number.isFinite(m.rec.ms) && m.rec.ms > 8000 && m.rec.ms < 900000) w.rec = { name: clean(m.rec.name, 12) || 'A friend', ms: Math.round(m.rec.ms), color: 7 };
       const own = wall.filter(x => !x.id.startsWith('p')); if (own.length >= 16) { const dead = wall.indexOf(own[0]); wall.splice(dead, 1); for (const q of players.values()) if (q.vote === own[0].id) q.vote = null; }
       wall.unshift(w); p.vote = w.id; all(wallMsg(w)); return lobby();
@@ -128,7 +129,7 @@ function pickTrack(force) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 function startRace(force) {
-  const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start).track, humans = watch ? [] : online(), cars = [];
+  const w = pickTrack(force), track = buildTrack(w.pts, w.flip, w.start, w.m).track, humans = watch ? [] : online(), cars = [];
   for (const p of [...players.values()]) if (!p.ws) drop(p);
   // Last race's winner starts at the back; bots fill the front rows.
   const order = [...humans].sort((a, b) => a.wins - b.wins || Math.random() - .5), nBots = Math.max(0, Math.min(MAX_PLAYERS, set.grid) - humans.length);
