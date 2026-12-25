@@ -47,9 +47,9 @@
   <aside><div id="solobox"></div><header><h2>Grid</h2><button id="tohall" class="link">People nearby<b id="near"></b></button></header>
     <ol id="players"></ol>
     <section id="invite"><canvas id="qr" aria-label="QR code to join"></canvas><div><span>Join at</span><strong id="url"></strong><button id="helpbtn" class="link">Can't join?</button></div></section></aside>
-  <section id="focus"><header><div><h1 id="fname"></h1><p id="fdesc"></p></div><button id="forget" hidden>Delete</button><button id="drawbtn">Draw a circuit</button></header>
+  <section id="focus"><header><div><h1 id="fname"></h1><p id="fcountry"></p><p id="fdesc"></p></div><button id="forget" hidden>Delete</button><button id="drawbtn">Draw a circuit</button></header>
     <canvas id="fplan"></canvas><dl id="fstats"></dl></section>
-  <section id="strip"><ul id="wall"></ul></section>
+  <section id="strip"><div id="filters"><div id="ftabs" class="seg" role="tablist" aria-label="Circuit filter"><button data-f="all" aria-checked="true">All</button><button data-f="street">Street</button><button data-f="race">Race tracks</button><button data-f="orig">Originals</button><button data-f="mine" hidden>Mine</button></div><input id="find" type="search" placeholder="Find a circuit or country" aria-label="Find a circuit or country" autocomplete="off" spellcheck="false"></div><div id="wallwrap"><ul id="wall"></ul></div></section>
   <footer><button id="lobbyback">Back</button><button id="setupbtn"><span>Race setup</span><b id="summary"></b></button><button id="mine">Settings</button><button id="start" class="go">Start race</button><p id="waiting"></p></footer>
 </main>
 
@@ -76,7 +76,7 @@
     <div id="watch" hidden><button id="prev" aria-label="Previous car">&lsaquo;</button><span id="who"></span><button id="next" aria-label="Next car">&rsaquo;</button></div>
   </div>
   <button id="boostb" class="pedal">Boost</button><button id="brake" class="pedal">Brake</button><button id="gas" class="pedal">Throttle</button>
-  <div id="loading"><canvas id="loadpic"></canvas><div><h1 id="loadname"></h1><p id="loadby"></p><ul id="loadgrid"></ul></div></div>
+  <div id="loading"><canvas id="loadpic"></canvas><div><h1 id="loadname"></h1><p id="loadcountry"></p><p id="loadby"></p><ul id="loadgrid"></ul></div></div>
   <section id="results" hidden><header><div><h1 id="winner"></h1><p id="rsub"></p></div><div class="seg" id="tabs" role="tablist"><button data-t="class">Classification</button><button data-t="laps">Lap times</button><button data-t="pos">Positions</button><button data-t="tour" hidden>Standings</button></div></header>
     <div id="rbody"></div>
     <footer><p id="rwait"></p><button id="share">Share</button><button id="rematch" class="go">Race again</button><button id="tomenu">Main menu</button><button id="tolobby">Change circuit</button><button id="nextrace" class="go" hidden>Next race</button></footer></section>

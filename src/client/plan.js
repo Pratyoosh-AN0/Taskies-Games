@@ -11,7 +11,14 @@ const line = (g, p, close) => { g.beginPath(); p.forEach((q, i) => i ? g.lineTo(
 export function car() { const N = 'http://www.w3.org/2000/svg', s = document.createElementNS(N, 'svg'), u = document.createElementNS(N, 'use'); u.setAttribute('href', '#car'); s.setAttribute('class', 'car'); s.setAttribute('viewBox', '0 0 86 40'); s.setAttribute('aria-hidden', 'true'); s.append(u); return s; }
 
 const cache = new Map();
-export function trackOf(w) { if (!cache.has(w.id)) { const b = buildTrack(w.pts, w.flip, w.start || 0, w.m); cache.set(w.id, b.ok ? b.track : null); if (cache.size > 60) cache.delete(cache.keys().next().value); } return cache.get(w.id); }
+export function trackOf(w) { if (!cache.has(w.id)) { const b = buildTrack(w.pts, w.flip, w.start || 0, w.m); cache.set(w.id, b.ok ? b.track : null); if (cache.size > 120) cache.delete(cache.keys().next().value); } return cache.get(w.id); }
+export function drawOutline(cv, pts, { size = [280, 168], color = '#ffffff', w } = {}) {
+  if (!pts?.length) return; const [W, H] = size, pad = W * .08; let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+  for (const [x, y] of pts) { a = Math.min(a, x); c = Math.max(c, x); b = Math.min(b, y); d = Math.max(d, y); }
+  const k = Math.min((W - pad * 2) / Math.max(1, c - a), (H - pad * 2) / Math.max(1, d - b)), ox = W / 2 - (a + c) / 2 * k, oy = H / 2 - (b + d) / 2 * k;
+  cv.width = W; cv.height = H; const g = cv.getContext('2d'); g.lineJoin = g.lineCap = 'round'; g.strokeStyle = ink(g, color); g.lineWidth = w || Math.max(2.5, W / 62);
+  line(g, pts.map(p => [p[0] * k + ox, p[1] * k + oy]), true); g.stroke();
+}
 
 // Draws a built track. pt(i) gives canvas pixels for sample i. Labels only when `full`.
 function plan(g, t, pt, { color = '#ffffff', w = 4, full = true, u = 1, trace } = {}) {

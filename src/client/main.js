@@ -6,7 +6,7 @@ import { newCar, placeOnGrid, stepCar, locate, advance, recover, collide, shove,
 import { Net } from './net.js';
 import { Solo } from './solo.js';
 import { clock } from '../shared/clock.js';
-import { Board, car, drawPlan, trackOf, toLink, fromLink, shareCard } from './plan.js';
+import { Board, car, drawPlan, drawOutline, trackOf, toLink, fromLink, shareCard } from './plan.js';
 import { PRESETS } from '../shared/presets.js';
 import { buildWorld } from './world.js';
 import { Fleet } from './cars.js';
@@ -114,7 +114,9 @@ const NAMES_T = { day: 'Noon', sunset: 'Golden hour', overcast: 'Overcast', dusk
 const RULES = { laps: ['Laps', LAPS, v => v], grid: ['Cars', GRIDS, v => v || 'No bots'], pace: ['Difficulty', Object.keys(NAMES_P), v => NAMES_P[v]], time: ['Time of day', Object.keys(NAMES_T), v => NAMES_T[v]], pens: ['Penalties', [true, false], v => v ? 'On' : 'Off'], kind: ['Session', ['race', 'practice'], v => v === 'race' ? 'Race' : 'Practice'] };
 for (const k in RULES) { const [name, list, f] = RULES[k], d = el('div', 'seg'); d.setAttribute('role', 'radiogroup'); d.setAttribute('aria-label', name); d.id = 'r-' + k; for (const v of list) { const b = el('button', '', f(v)); b.dataset.v = v; b.onclick = () => net.send({ t: 'set', [k]: v }); d.append(b); } { const L = el('p', 'lab', name); L.dataset.k = d.dataset.k = k; $('rules').append(L, d); } }
 const openSetup = () => { $('setup').insertBefore($('rules'), $('setup').querySelector('.acts')); $('setup').showModal(); }; $('setupbtn').onclick = openSetup; $('setupclose').onclick = () => $('setup').close();
-const cards = new Map(); let qrFor = '', shown = '';
+const cards = new Map(); let qrFor = '', shown = '', filter = 'all', query = '';
+for (const b of $('ftabs').children) b.onclick = () => { filter = b.dataset.f; if (room) renderLobby(); };
+$('find').oninput = () => { query = $('find').value; if (room) renderLobby(); };
 const mineList = () => store.get('mine', []);
 const favourite = () => { const n = new Map(); for (const p of room.players) if (p.vote) n.set(p.vote, (n.get(p.vote) || 0) + 1); let b = null; for (const [k, v] of n) if (!b || v > n.get(b)) b = k; return b; };
 function renderLobby() {
@@ -128,16 +130,22 @@ function renderLobby() {
   const local = /^(localhost|127\.|\[)/.test(location.hostname), base = local && r.urls[0] ? r.urls[0] : location.origin + (location.pathname === '/' ? '' : location.pathname), url = `${base}${base.endsWith('/') ? '' : '/'}?r=${here}`; linkBase = base; $('url').textContent = base.replace(/^https?:\/\//, '') + `  code ${here}`;
   if (qrFor !== url) { qrFor = url; const q = qrcode(0, 'L'); q.addData(url); q.make(); const n = q.getModuleCount(), c = $('qr'); c.width = c.height = n + 4; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, n + 4, n + 4); g.fillStyle = '#071a45'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect(x + 2, y + 2, 1, 1); }
   const alts = r.urls.filter(u => u !== base); $('others').hidden = !alts.length; $('alts').textContent = alts.map(u => u.replace('http://', '')).join('   ');
-  const w = $('wall'), top = favourite(), mine = my()?.vote, focus = tracks.get(mine || top || r.wall[0]);
+  const w = $('wall'), top = favourite(), mine = my()?.vote, hasMine = r.wall.some(id => !tracks.get(id)?.ready), q = query.trim().toLowerCase(), voted = new Set(r.players.map(p => p.vote).filter(Boolean));
+  if (filter === 'mine' && !hasMine) filter = 'all';
+  for (const b of $('ftabs').children) { if (b.dataset.f === 'mine') b.hidden = !hasMine; b.setAttribute('aria-checked', b.dataset.f === filter); }
+  const show = (id, t) => (!alone() && voted.has(id)) || ((filter === 'all' || (filter === 'street' && t.street) || (filter === 'race' && t.country && !t.street) || (filter === 'orig' && t.ready && !t.country) || (filter === 'mine' && !t.ready)) && (!q || (t.name + ' ' + (t.country || '')).toLowerCase().includes(q)));
+  let firstVis = null;
   for (const [id, e] of cards) if (!r.wall.includes(id)) { e.remove(); cards.delete(id); }
   r.wall.forEach((id, k) => {
     const t = tracks.get(id); if (!t) return; let li = cards.get(id);
-    if (!li) { li = el('li'); const b = el('button'), c = el('canvas'), v = el('div', 'votes'); b.append(c, el('b', '', t.name), el('small', '', t.desc || (t.by ? `Drawn by ${t.by}` : '')), v); b.onclick = () => net.send({ t: 'vote', id }); li.append(b); li.b = b; li.v = v; cards.set(id, li); const T = trackOf(t); if (T) drawPlan(c, T, { size: [280, 168], full: false, color: t.by ? COLORS[t.color] : '#ffffff' }); }
+    if (!li) { li = el('li'); const b = el('button'), c = el('canvas'), v = el('div', 'votes'), sub = t.country || (t.by ? `Drawn by ${t.by}` : 'Original'); b.append(c, el('b', '', t.name), el('small', '', sub), el('small', 'len', `${(t.len / 1000).toFixed(1)} km`), v); b.onclick = () => net.send({ t: 'vote', id }); li.append(b); li.b = b; li.v = v; cards.set(id, li); drawOutline(c, t.pts, { size: [280, 168], color: t.by ? COLORS[t.color] : '#ffffff' }); }
     if (w.children[k] !== li) w.insertBefore(li, w.children[k] || null);
+    const vis = show(id, t); li.hidden = !vis; if (vis && !firstVis) firstVis = id;
     li.v.textContent = ''; for (const p of r.players) if (p.vote === id) { const i = car(); i.style.setProperty('--c', COLORS[p.color]); li.v.append(i); } li.b.setAttribute('aria-pressed', mine === id);
   });
+  const focus = tracks.get(mine || top || firstVis || r.wall[0]);
   if (focus) {
-    const T = trackOf(focus), key = focus.id + innerWidth + innerHeight; $('fname').textContent = focus.name; $('fdesc').textContent = focus.desc || [focus.by && `Drawn by ${focus.by}`, ENV_NAMES[focus.env].toLowerCase()].filter(Boolean).join(', ');
+    const T = trackOf(focus), key = focus.id + innerWidth + innerHeight; $('fname').textContent = focus.name; $('fcountry').textContent = focus.country || ''; $('fdesc').textContent = focus.desc || [focus.by && `Drawn by ${focus.by}`, ENV_NAMES[focus.env].toLowerCase()].filter(Boolean).join(', ');
     if (T && shown !== key && body.dataset.screen === 'lobby') { shown = key; requestAnimationFrame(() => drawPlan($('fplan'), T)); }
     stats($('fstats'), T, focus.rec);
   }
@@ -171,7 +179,7 @@ $('drawbtn').onclick = openDraw; $('drawset').onclick = () => openSetup();
 $('drawback').onclick = () => { if (mode === 'draw') return home(); screen('lobby'); shown = ''; renderLobby(); }; $('undo').onclick = () => board.undo(); $('clear').onclick = () => board.clear(); $('last').onclick = () => { const d = store.get('drawing', null); if (d) { board.save(); board.load(d); } };
 $('close').onclick = () => { board.save(); board.finish(true); }; $('flip').onclick = () => { board.save(); board.flip = !board.flip; board.start = -board.start; board.check(); };
 addEventListener('keydown', e => { if (body.dataset.screen === 'draw' && (e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); board.undo(); } });
-$('pin').onsubmit = e => { e.preventDefault(); if (!board.res?.ok) return; $('tname').blur(); const c = { name: $('tname').value.trim() || 'My circuit', env, pts: board.pts, flip: board.flip, start: board.start, m: board.m }; if (alone()) return raceMine(c); net.send({ t: 'draw', ...c }); screen('lobby'); shown = ''; $('strip').scrollLeft = 0; };
+$('pin').onsubmit = e => { e.preventDefault(); if (!board.res?.ok) return; $('tname').blur(); const c = { name: $('tname').value.trim() || 'My circuit', env, pts: board.pts, flip: board.flip, start: board.start, m: board.m }; if (alone()) return raceMine(c); net.send({ t: 'draw', ...c }); screen('lobby'); shown = ''; $('wallwrap').scrollLeft = 0; };
 
 /* ---------- settings ---------- */
 function renderColors() { const used = new Set(alone() ? [] : room?.players.map(p => p.color)), mine = my()?.color ?? store.get('color', null) ?? hall?.people.find(p => p.id === hall.me)?.color ?? 0; for (const box of document.querySelectorAll('.colors')) { box.textContent = ''; COLORS.forEach((c, i) => { const b = el('button'); b.type = 'button'; b.style.setProperty('--c', c); b.setAttribute('role', 'radio'); b.setAttribute('aria-label', COLOR_NAMES[i]); b.setAttribute('aria-checked', i === mine); b.disabled = (used.has(i) && i !== mine) || (!!G && !G.show); b.onclick = () => { store.set('color', i); net.send({ t: 'me', color: i }); renderColors(); }; box.append(b); }); } }
@@ -184,7 +192,7 @@ const openOpts = () => { renderColors(); $('leaveroom').hidden = alone() || !her
 const openPause = () => {
   const g = G; if (!g?.ready || g.show || !$('results').hidden) return openOpts(); if ($('pause').open) return $('pause').close();
   if (alone()) { clock.pause(); snd.quiet(); snd.sleep(true); } $('ptitle').textContent = alone() ? 'Paused' : 'Menu'; $('pnote').textContent = `Yellow is the line you drove.${alone() ? '' : ' The race keeps going while this is open.'}`; $('restart').hidden = !alone(); $('endrace').hidden = alone() || !boss(); $('leaveroom2').textContent = alone() ? 'Quit' : 'Leave game';
-  const o = g.ord.findIndex(q => q[0] === g.watch), L = g.ord[o]; $('pwhere').textContent = g.m.name + (L ? `, lap ${Math.min(g.m.laps, L[1] + 1)} of ${g.m.laps}, P${o + 1} of ${g.cars.length}` : ''); $('pause').showModal(); drawPlan($('pplan'), g.t, { trace: g.trace?.length > 2 ? g.trace : null });
+  const o = g.ord.findIndex(q => q[0] === g.watch), L = g.ord[o]; $('pwhere').textContent = [g.m.name, g.m.country].filter(Boolean).join(', ') + (L ? `, lap ${Math.min(g.m.laps, L[1] + 1)} of ${g.m.laps}, P${o + 1} of ${g.cars.length}` : ''); $('pause').showModal(); drawPlan($('pplan'), g.t, { trace: g.trace?.length > 2 ? g.trace : null });
 };
 $('pause').addEventListener('close', () => { if (!$('opts').open) unpause(); }); $('opts').addEventListener('close', () => unpause());
 function unpause() { if (clock.paused && !document.hidden) { clock.resume(); snd.sleep(false); lastF = performance.now(); } }
@@ -265,7 +273,7 @@ function direct(g, c, dt, ts) {
 /* ---------- race ---------- */
 const pkt = new DataView(new ArrayBuffer(31)), camP = new THREE.Vector3(), camL = new THREE.Vector3(), tP = new THREE.Vector3(), tL = new THREE.Vector3(); let camMode = store.get('cam', 0);
 async function startRace(m) {
-  endRace(true); screen('race'); body.classList.remove('show'); if ($('opts').open) $('opts').close(); $('loading').classList.remove('off'); $('loadname').textContent = m.name; $('loadby').textContent = `${m.practice ? 'Free practice' : `${m.laps} lap${m.laps > 1 ? 's' : ''}`}, ${m.desc || (m.by ? `drawn by ${m.by}` : ENV_NAMES[m.env])}`; $('loadgrid').textContent = ''; for (const c of m.cars) { const li = el('li'); li.style.setProperty('--c', COLORS[c.color]); li.append(el('i', 'n', c.slot + 1), car(), el('b', '', c.name), el('span', '', c.how || (c.id === me ? 'You' : ''))); $('loadgrid').append(li); } $('results').hidden = true; $('msg').classList.remove('on'); $('lights').className = ''; if ($('pause').open) $('pause').close(); if ($('setup').open) $('setup').close(); if ($('sharebox').open) $('sharebox').close(); m.showLine = opt.line;
+  endRace(true); screen('race'); body.classList.remove('show'); if ($('opts').open) $('opts').close(); $('loading').classList.remove('off'); $('loadname').textContent = m.name; $('loadcountry').textContent = m.country || ''; $('loadby').textContent = `${m.practice ? 'Free practice' : `${m.laps} lap${m.laps > 1 ? 's' : ''}`}, ${m.desc || (m.by ? `drawn by ${m.by}` : ENV_NAMES[m.env])}`; $('loadgrid').textContent = ''; for (const c of m.cars) { const li = el('li'); li.style.setProperty('--c', COLORS[c.color]); li.append(el('i', 'n', c.slot + 1), car(), el('b', '', c.name), el('span', '', c.how || (c.id === me ? 'You' : ''))); $('loadgrid').append(li); } $('results').hidden = true; $('msg').classList.remove('on'); $('lights').className = ''; if ($('pause').open) $('pause').close(); if ($('setup').open) $('setup').close(); if ($('sharebox').open) $('sharebox').close(); m.showLine = opt.line;
   const g = G = { m, t: null, cars: [], byId: new Map(), mine: null, auto: false, goAt: 0, acc: 0, sent: 0, ord: [], lapT: 0, best: 0, last: 0, stage: -1, cam: 0, wrong: 0, hud: 0, ready: false, watch: 0, done: 0, beat: m.rec?.ms || 0, trace: [], lap: [], lapAt: 0, secs: [], gearN: 1 };
   try { await Promise.race([Promise.all([700, 800].map(w => document.fonts.load(`${w} 40px 'Barlow Condensed'`))), wait(1500)]); } catch {} await wait(40); if (G !== g) return;
   const t = g.t = hydrate(m.track); drawPlan($('loadpic'), t); await wait(60); if (G !== g) return; setupRenderer();
@@ -389,7 +397,7 @@ function drawMap(g, c) { const cv = $('map'), q = cv.getContext('2d'); q.clearRe
 let lastRes = null, tab = 'class';
 function showResults(m) {
   const g = G; lastRes = m; snd.quiet(); if ($('pause').open) $('pause').close(); const i = m.rows.findIndex(r => r.id === me), first = m.rows[0], mine = m.rows[i]; $('winner').textContent = i === 0 ? 'You win' : i > 0 ? `You finished P${i + 1}` : `${first.name} wins`;
-  const bl = m.rows.filter(r => r.best).sort((a, b) => a.best - b.best)[0]; $('rsub').textContent = [`${g.m.name}, ${g.m.laps} lap${g.m.laps > 1 ? 's' : ''}`, bl && `Fastest lap ${fmt(bl.best)} by ${bl.id === me ? 'you' : bl.name}`].filter(Boolean).join('. ');
+  const bl = m.rows.filter(r => r.best).sort((a, b) => a.best - b.best)[0]; $('rsub').textContent = [`${[g.m.name, g.m.country].filter(Boolean).join(', ')}, ${g.m.laps} lap${g.m.laps > 1 ? 's' : ''}`, bl && `Fastest lap ${fmt(bl.best)} by ${bl.id === me ? 'you' : bl.name}`].filter(Boolean).join('. ');
   tab = 'class'; if (mode === 'tour') scoreTour(m); $('tabs').lastElementChild.hidden = mode !== 'tour'; footer(); renderTab(); $('results').hidden = false; $('putback').hidden = true; g.done ||= 1; $('share').hidden = !tracks.get(g.m.wall);
 }
 for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.t; renderTab(); };
